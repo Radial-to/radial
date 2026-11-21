@@ -95,3 +95,28 @@ test('npm pack: a radial-cli tarball under budget, its own package.json, node-pt
   } finally { console.log = log; if (was === undefined) delete process.env.RADIAL_POSTHOG_KEY; else process.env.RADIAL_POSTHOG_KEY = was; }
   assert.equal(fs.existsSync(path.join(OUT, 'main', 'official-build.json')), false, 'the key never lands in out/');
 });
+
+test('the public CI installs the packed radial-cli by a path npm reads as a file, never as owner/repo', () => {
+  // npm reads `pkg/radial-cli-1.0.0.tgz` as the GitHub repo pkg/radial-cli-1.0.0.tgz, and refuses it ("Fetching packages of
+  // type "git" have been disabled", EALLOWGIT): the public repo's CLI package check failed at its first install on every
+  // run until 2026-11-21. A tarball given to npm install starts with ./, ../, / or a variable such as $PWD. The workflows
+  // are in oss/.github here and in .github in the public copy, where this test runs too.
+  const root = path.join(__dirname, '..');
+  const dir = [path.join(root, 'oss', '.github', 'workflows'), path.join(root, '.github', 'workflows')].find((d) => fs.existsSync(d));
+  assert.ok(dir, 'the public workflows are here');
+  const bare: string[] = [];
+  let tarballs = 0;
+  for (const file of fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
+    for (const line of fs.readFileSync(path.join(dir, file), 'utf8').split('\n')) {
+      for (const m of line.matchAll(/npm (?:install|i)\b([^&|;"]*)/g)) {
+        for (const arg of m[1].trim().split(/\s+/)) {
+          if (!/\.(?:tgz|tar\.gz|tar)$/.test(arg)) continue;
+          tarballs++;
+          if (!/^(?:\.{1,2}\/|\/|\$|~)/.test(arg)) bare.push(`${file}: ${arg}`);
+        }
+      }
+    }
+  }
+  assert.ok(tarballs >= 2, `the CLI package check's installs were read (${tarballs})`);
+  assert.deepEqual(bare, []);
+});

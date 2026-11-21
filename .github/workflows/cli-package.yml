@@ -112,7 +112,7 @@ jobs:
           path: pkg
       - name: As root
         run: |
-          npm install -g --foreground-scripts pkg/radial-cli-*.tgz
+          npm install -g --foreground-scripts ./pkg/radial-cli-*.tgz
           node scripts/cli-package-smoke.mts --radial radial --fake-claude test/fixtures/fake-claude.cjs
       - name: As the node user, into a prefix of its own
         run: |
