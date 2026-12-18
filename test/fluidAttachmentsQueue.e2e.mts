@@ -64,7 +64,8 @@ test('Fluid previews render locally and queued messages can be moved, edited and
     await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('.chat-sent-attachment img')].filter(img => img.naturalWidth > 0).length === 2);
     const id = (await page.locator('#nativeChatToolbar').getAttribute('data-chat-id'))!;
     await input.fill('Show working indicator'); await input.press('Enter');
-    await page.locator('#nativeChatWorking').waitFor({ state: 'visible' });
+    await page.waitForFunction(() => document.querySelector('#nativeChatWorking')?.textContent === 'Working…' &&
+      !document.querySelector<HTMLTextAreaElement>('#nativeChatInput')?.readOnly);
     await form.locator('input[type=file]').setInputFiles(png);
     for (const text of ['First follow-up', 'Second follow-up', 'Third follow-up']) {
       await input.fill(text); await page.getByRole('button', { name: 'Queue message', exact: true }).click();

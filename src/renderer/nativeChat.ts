@@ -16,6 +16,19 @@
   // code that can run without it checks for it (send() answers false).
   let hooks: NativeChatHooks, enabled = false, current: ChatSession | null = null, contextKey = '', loading = false, sending = false, mode: ChatView = 'chat', uiError = '', configuring = false, switching = false, stopping = false, terminalChatId: string | null = null;
   let composer: ChatComposer | undefined, editing = false;
+  let submitting: { owner: string; text: string; userIds: Set<string> } | undefined;
+  const stopped = new Map<string, string | undefined>();
+  const draftKey = () => current?.id || contextKey;
+  function lastUserId(): string | undefined {
+    const messages = current?.messages || [];
+    for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') return messages[i].id;
+    return undefined;
+  }
+  function awaitingSend() {
+    const pending = submitting;
+    return !!pending && pending.owner === draftKey()
+      && !current?.messages.some(message => message.role === 'user' && !pending.userIds.has(message.id));
+  }
   // Project chats open in Terminal (the CLI handles its own permissions); the
   // Home workspace agent opens as Chat. Each side remembers its last explicit
   // choice; each session still owns its CLI handoff.
@@ -75,7 +88,7 @@
     window.RadialFluidChat?.dismiss();
     const was = mode;
     mode = next; document.body.classList.toggle('native-chat', mode === 'chat');
-    if (mode === 'chat' && was !== 'chat') queueMicrotask(() => { render(); const log = $('nativeChatMessages'); log.scrollTop = log.scrollHeight; }); // the transcript was skipped while hidden
+    if (mode === 'chat' && was !== 'chat') queueMicrotask(render); // the transcript was skipped while hidden
     $('nativeChatPanel').hidden = mode !== 'chat';
     $('nativeChatToolbar').hidden = mode === 'terminal' && !terminalChatId;
     document.querySelectorAll<HTMLButtonElement>('[data-chat-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.chatView === mode)));
@@ -122,7 +135,7 @@
         if (unpicked() && sameContext(context) && mode !== preferredView(context.home)) await switchView(preferredView(context.home), true, since);
       }
       composer?.refresh(); render();
-    } catch (error) { uiError = errorText(error); }
+    } catch (error) { if (sameContext(context)) uiError = errorText(error); }
     finally { loading = false; render(); hooks.renderRail(); }
   }
   // `since`: an automatic switch (a refresh showing a project's chat, or starting
@@ -141,7 +154,7 @@
     let first: string | null = null, attached: ChatAttachment[] = [], pending: PendingChatSettings | undefined;
     const standDown = async () => {
       if (!first) return; // an existing chat stays the project's chat
-      if (current?.id === first) { current = null; composer!.clear(first); composer!.restore(attached, key); }
+      if (current?.id === first) { current = null; drafts.delete(first); drafts.set(key, $('nativeChatInput').value); composer!.clear(first); composer!.restore(attached, key); }
       leaveTerminal(first);
       if (selected.get(key) === first) saveSelection(key, null);
       if (pending && !pendingSettings.has(key)) pendingSettings.set(key, pending);
@@ -167,6 +180,7 @@
         const made = await window.radial.nativeChatGet(created.id);
         if (overtaken(created.id)) { await standDown(); return; }
         current = made; composer!.clear(key); composer!.restore(attached); remember(current);
+        drafts.delete(key); drafts.set(made.id, $('nativeChatInput').value);
         // A chat picked meanwhile keeps the selection; its own refresh shows it.
         if (!pickedSince(key, since, created.id)?.chat) saveSelection(key, current.id);
       }
@@ -181,7 +195,7 @@
       if (view === 'terminal') {
         // The terminal waits for the project's terminal list; a pick in that wait wins too.
         if (!await hooks.openTerminal(session, () => !overtaken(id)) && overtaken(id)) { await standDown(); return; }
-      } else { $('nativeChatInput').value = drafts.get(id) || ''; $('nativeChatInput').focus(); }
+      } else if (!automatic) $('nativeChatInput').focus();
       if (first) booted.set(key, first);
       hooks.renderRail();
     } catch (error) { uiError = errorText(error); }
@@ -236,12 +250,14 @@
     const messages = current?.messages || [];
     if (log.dataset.chat !== (current?.id || contextKey)) { window.RadialDiffs?.clear(log); window.RadialFluidChat?.clear(log); log.replaceChildren(); log.dataset.chat = current?.id || contextKey; windowSize = PAGE; }
     if (!messages.length) {
-      if (!log.querySelector('.native-chat-empty')) { window.RadialFluidChat?.clear(log); log.innerHTML = `<div class="native-chat-empty"><span class="native-chat-empty-logo" aria-hidden="true">${hooks.radialLogo()}</span><h2>What are we working on?</h2><p>${hooks.context().home ? 'Ask across your websites and workspace.' : 'Build, refine, or ask about this website.'}</p></div>`; }
-      log.querySelector<HTMLElement>('.native-chat-empty-logo')!.hidden = !hooks.context().home;
-      log.querySelector('.native-chat-empty p')!.textContent = hooks.context().home ? 'Ask across your websites and workspace.' : 'Build, refine, or ask about this website.';
+      if (!log.querySelector('.native-chat-empty')) { window.RadialFluidChat?.clear(log); log.innerHTML = `<div class="native-chat-empty"><span class="native-chat-empty-logo" aria-hidden="true">${hooks.radialLogo()}</span><h2>What are we working on?</h2><p></p></div>`; }
+      const empty = log.querySelector<HTMLElement>('.native-chat-empty')!;
+      empty.hidden = loading || !!uiError || !!current?.error || !!current?.recovery || awaitingSend();
+      empty.querySelector<HTMLElement>('.native-chat-empty-logo')!.hidden = !hooks.context().home;
+      empty.querySelector('p')!.textContent = hooks.context().home ? 'Ask across your websites and workspace.' : 'Build, refine, or ask about this website.';
       return;
     }
-    for (const node of [...log.children] as TranscriptNode[]) if (!node.dataset.messageKey && node.id !== 'nativeChatWorking' && node.id !== 'nativeChatEarlier') node.remove();
+    for (const node of [...log.children] as TranscriptNode[]) if (!node.dataset.messageKey && !['nativeChatWorking', 'nativeChatEarlier', 'nativeChatSending'].includes(node.id)) node.remove();
     const previous = new Map(([...log.children] as TranscriptNode[]).filter(node => node.dataset.messageKey).map(node => [node.dataset.messageKey!, node] as const));
     const groups: TranscriptGroup[] = [];
     for (const message of messages) {
@@ -277,7 +293,7 @@
       if (!group.tools) {
         const message = group.message;
         const text = displayMessageText(message);
-        const streaming = current!.state === 'working';
+        const streaming = message.role === 'assistant' && message === messages.at(-1) && current!.state === 'working';
         if (node._messageText !== text || node._streaming !== streaming) {
           const body = node.querySelector<HTMLElement>('.native-chat-body')!;
           window.RadialFluidChat?.clear(body);
@@ -292,7 +308,7 @@
             actions.push({ id: 'edit', label: 'Edit and resend', icon: 'IconPencil', action: () => { const latest = current!.messages.find(item => item.id === message.id) || message; $('nativeChatInput').value = displayMessageText(latest); composer!.restore(latest.attachments || []); editing = true; render(); $('nativeChatInput').focus(); } });
           } else {
             actions.push({ id: 'retry', label: 'Retry', icon: 'IconArrowRotateClockwise', disabled: sending || (['working', 'approval'] as (string | undefined)[]).includes(current?.state), action: () => retryMessage(message) });
-            if (!current!.home) actions.push({ id: 'preview', label: 'Open preview', icon: 'IconWindowApp', action: () => hooks.openPreview() }, { id: 'review', label: 'Review changes', icon: 'IconDifferenceModified', action: () => hooks.reviewChanges() });
+            if (!current!.home) actions.push({ id: 'preview', label: 'Open preview', icon: 'IconWindowApp', action: () => hooks.openPreview() });
           }
           window.RadialFluidChat.actions(actionBar!, actions);
         } else {
@@ -305,7 +321,7 @@
               actionBar.append(edit);
             } else {
               const retry = messageAction('Retry', hooks.icon('IconArrowRotateClockwise', 14), () => retryMessage(message)); retry.dataset.retry = '1'; actionBar.append(retry);
-              if (!current!.home) { actionBar.append(messageAction('Open preview', hooks.icon('IconWindowApp', 14), () => hooks.openPreview()), messageAction('Review changes', hooks.icon('IconDifferenceModified', 14), () => hooks.reviewChanges())); }
+              if (!current!.home) actionBar.append(messageAction('Open preview', hooks.icon('IconWindowApp', 14), () => hooks.openPreview()));
             }
           }
           actionBar?.querySelectorAll<HTMLButtonElement>('[data-retry]').forEach(button => button.disabled = sending || (['working', 'approval'] as (string | undefined)[]).includes(current?.state));
@@ -375,7 +391,7 @@
     const user = (current.messages.slice(0, index) as ChatMessage[] & { findLast(predicate: (item: ChatMessage) => boolean): ChatMessage | undefined }).findLast(item => item.role === 'user');
     if (!user) return;
     if (!await hooks.confirm('This sends the prompt again in this conversation. Earlier messages and file changes are kept.', { title: 'Retry message?', okLabel: 'Retry', danger: false })) return;
-    if (current?.id !== targetId) return;
+    if (current?.id !== targetId || sending || stopping || switching) return;
     const savedFiles = composer!.files(), savedDraft = $('nativeChatInput').value, wasEditing = editing;
     composer!.restore(user.attachments || []);
     await send(user.sourceText || user.text, user.text);
@@ -594,46 +610,73 @@
     if (current && (current.revision || 0) < (seen.get(current.id) || 0)) resync(current.id);
     $('nativeChatTitle').textContent = current?.title || providerLabels[settings().engine || 'codex'];
     $('nativeChatToolbar').dataset.chatId = current?.id || '';
-    const log = $('nativeChatMessages'), nearEnd = mode === 'chat' && log.scrollHeight - log.scrollTop - log.clientHeight < 100;
+    const log = $('nativeChatMessages');
+    const follow = log.dataset.chat !== draftKey() || log.scrollHeight - log.scrollTop - log.clientHeight < 100;
     // Hidden behind Terminal (the default for projects), the transcript waits.
     if (mode === 'chat') renderTranscript(log);
+    let receipt = $('nativeChatSending') as HTMLElement | null;
+    if (mode === 'chat' && awaitingSend()) {
+      if (!receipt) {
+        receipt = document.createElement('article'); receipt.id = 'nativeChatSending';
+        receipt.className = 'native-chat-message user native-chat-body'; receipt.setAttribute('aria-label', 'You');
+        log.insertBefore(receipt, $('nativeChatWorking'));
+      }
+      if (receipt.textContent !== submitting!.text) receipt.textContent = submitting!.text;
+    } else receipt?.remove();
     let working = $('nativeChatWorking');
     if (!working) {
       working = document.createElement('div');
       working.id = 'nativeChatWorking';
       working.className = 'native-chat-working';
       working.setAttribute('role', 'status');
-      working.innerHTML = '<span class="shimmer-text">Working…</span>';
+      working.innerHTML = '<span></span>';
       log.appendChild(working);
     }
-    working.hidden = !(sending || current?.state === 'working') || !!(uiError || current?.error || switching || current?.approval);
-    if (nearEnd) log.scrollTop = log.scrollHeight;
-    const busy = sending || (['working', 'approval'] as (string | undefined)[]).includes(current?.state);
+    const active = current?.state === 'working' || current?.state === 'approval';
+    const activity = loading ? 'Opening conversation…' : awaitingSend() ? 'Sending…' :
+      stopping && active ? 'Stopping…' :
+      current?.state === 'working' && !current.error && !current.unsupportedRequest && !current.nativeInputNotice
+        ? current.turnId && !current.nativePendingPrompt ? 'Working…' : 'Waiting for the agent…' : '';
+    const activityText = working.firstElementChild!;
+    if (activityText.textContent !== activity) activityText.textContent = activity;
+    activityText.classList.toggle('shimmer-text', activity === 'Working…');
+    working.hidden = !activity;
+    if (mode === 'chat' && follow) log.scrollTop = log.scrollHeight;
+    const busy = sending || active;
     renderSettings(sending || stopping || switching || loading || configuring);
-    $('nativeChatInput').disabled = loading || sending;
+    $('nativeChatInput').readOnly = loading || sending;
     if ($('nativeChatAttach')) ($('nativeChatAttach') as HTMLButtonElement).disabled = loading || sending;
     $('nativeChatSend').disabled = loading || sending || stopping || configuring || switching || composer?.busy() || (!$('nativeChatInput').value.trim() && !composer?.files().length);
     // A missing awaitingTerminalThread sets disabled to undefined, which the DOM reads as false.
     document.querySelectorAll<HTMLButtonElement>('[data-chat-view]').forEach(button => { button.disabled = loading || switching || sending || stopping || configuring || composer?.busy() || (button.dataset.chatView === 'chat' && current?.awaitingTerminalThread as boolean); });
     $('nativeChatToolbar').setAttribute('aria-busy', String(switching));
     $('nativeChatViewStatus').textContent = switching ? 'Switching view…' : mode === 'terminal' ? current?.awaitingTerminalThread ? 'Opening terminal…' : uiError : '';
-    $('nativeChatStop').hidden = !busy;
+    $('nativeChatStop').hidden = !active;
     $('nativeChatStop').disabled = switching || stopping;
     $('nativeChatSend').hidden = busy && !$('nativeChatInput').value.trim() && !composer?.files().length;
-    $('nativeChatSend').setAttribute('aria-label', busy ? 'Queue message' : 'Send message');
-    $('nativeChatSend').title = busy ? 'Queue for after this response' : 'Send message';
-    $('nativeChatSend').innerHTML = busy ? '+' : hooks.icon('IconArrowUp', 16);
+    $('nativeChatSend').setAttribute('aria-label', active ? 'Queue message' : 'Send message');
+    $('nativeChatSend').title = active ? 'Queue for after this response' : 'Send message';
+    $('nativeChatSend').innerHTML = active ? '+' : hooks.icon('IconArrowUp', 16);
     $('nativeChatEditNote')!.hidden = !editing;
     renderQueue();
-    const recovery = $('nativeChatRecovery')!; recovery.hidden = !(current?.recovery || current?.error); recovery.querySelector('span')!.textContent = current?.recovery || current?.error || '';
-    recovery.querySelector<HTMLButtonElement>('[data-retry]')!.disabled = busy;
-    $('nativeChatLatest')!.hidden = nearEnd || log.scrollHeight <= log.clientHeight + 100;
+    const recovery = $('nativeChatRecovery')!;
+    const recoveryText = current?.unsupportedRequest ? 'This request needs Terminal. Open Terminal to check the conversation and continue there.' : current?.recovery || current?.error || '';
+    recovery.hidden = !recoveryText;
+    if (recovery.querySelector('span')!.textContent !== recoveryText) recovery.querySelector('span')!.textContent = recoveryText;
+    const retry = recovery.querySelector<HTMLButtonElement>('[data-retry]')!;
+    retry.hidden = !!current?.unsupportedRequest || !lastUserId();
+    retry.disabled = busy;
+    $('nativeChatLatest')!.hidden = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
     $('nativeChatStatus').dataset.state = uiError || current?.error ? 'error' : current?.state || '';
-    $('nativeChatStatus').textContent = uiError || (current?.state === 'approval' ? 'Waiting for your response' : '');
-    if (current?.pendingSettings && (current.pendingSettings.permissionMode !== 'full' || current.pendingSettings.model) && !uiError) $('nativeChatStatus').textContent += ($('nativeChatStatus').textContent ? ' · ' : '') + 'Changes apply to next message';
+    const wasStopped = current && stopped.has(current.id) && stopped.get(current.id) === lastUserId();
+    let status = uiError || (current?.state === 'approval' && !stopping ? 'Waiting for your response' : !busy && wasStopped && !recoveryText ? 'Response stopped' : '');
+    if (current?.pendingSettings && (current.pendingSettings.permissionMode !== 'full' || current.pendingSettings.model) && !uiError) status += (status ? ' · ' : '') + 'Changes apply to next message';
+    if ($('nativeChatStatus').textContent !== status) $('nativeChatStatus').textContent = status;
     window.RadialFluidChat?.sync();
     const nativeNotice = $('nativeChatTerminalNotice')!;
-    nativeNotice.hidden = !current?.nativeInputNotice; nativeNotice.querySelector('span')!.textContent = current?.nativeInputNotice || '';
+    nativeNotice.hidden = !current?.nativeInputNotice;
+    const notice = nativeNotice.querySelector('span')!;
+    if (notice.textContent !== (current?.nativeInputNotice || '')) notice.textContent = current?.nativeInputNotice || '';
     const approval = current?.approval, pane = $('nativeChatApproval');
     pane.hidden = !approval;
     if (!approval) { pane.dataset.request = ''; window.RadialFluidChat?.clear(pane); return; }
@@ -672,22 +715,34 @@
     catch (error) { if (current?.id === id) { uiError = errorText(error); render(); } return false; }
   }
   async function send(text: string = $('nativeChatInput').value.trim(), displayText: string = text, allowQueue = false): Promise<boolean> {
-    if (!text.trim() && composer?.files().length) text = displayText = 'Please review the attached files.';
-    if (composer?.busy()) return false;
+    // Chosen from the composer only after that project's chat has opened.
+    if (!enabled || !composer || sending || stopping || configuring || switching || composer.busy()) return false;
+    const target = hooks.context(), key = keyOf(target), shown = contextKey === key;
+    if (allowQueue && (loading || !shown)) return false;
+    const attached = shown ? composer.files() : [];
+    if (!text.trim() && attached.length) text = displayText = 'Please review the attached files.';
+    if (!text.trim()) return false;
     if (allowQueue && current && ['working', 'approval'].includes(current.state)) {
-      if (sending || stopping || configuring || switching || !text.trim()) return false;
-      const id = current.id; sending = true; render();
-      try { const result = await window.radial.nativeChatQueue(id, text, displayText, composer!.files()); if (current?.id === id) { current = result; composer!.take(); $('nativeChatInput').value = ''; editing = false; } return true; }
-      catch (error) { uiError = errorText(error); return false; }
+      const id = current.id; sending = true; uiError = ''; render();
+      try {
+        const result = await window.radial.nativeChatQueue(id, text, displayText, attached);
+        drafts.delete(id); composer.clear(id);
+        if (current?.id === id) {
+          if ((result.revision || 0) >= (current.revision || 0)) current = result;
+          $('nativeChatInput').value = ''; editing = false;
+        }
+        return true;
+      } catch (error) { if (current?.id === id) uiError = errorText(error); return false; }
       finally { sending = false; render(); }
     }
-    // configure() turns `enabled` on before it awaits nativeChatList and appIsDev and
-    // makes the composer: a send in that gap can't run yet, like one while switching.
-    if (!enabled || !composer || sending || configuring || switching || !text.trim()) return false;
-    const target = hooks.context(), attached = composer.files(), draftOwner = current?.id || contextKey;
+    const draftOwner = shown ? draftKey() : key;
+    const draft = allowQueue ? $('nativeChatInput').value : displayText;
     const targetId = current?.repoDir === target.repoDir && current?.home === target.home ? current.id : null;
     let owner = draftOwner;
-    sending = true; uiError = ''; setMode('chat'); render();
+    sending = true; uiError = '';
+    submitting = { owner, text: displayText, userIds: new Set(current?.messages.map(message => message.id)) };
+    if (allowQueue) $('nativeChatInput').value = '';
+    setMode('chat'); render();
     try {
       while (loading) await new Promise(resolve => setTimeout(resolve, 20));
       await refresh();
@@ -700,26 +755,47 @@
         // this passes none. Callers send from an open project or after initHomeTab;
         // otherwise main's create() rejects it.
         const created = await window.radial.nativeChatCreate(c.repoDir!, c.home, pendingSettings.get(key)?.engine || 'codex');
-        if (pending) { if (pending.model) await window.radial.nativeChatConfigure(created.id, pending.model, pending.effort); if (pending.permissionMode) await window.radial.nativeChatUpdate(created.id, { permissionMode: pending.permissionMode }); pendingSettings.delete(key); }
-        if (contextKey !== key) throw new Error('The selected project changed. Review your message before sending.');
+        let made: ChatSession;
+        try {
+          if (pending?.model) await window.radial.nativeChatConfigure(created.id, pending.model, pending.effort);
+          if (pending?.permissionMode) await window.radial.nativeChatUpdate(created.id, { permissionMode: pending.permissionMode });
+          made = await window.radial.nativeChatGet(created.id);
+          if (contextKey !== key || !sameContext(target)) throw new Error('The selected project changed. Review your message before sending.');
+        } catch (error) {
+          await discard(created.id);
+          throw error;
+        }
+        if (pending) pendingSettings.delete(key);
         composer!.clear(draftOwner);
-        current = await window.radial.nativeChatGet(created.id); owner = current.id; composer!.restore(attached); remember(current); saveSelection(key, current.id); await hooks.selectPreview(current);
+        current = made; owner = current.id; submitting.owner = owner;
+        composer!.restore(attached); remember(current); saveSelection(key, current.id);
+        drafts.delete(draftOwner);
+        Promise.resolve(hooks.selectPreview(current)).catch(() => {});
       }
       if (['working', 'approval'].includes(current.state)) throw new Error(current.state === 'approval' ? 'This chat is waiting for your approval. Respond to the pending request before sending another message.' : 'This chat is still working. Wait for it to finish or stop it before sending another message.');
-      $('nativeChatInput').value = ''; drafts.set(current.id, ''); drafts.set(contextKey, '');
       const id = current.id;
-      current.state = 'working'; render();
+      submitting.owner = owner = id;
+      submitting.userIds = new Set(current.messages.map(message => message.id));
+      $('nativeChatInput').value = ''; drafts.delete(id); composer.clear(id); stopped.delete(id);
+      render();
       const result = await window.radial.nativeChatSend(id, text, displayText, attached);
-      if (current?.id === id && result.state !== 'error') { composer!.clear(draftOwner); composer!.take(); editing = false; }
-      if (current?.id === id) { current = result; render(); }
-      if (result.state === 'error') throw new Error(result.error || 'Could not send. Your message is still here to retry.');
+      const latest = current?.id === id && (current.revision || 0) > (result.revision || 0) ? current : result;
+      if (current?.id === id) { current = latest; editing = false; }
+      if (latest.state === 'error') {
+        // Main kept the submitted message. Retry uses that transcript entry.
+        if (latest.messages.some(message => message.role === 'user' && !submitting!.userIds.has(message.id))) return false;
+        throw new Error(latest.error || 'Could not send. Your draft is still here.');
+      }
       return true;
     } catch (error) {
-      drafts.set(owner, displayText); composer!.restore(attached, owner);
-      if ((current?.id || contextKey) === owner) { $('nativeChatInput').value = displayText; uiError = errorText(error); }
+      if (draftKey() !== owner || awaitingSend()) {
+        drafts.set(owner, draft); composer!.restore(attached, owner);
+        if (draftKey() === owner) $('nativeChatInput').value = draft;
+      }
+      if (draftKey() === owner) uiError = errorText(error);
       return false;
     }
-    finally { sending = false; render(); }
+    finally { submitting = undefined; sending = false; render(); }
   }
   function resync(id: string): void {
     if (resyncing === id) return;
@@ -747,7 +823,7 @@
   // A chat main deleted: out of the cache, the rail, the selection and the panel.
   function forget(id: string): void {
     const session = cache.get(id);
-    cache.delete(id); termRecords.delete(id); seen.delete(id); drafts.delete(id); composer?.clear(id);
+    cache.delete(id); termRecords.delete(id); seen.delete(id); drafts.delete(id); stopped.delete(id); composer?.clear(id);
     if (session && selected.get(keyOf(session)) === id) saveSelection(keyOf(session), null);
     for (const [key, chat] of booted) if (chat === id) booted.delete(key);
     if (current?.id === id) current = null;
@@ -843,11 +919,15 @@
     const panel = $('nativeChatPanel'), form = $('nativeChatForm');
     form.before($('nativeChatStatus'));
     window.RadialFluidChat?.mount(form);
-    const latest = window.RadialChatResponses.button('Jump to latest', () => { const log = $('nativeChatMessages'); log.scrollTop = log.scrollHeight; latest.hidden = true; }); latest.id = 'nativeChatLatest'; latest.hidden = true; $('nativeChatMessages').after(latest);
+    const log = $('nativeChatMessages'); log.tabIndex = -1;
+    const latest = window.RadialChatResponses.button('Jump to latest', () => {
+      latest.hidden = true; log.scrollTop = log.scrollHeight; log.focus({ preventScroll: true });
+    }); latest.id = 'nativeChatLatest'; latest.hidden = true; log.after(latest);
     $('nativeChatMessages').addEventListener('scroll', () => { const log = $('nativeChatMessages'); latest.hidden = log.scrollHeight - log.scrollTop - log.clientHeight < 100; if (log.scrollTop < 120) showEarlier(log); }, { passive: true });
-    const nativeNotice = document.createElement('div'); nativeNotice.id = 'nativeChatTerminalNotice'; nativeNotice.className = 'chat-recovery'; nativeNotice.hidden = true; nativeNotice.append(document.createElement('span'), window.RadialChatResponses.button('Open Terminal', () => switchView('terminal'))); form.before(nativeNotice);
+    const nativeNotice = document.createElement('div'); nativeNotice.id = 'nativeChatTerminalNotice'; nativeNotice.className = 'chat-recovery'; nativeNotice.hidden = true; nativeNotice.innerHTML = '<span role="status"></span>';
+    nativeNotice.append(window.RadialChatResponses.button('Open Terminal', () => switchView('terminal'))); form.before(nativeNotice);
     const queue = document.createElement('div'); queue.id = 'nativeChatQueue'; queue.className = 'chat-queue'; queue.hidden = true; form.before(queue);
-    const recovery = document.createElement('div'); recovery.id = 'nativeChatRecovery'; recovery.className = 'chat-recovery'; recovery.hidden = true; recovery.innerHTML = '<span></span>';
+    const recovery = document.createElement('div'); recovery.id = 'nativeChatRecovery'; recovery.className = 'chat-recovery'; recovery.hidden = true; recovery.innerHTML = '<span role="status"></span>';
     const retry = window.RadialChatResponses.button('Retry last message', () => retryMessage()); retry.dataset.retry = '1';
     const terminal = window.RadialChatResponses.button('Open Terminal', () => switchView('terminal')); recovery.append(retry, terminal); form.before(recovery);
     const editNote = document.createElement('div'); editNote.id = 'nativeChatEditNote'; editNote.className = 'chat-edit-note'; editNote.hidden = true; editNote.textContent = 'Sending as a follow-up. Earlier messages and changes are kept.'; form.before(editNote);
@@ -865,16 +945,30 @@
     $('nativeChatPermissions').onkeydown = event => { if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); showPermissions(); } };
     $('nativeChatSend').innerHTML = hooks.icon('IconArrowUp', 16);
     document.querySelectorAll<HTMLButtonElement>('[data-chat-view]').forEach(button => {
-      button.innerHTML = hooks.icon(button.dataset.chatView === 'chat' ? 'IconBubbleText' : 'IconConsole', 14);
       button.onclick = () => switchView(button.dataset.chatView as ChatView);
     });
-    $('nativeChatForm').onsubmit = event => { event.preventDefault(); send($('nativeChatInput').value.trim(), $('nativeChatInput').value.trim(), true); };
+    const sendDraft = () => {
+      const input = $('nativeChatInput');
+      if (document.activeElement === $('nativeChatSend')) input.focus();
+      send(input.value.trim(), input.value.trim(), true);
+    };
+    $('nativeChatForm').onsubmit = event => { event.preventDefault(); sendDraft(); };
     $('nativeChatInput').oninput = () => render();
-    $('nativeChatInput').onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send($('nativeChatInput').value.trim(), $('nativeChatInput').value.trim(), true); } };
+    $('nativeChatInput').onkeydown = event => {
+      if (event.key !== 'Enter') return;
+      if (event.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
+      if (!event.shiftKey) { event.preventDefault(); if (!event.repeat) sendDraft(); }
+    };
     $('nativeChatStop').onclick = async () => {
       const id = current?.id; if (!id || switching || stopping) return;
-      stopping = true; render();
-      try { await window.radial.nativeChatStop(id); }
+      const messageId = lastUserId();
+      if (document.activeElement === $('nativeChatStop')) $('nativeChatInput').focus();
+      stopping = true; uiError = ''; render();
+      try {
+        const result = await window.radial.nativeChatStop(id);
+        if (current?.id === id && (result.revision || 0) >= (current.revision || 0)) current = result;
+        stopped.set(id, messageId);
+      }
       catch (error) { if (current?.id === id) uiError = errorText(error); }
       finally { stopping = false; render(); }
     };
