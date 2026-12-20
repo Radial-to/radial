@@ -778,7 +778,8 @@ export type StyleEditResult =
   | { ok: false; reason: string; message?: string };
 export interface ImageSwapResult {
   ok: boolean;
-  reason?: TextEditFailure['reason'];
+  reason?: TextEditFailure['reason'] | 'image-destination-unverified';
+  message?: string;
   relFile?: string;
   line?: number;
   candidates?: SourceCandidate[];
@@ -1531,7 +1532,7 @@ export interface RadialApi {
   removeElement(repoDir: string, spec: SubjectSpec): Promise<StructuralEditResult>;
   wrapElement(repoDir: string, spec: SubjectSpec): Promise<StructuralEditResult>;
   unwrapElement(repoDir: string, spec: SubjectSpec): Promise<StructuralEditResult>;
-  applyImageEdit(repoDir: string, oldSrc: string): Promise<ImageSwapResult | { ok: false; reason: 'cancelled' }>;
+  applyImageEdit(repoDir: string, oldSrc: string, documentUrl: string | null, stillCurrent: () => boolean): Promise<ImageSwapResult | { ok: false; reason: 'cancelled' | 'stale-picker' }>;
   // Code panel: locate the selected element in source, and open it in the user's IDE.
   codeResolveSource(repoDir: string, sel: ElementContext): Promise<SourceLocation>;
   codeOpenInEditor(args: OpenInEditorArgs): Promise<OpenInEditorResult>;

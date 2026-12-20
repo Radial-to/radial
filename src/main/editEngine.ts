@@ -54,6 +54,10 @@ export type OccurrenceChoice =
 export interface TextEditOptions {
   /** Locate and report, but write nothing (the result then carries no contents). */
   dryRun?: boolean;
+  /** Prepare the replacement after the source edit is resolved, before writing it. */
+  beforeWrite?: () => void;
+  /** A verified literal image src must never fall back to another occurrence. */
+  imageTarget?: { file: string; source: string; start: number };
 }
 
 /**
@@ -575,7 +579,11 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
     return { ok: false, reason: 'interpolated-text', message: 'This text appears to be dynamic/interpolated and is not directly editable yet.' };
   }
 
-  const occurrences = findOccurrences(repoDir, original);
+  const target = opts.imageTarget;
+  const occurrences = target
+    ? occurrencesIn(repoDir, target.file, target.source, original).filter(o => o.start === target.start && o.exact)
+    : findOccurrences(repoDir, original);
+  if (target && !occurrences.length) return { ok: false, reason: 'not-found', strategy: 'none', candidates: [] };
   // Structural pin first: the occurrence INSIDE the clicked element's own source
   // range. Twins elsewhere (same copy on another page, or twice in this file)
   // are never candidates, so a score tie can't pick the wrong one.
@@ -621,6 +629,7 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
     return { ok: false, reason: 'read-failed', message: (e as Error).message };
   }
 
+  if (target && content !== target.source) return { ok: false, reason: 'not-found', strategy: 'none', candidates: [] };
   // What was typed is page text: written raw, a quote ended the JS string it
   // landed in and a brace opened an expression. Escape it for where it lands
   // (sourceContext.ts), or refuse where text can't go as typed. If reading the
@@ -635,6 +644,7 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
 
   if (!opts.dryRun) {
     try {
+      opts.beforeWrite?.();
       fs.writeFileSync(chosen.file, updated, 'utf8');
     } catch (e) {
       return { ok: false, reason: 'write-failed', message: (e as Error).message };

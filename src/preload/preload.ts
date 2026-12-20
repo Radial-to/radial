@@ -99,7 +99,14 @@ contextBridge.exposeInMainWorld('radial', {
   removeElement: (repoDir, spec) => ipcRenderer.invoke('edit:removeElement', { repoDir, spec }),
   wrapElement: (repoDir, spec) => ipcRenderer.invoke('edit:wrapElement', { repoDir, spec }),
   unwrapElement: (repoDir, spec) => ipcRenderer.invoke('edit:unwrapElement', { repoDir, spec }),
-  applyImageEdit: (repoDir, oldSrc) => ipcRenderer.invoke('edit:applyImage', { repoDir, oldSrc }),
+  applyImageEdit: async (repoDir, oldSrc, documentUrl, stillCurrent) => {
+    const pick = await ipcRenderer.invoke('edit:applyImage', { repoDir, oldSrc, documentUrl });
+    if (!pick.token) return pick;
+    // Check the initiating renderer after the dialog, without exposing a file path.
+    let current = false;
+    try { current = stillCurrent() === true; } catch {}
+    return ipcRenderer.invoke('edit:finishImage', pick.token, current);
+  },
   // Code panel: locate the selected element in source, and open it in the user's IDE.
   codeResolveSource: (repoDir, sel) => ipcRenderer.invoke('code:resolveSource', { repoDir, sel }),
   codeOpenInEditor: (args) => ipcRenderer.invoke('code:openInEditor', args),

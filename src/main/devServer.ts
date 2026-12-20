@@ -11,7 +11,7 @@ import * as projectData from './projectData';
  * static server so the rest of the app behaves identically.
  */
 
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -93,6 +93,8 @@ interface ServerHandleBase {
 /** Radial's own dev server for a node project: the process it spawned (startNode). */
 export interface NodeServerHandle extends ServerHandleBase {
   project: NodeProject;
+  /** Only a direct Astro launch with a known asset root can authorize a picker write. */
+  astroAssetRoot?: string | null;
   /** The dev server process Radial spawned, its process group's leader. */
   child: ChildProcess;
   external?: undefined;
@@ -616,6 +618,21 @@ async function start(repoDir: string, { onLog = () => {}, onStatus = () => {}, o
   throw new Error('Could not detect how to run this project (no dev script, no index.html).');
 }
 
+/** Map a decoded URL path to the file the built-in static server would serve. */
+export function resolveStaticFile(root: string, urlPath: string): { status: 200; file: string } | { status: 403 | 404; file?: string } {
+  // Dotfiles and project memory stay private in the preview.
+  if (urlPath.split('/').some((seg) => seg.startsWith('.') && seg !== '.' && seg !== '..')
+    || /^\/(AGENTS|CLAUDE)\.md$/i.test(urlPath)) return { status: 404 };
+  let file = path.join(root, urlPath);
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+  if (!fs.existsSync(file)) {
+    if (fs.existsSync(file + '.html')) file += '.html';
+    else return { status: 404, file };
+  }
+  if (!path.resolve(file).startsWith(path.resolve(root) + path.sep)) return { status: 403 };
+  return { status: 200, file };
+}
+
 function startStatic(repoDir: string, project: StaticProject, onLog: OnLog, onChanged: (() => void) | null): Promise<StaticServerHandle> {
   return new Promise((resolve, reject) => {
     const root = project.staticRoot;
@@ -643,26 +660,11 @@ function startStatic(repoDir: string, project: StaticProject, onLog: OnLog, onCh
     const server = http.createServer((req, res) => {
       try {
         const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-        // Never serve dotfiles/dirs (e.g. .radial/, .git/) — mirrors real hosts
-        // and keeps Radial's context files out of the previewed site. Also keep
-        // project-memory files (AGENTS.md / CLAUDE.md) private.
-        if (urlPath.split('/').some((seg) => seg.startsWith('.') && seg !== '.' && seg !== '..')
-          || /^\/(AGENTS|CLAUDE)\.md$/i.test(urlPath)) {
-          res.writeHead(404); res.end('Not found'); return;
+        const resolved = resolveStaticFile(root, urlPath);
+        if (resolved.status !== 200) {
+          res.writeHead(resolved.status); res.end(resolved.status === 403 ? 'Forbidden' : 'Not found'); return;
         }
-        let filePath = path.join(root, urlPath);
-        if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
-          filePath = path.join(filePath, 'index.html');
-        }
-        if (!fs.existsSync(filePath)) {
-          // try .html extension (clean URLs)
-          if (fs.existsSync(filePath + '.html')) filePath += '.html';
-          else { res.writeHead(404); res.end('Not found'); return; }
-        }
-        // prevent path traversal
-        if (!path.resolve(filePath).startsWith(path.resolve(root))) {
-          res.writeHead(403); res.end('Forbidden'); return;
-        }
+        const filePath = resolved.file;
         const ext = path.extname(filePath).toLowerCase();
         res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
         fs.createReadStream(filePath).pipe(res);
@@ -782,12 +784,70 @@ function freePort(): Promise<number> {
   });
 }
 
+// An explicit script-shell says nothing about which npm will run the script.
+// Require the same external npm CLI layout before either shell check.
+function recognizedNpmCli(repoDir: string, npm: string): boolean {
+  try {
+    const cli = fs.realpathSync(npm);
+    const repo = fs.realpathSync(repoDir) + path.sep;
+    return path.isAbsolute(npm) && cli.endsWith('/node_modules/npm/bin/npm-cli.js') &&
+      !cli.startsWith(repo) && !path.resolve(npm).startsWith(repo) && fs.statSync(cli).isFile();
+  } catch { return false; }
+}
+
+// Ask the same npm installation for just the effective script-shell setting.
+// npm reports its POSIX default as null.
+async function implicitNpmShell(repoDir: string, npm: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  try {
+    return await new Promise<boolean>(resolve => {
+      execFile(npm, ['config', 'get', 'script-shell', '--offline', '--no-update-notifier'], {
+        cwd: repoDir, env, timeout: 3000, maxBuffer: 4096, encoding: 'utf8',
+      }, (error, stdout, stderr) => resolve(!error && !stderr && /^(null|\/bin\/sh)\n$/.test(stdout)));
+    });
+  } catch { return false; }
+}
+
+export async function astroLaunchRoot(repoDir: string, project: NodeProject, runner: PackageManager, env: NodeJS.ProcessEnv, npm?: string): Promise<string | null> {
+  if (project.framework !== 'astro' || runner !== 'npm' || process.platform === 'win32') return null;
+  if (!npm || env.NODE_OPTIONS || !recognizedNpmCli(repoDir, npm)) return null;
+  const keys = Object.keys(env).filter(k => /^npm_config_script[-_]shell$/i.test(k));
+  if (keys.length > 1 || (keys.length && env[keys[0]] !== '/bin/sh')) return null;
+  if (!keys.length && !await implicitNpmShell(repoDir, npm, env)) return null;
+  return astroConfigRoot(repoDir, project);
+}
+
+// A declared script/config can invalidate launch evidence, never supply it alone.
+export function astroConfigRoot(repoDir: string, project: NodeProject): string | null {
+  if (project.framework !== 'astro') return null;
+  try {
+    const pkg: PackageJson = JSON.parse(fs.readFileSync(path.join(repoDir, 'package.json'), 'utf8'));
+    const script = project.devScript;
+    if (pkg.scripts?.[script] !== 'astro dev' || pkg.scripts[`pre${script}`]) return null;
+    const configs = fs.readdirSync(repoDir).filter(name => /^astro\.config\.[cm]?[jt]s$/.test(name));
+    if (configs.length > 1) return null;
+    if (!configs.length) return path.join(repoDir, 'public');
+    const file = path.join(repoDir, configs[0]);
+    if (!fs.lstatSync(file).isFile()) return null;
+    const text = fs.readFileSync(file, 'utf8').trim();
+    const body = text.replace(/^import\s*\{\s*defineConfig\s*\}\s*from\s*(['"])astro\/config\1\s*;?\s*/, '');
+    const object = /^export\s+default\s+defineConfig\s*\(([\s\S]*)\)\s*;?$/.exec(body)?.[1] ??
+      /^export\s+default\s+([\s\S]+?)\s*;?$/.exec(body)?.[1];
+    if (!object) return null;
+    if (/^\s*\{\s*\}\s*$/.test(object)) return path.join(repoDir, 'public');
+    const literal = /^\s*\{\s*(?:publicDir|'publicDir'|"publicDir")\s*:\s*(['"])(?:\.\/)?([\w-]+(?:\/[\w-]+)*)\/?\1\s*,?\s*\}\s*$/.exec(object);
+    return literal ? path.join(repoDir, literal[2]) : null;
+  } catch { return null; }
+}
+
 async function startNode(repoDir: string, project: NodeProject, onLog: OnLog, onStatus: OnStatus, timeoutMs: number, _attempt: number, ownsPid: OwnsPid | null, _healed?: boolean, _port?: number | null): Promise<NodeServerHandle> {
   let port = _port || null;
   if (!port) { try { port = await freePort(); } catch { port = null; } }
+  const pm = (project && project.pm) || 'npm';
+  const inv = pmInvocation(pm);
+  const runner = inv?.fellBackToNpm ? 'npm' : pm;
+  const env = childEnv({ BROWSER: 'none', FORCE_COLOR: '0', COREPACK_ENABLE_DOWNLOAD_PROMPT: '0', ...watcherEnv(), ...(port ? { PORT: String(port) } : {}) });
+  const astroAssetRoot = await astroLaunchRoot(repoDir, project, runner, env, inv?.cmd);
   return new Promise((resolve, reject) => {
-    const pm = (project && project.pm) || 'npm';
-    const inv = pmInvocation(pm);
     if (!inv && process.platform !== 'win32') {
       const e: NodeJS.ErrnoException = new Error('Node.js / npm not found on your PATH.'); e.code = NODE_NOT_FOUND; return reject(e);
     }
@@ -798,7 +858,6 @@ async function startNode(repoDir: string, project: NodeProject, onLog: OnLog, on
     // script ever runs (`ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`) — leaving
     // nothing listening and an endless connection-refused preview. Skip the
     // pre-run check so the dev script just runs; Radial manages installs itself.
-    const runner = inv?.fellBackToNpm ? 'npm' : pm;
     const pmFlags = runner === 'pnpm'
       ? ['--config.verify-deps-before-run=false', ...(capturedByAncestorWorkspace(repoDir, pm) ? ['--ignore-workspace'] : [])]
       : [];
@@ -810,7 +869,7 @@ async function startNode(repoDir: string, project: NodeProject, onLog: OnLog, on
     const portArgs = (port && ['vite', 'astro', 'gatsby'].includes(project.framework)) ? [...(runner === 'npm' ? ['--'] : []), '--port', String(port)] : [];
     const child = spawn((inv && inv.cmd) || 'npm', [...((inv && inv.pre) || []), ...pmFlags, 'run', project.devScript, ...portArgs], {
       cwd: repoDir,
-      env: childEnv({ BROWSER: 'none', FORCE_COLOR: '0', COREPACK_ENABLE_DOWNLOAD_PROMPT: '0', ...watcherEnv(), ...(port ? { PORT: String(port) } : {}) }),
+      env,
       shell: process.platform === 'win32',
       detached: process.platform !== 'win32', // own process group → we can kill the whole tree
     });
@@ -854,7 +913,7 @@ async function startNode(repoDir: string, project: NodeProject, onLog: OnLog, on
       let connected = false;
       let rescheduled = false; // 'error' and the probe timeout can both fire — schedule exactly one retry
       const again = () => { if (!rescheduled && !settled) { rescheduled = true; setTimeout(() => waitReady(url), 300); } };
-      const req = http.get(url, (res) => { res.destroy(); if (!settled) { settled = true; clearTimeout(timer); resolve({ url, project, stop: () => new Promise((r) => { killTree(child); r(); }), child }); } });
+      const req = http.get(url, (res) => { res.destroy(); if (!settled) { settled = true; clearTimeout(timer); resolve({ url, project, astroAssetRoot, stop: () => new Promise((r) => { killTree(child); r(); }), child }); } });
       req.on('socket', (s) => s.once('connect', () => { connected = true; if (!acceptedAt) acceptedAt = Date.now(); }));
       req.on('error', () => { if (!connected) acceptedAt = 0; again(); }); // refused → still booting, restart the stuck clock
       req.setTimeout(2500, () => { req.destroy(); again(); }); // destroy() emits no 'error' — retry explicitly or the probe chain dies
