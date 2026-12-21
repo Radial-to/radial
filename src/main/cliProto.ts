@@ -18,7 +18,7 @@ const PROTOCOL = 1;
 // not-asking: `agent answer` found the session's CLI at its prompt, or working, not asking a question of its own.
 // no-input: `agent answer` found the session taking no keys now: a chat shown in Chat view, switching views, or
 // delivering a message to its CLI.
-const CODES = ['ambiguous', 'not-found', 'not-open', 'node-missing', 'needs-yes', 'no-dev-server', 'no-engine', 'no-browser', 'not-asking', 'no-input', 'timeout', 'unreachable', 'unauthorized', 'bad-request', 'error'] as const;
+const CODES = ['ambiguous', 'not-found', 'not-open', 'node-missing', 'needs-yes', 'no-dev-server', 'no-engine', 'no-browser', 'not-asking', 'no-input', 'timeout', 'unreachable', 'unauthorized', 'bad-request', 'refused', 'error'] as const;
 
 /** Why a request failed; each code maps to the CLI's exit status (EXIT). */
 export type ErrorCode = (typeof CODES)[number];
@@ -125,7 +125,7 @@ const EXIT: Record<ErrorCode, ExitCode> = {
   ambiguous: 2, 'bad-request': 2,
   'not-found': 3,
   unreachable: 4, timeout: 4,
-  'needs-yes': 6, 'not-open': 6, 'no-dev-server': 6, 'no-engine': 6, 'no-browser': 6, 'not-asking': 6, 'no-input': 6, unauthorized: 6,
+  'needs-yes': 6, 'not-open': 6, 'no-dev-server': 6, 'no-engine': 6, 'no-browser': 6, 'not-asking': 6, 'no-input': 6, unauthorized: 6, refused: 6,
   'node-missing': 1, error: 1,
 };
 function exitCodeFor(reply: { ok: true } | { ok: false; code: string } | null | undefined): ExitCode {

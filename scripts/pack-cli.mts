@@ -51,6 +51,10 @@ const RENDERER_SHARED = ['renderer/fuzzy.js', 'renderer/taskTitle.js', 'renderer
 const NEVER = [/^main\/main\.js$/, /^main\/updater\.js$/, /^main\/migrate\/shots\.js$/, /^preload\//, /^renderer\/(?!(fuzzy|taskTitle|navigation)\.js$)/, /\.map$/];
 /** The packages the core may load, and how the package depends on each. */
 export const PACKAGES: Record<string, 'dependency' | 'optional' | 'bundled'> = {
+  '@astrojs/compiler': 'dependency',
+  '@babel/parser': 'dependency',
+  'entities': 'dependency',
+  'parse5': 'dependency',
   '@xterm/headless': 'dependency', // agent output as text (ttyText)
   'posthog-node': 'dependency', // usage events, official packages only
   'node-pty': 'bundled', // the agent terminals; bundled with Linux prebuilds

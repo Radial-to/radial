@@ -136,6 +136,13 @@ export async function moveElement(repoDir: ArgTo<'moveElement', 0>, spec: ArgTo<
   const { prevContent, newContent, ...slim } = result;
   return slim;
 }
+export async function duplicateElement(repoDir: string, spec: ArgTo<'duplicateElement', 1>): Promise<AnswerTo<'duplicateElement'>> {
+  const result = editInsert.applyDuplicate(repoDir, spec);
+  if (!result.ok) return result;
+  recordEdit(repoDir, result);
+  const { prevContent, newContent, exact, ...slim } = result;
+  return slim;
+}
 // edit:removeElement
 export async function removeElement(repoDir: ArgTo<'removeElement', 0>, spec: ArgTo<'removeElement', 1>): Promise<AnswerTo<'removeElement'>> {
   const result: LooseUnion<import('../main/editInsert').StructuralEditOutcome> = editInsert.applyRemove(repoDir, spec || {});

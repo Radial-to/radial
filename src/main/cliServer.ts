@@ -16,6 +16,7 @@
  */
 
 import net from 'net';
+import { randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { encode, makeDecoder, PROTOCOL, err } from './cliProto';
@@ -72,7 +73,7 @@ export interface OpRequest extends RequestFrame {
   dir?: string | null;
   github?: boolean;
   // fields, edit text, edit image, meta set, context add
-  /** A field id from the last `fields` listing (f1, f2…). */
+  /** A field id from the last `fields` listing (f1-1a2b3c4d; a bare f1 also works for edit text and edit image). */
   field?: string | null;
   find?: string | null;
   to?: string | null;
@@ -247,7 +248,7 @@ export type FieldsAnswer = { ok: true; route: string; fields: PageField[] } | Ex
 /** A field in a `fields` reply, with the id `edit text --field` takes. */
 export type ListedField = ContentField & { id: string };
 /** The last `fields` listing of a project. */
-interface FieldListing { route: string; at: number; fields: ListedField[] }
+interface FieldListing { route: string; at: number; stamp: string; fields: ListedField[] }
 
 /** new: what to scaffold (main.ts createNewProject). */
 export interface NewSiteRequest { name: string; template: Template; dir: string | null; github: boolean }
@@ -416,6 +417,8 @@ export interface CliApi {
 
   // write lane: the panels' own engines
   fileExists(file: string): boolean;
+  /** Copy the element `at` levels up the path, after itself. */
+  duplicateElement(dir: string, path: ElementPathLevel[], route: string, at: number): Promise<import('../shared/radialApi').DuplicateResult>;
   editText(dir: string, edit: TextEditRequest): Promise<WithContents<TextEditResult>>;
   editImage(dir: string, swap: { src: string; file: string }): Promise<SplitOk<ImageSwapResult>>;
   metaSet(dir: string, set: MetaSetRequest): Promise<WithContents<HeadTagResult> | Refusal<'invalid'>>;
@@ -613,6 +616,7 @@ export interface OpReplies {
   restart: OkReply<{ repoDir: string; url: string | null }>;
   close: OkReply<{ repoDir: string; state: 'closed' }>;
   fields: FieldsReply;
+  duplicateElement: ModuleSuccess<ApiAnswer<'duplicateElement'>>;
   editText: ModuleSuccess<ApiAnswer<'editText'>>;
   editImage: ModuleSuccess<ApiAnswer<'editImage'>>;
   metaSet: ModuleSuccess<ApiAnswer<'metaSet'>>;
@@ -787,18 +791,22 @@ function start({ socketPath, api, log = () => {} }: StartOptions): ControlServer
     return r;
   }
 
-  // The last `fields` listing per project: `edit text --field f3` resolves the
-  // id here (its text and structural path), so an agent never retypes either.
-  const lastFields = new Map<string, FieldListing>(); // repoDir → { route, at, fields }
+  // `fields` ids carry a per-listing stamp (f3-1a2b3c). Two clients can list
+  // different pages of one project, and a duplicate must never land on the
+  // page the other client listed. A bare `f3` still names the latest listing
+  // for edit text and edit image, as before.
+  const lastFields = new Map<string, FieldListing>(); // repoDir → { route, at, stamp, fields }
   function fieldFrom<K extends ListedField['kind']>(dir: string, id: string, kind: K): { ok: true; field: Extract<ListedField, { kind: K }>; route: string } | ErrorReply {
     if (api.info().browser === false) return noBrowser(kind === 'image' ? 'field-image' : 'field-text', dir); // no browser, no listing to read ids from
     const c = lastFields.get(dir);
     if (!c) return err('bad-request', `Run \`radial fields ${dir}\` first; field ids come from that listing.`);
-    const f = c.fields.find((x) => x.id === id);
+    const stamped = /^f\d+-([0-9a-f]+)$/.exec(id);
+    const f = stamped && stamped[1] !== c.stamp ? undefined : c.fields.find((x) => x.id === id || x.id.startsWith(id + '-'));
     if (!f) return err('not-found', `No field ${id} in the last listing of ${c.route} (${c.fields.length} fields). Run \`radial fields\` again.`);
     if (kind && f.kind !== kind) return err('bad-request', `${id} is ${f.kind === 'image' ? 'an image' : f.kind === 'animated' ? 'an animated block' : 'text'}, not ${kind === 'image' ? 'an image' : 'text'}.`);
     return { ok: true, field: f as Extract<ListedField, { kind: K }>, route: c.route }; // the kind check above
   }
+  const STALE_ID = 'This field ID is not from the latest listing of this project. Run `radial fields` (list_fields) again and use the new ID.';
 
   const ops: OpTable = {
     async hello() { return { ok: true, protocol: PROTOCOL, ...api.info() }; },
@@ -871,9 +879,30 @@ function start({ socketPath, api, log = () => {} }: StartOptions): ControlServer
       if (!api.isOpen(r.dir)) return err('not-open', `${r.dir} is not open in Radial. Run \`radial open ${r.dir}\` first.`, { repoDir: r.dir });
       const res = await api.fields(r.dir, p.route || null);
       if (!res || !res.ok) return res && res.code ? res : err('error', (res && res.error) || 'Could not read the page.');
-      const fields = (res.fields || []).map(({ thumb, ...f }, i) => ({ id: 'f' + (i + 1), ...f }));
-      lastFields.set(r.dir, { route: res.route || '/', at: Date.now(), fields });
+      const stamp = randomBytes(4).toString('hex');
+      const fields = (res.fields || []).map(({ thumb, ...f }, i) => ({ ...f, id: `f${i + 1}-${stamp}` }));
+      lastFields.set(r.dir, { route: res.route || '/', at: Date.now(), stamp, fields });
       return { ok: true, repoDir: r.dir, route: res.route || '/', fields };
+    },
+    async duplicateElement(p, ctx) {
+      const r = await target(p, ctx); if (!r.ok) return r;
+      if (!p.field) return err('bad-request', 'Pass --field <id> from radial fields.');
+      if (api.info().browser === false) return noBrowser('field-text', r.dir);
+      const listing = lastFields.get(r.dir);
+      if (!listing) return err('bad-request', `Run \`radial fields ${r.dir}\` first; field ids come from that listing.`);
+      // Only the exact ID of the latest listing, within 15 minutes, names an element to copy.
+      const field = listing.fields.find(f => f.id === p.field);
+      if (field && Date.now() - listing.at > 15 * 60_000) return err('refused', `This field ID is older than 15 minutes, and the page may have changed since. Run \`radial fields ${r.dir}\` (list_fields) again and use the new ID.`, { reason: 'stale' });
+      if (!field) return err('refused', STALE_ID, { reason: 'stale' });
+      const path = 'path' in field && field.path;
+      if (!path || !path.length) return err('refused', 'This field has no element path to copy from, so nothing was changed.', { reason: 'ambiguous' });
+      const want = p.tag?.toLowerCase();
+      const at = want ? path.findIndex(level => level.tag.toLowerCase() === want) : 0;
+      if (at < 0) return err('bad-request', `<${p.tag}> is not on this field's path (${path.map(l => l.tag).join(' › ')}).`);
+      const result = await api.duplicateElement(r.dir, path, listing.route, at);
+      if (!result.ok) return err('refused', result.message, { reason: result.reason, ...(result.detail ? { detail: result.detail } : {}), ...(result.instance ? { instance: result.instance } : {}) });
+      if (lastFields.get(r.dir) === listing) lastFields.delete(r.dir);
+      return moduleResult(r.dir, result);
     },
     async editText(p, ctx) {
       const r = await target(p, ctx); if (!r.ok) return r;

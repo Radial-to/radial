@@ -162,7 +162,8 @@ test('radial serve’s page work in a headless browser: fields as the window lis
       'text:h2:Features that ', 'text:li:Fast links', 'text:li:Undo anywhere', 'image:img:#noalt',
       'text:p:Long footer te',
     ]);
-    assert.deepEqual(f.map((x) => x.id), ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10']);
+    assert.deepEqual(f.map(x => x.id.replace(/-[0-9a-f]+$/, '')), ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10']);
+    assert.equal(new Set(f.map(x => x.id.split('-')[1])).size, 1, 'one listing, one stamp');
     assert.equal(f.find((x) => x.text === 'Radial is a local editor.')!.hasMarkup, true);
     assert.deepEqual(f.map((x) => x.role), ['Nav link', 'Nav link', 'Heading', 'Body', 'Image', 'Subheading', 'List item', 'List item', 'Image', 'Body']);
     assert.equal(f[f.length - 1].truncated, true, 'long footer text is truncated');

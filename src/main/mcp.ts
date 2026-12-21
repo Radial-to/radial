@@ -232,12 +232,18 @@ type FieldLine = ListedField & { truncated?: boolean };
 
 // What the model reads back. Context is markdown (it is prose for a model);
 // everything else is the reply object, pretty-printed.
+/** A refusal that names a component written several times carries which one, as the CLI's --json reply does (the message is already in the text above). */
+function instanceLine(r: ErrorReply): string {
+  const i = (r as ErrorReply & { instance?: { component: string; count: number; page: string; file: string; pageLine?: number; root: boolean } }).instance;
+  if (!i) return '';
+  return `\nInstance: ${JSON.stringify({ component: i.component, count: i.count, page: i.page, file: i.file, ...(i.pageLine != null && { pageLine: i.pageLine }), root: i.root })}`;
+}
 function renderResult(verb: string, r: Reply): string {
   if (verb === 'context' && r.ok) return contextMarkdown(r as ContextReply);
   // A yes-gate's refusal speaks the CLI's --yes; over MCP the same yes is the tool's confirm argument (agent_answer's names its question too).
   const asked = verb === 'agent answer' && !r.ok ? (r as ErrorReply & { question?: ShownQuestion }).question : undefined;
   const confirm = !r.ok && r.code === 'needs-yes' ? `\nTo go ahead: ask the person, then call ${(spec.byName(verb)?.mcp?.tool) || verb} again with confirm: true${asked ? ` and expect: "${asked.id}"` : ''}.` : '';
-  if (!r.ok) return `${r.code || 'error'}: ${r.error || 'failed'}${r.fix ? `\nFix: ${r.fix}` : ''}${r.instead ? `\nInstead: ${r.instead}` : ''}${r.candidates ? '\n' + r.candidates.map((c, i) => `${i + 1}. ${c.name} — ${c.path}`).join('\n') : ''}${r.fixPrompt ? '\n\nFix prompt (hand it to an agent in the project):\n' + r.fixPrompt : ''}${confirm}`;
+  if (!r.ok) return `${r.code === 'refused' && r.reason ? r.reason : r.code || 'error'}: ${r.error || 'failed'}${r.fix ? `\nFix: ${r.fix}` : ''}${r.instead ? `\nInstead: ${r.instead}` : ''}${r.candidates ? '\n' + r.candidates.map((c, i) => `${i + 1}. ${c.name} — ${c.path}`).join('\n') : ''}${r.fixPrompt ? '\n\nFix prompt (hand it to an agent in the project):\n' + r.fixPrompt : ''}${instanceLine(r)}${confirm}`;
   if (verb === 'agent output') return (r as AgentOutputReply).text || '(no output yet)';
   if (verb === 'agent keep') return (r as AgentKeepReply).on ? `Kept awake: ${(r as AgentKeepReply).id} is never parked${process.platform === 'darwin' ? ', and this Mac stays awake while it runs' : ''}.${(r as AgentKeepReply).daemonOutdated ? ' (Until Radial\'s terminal service restarts, which it does once every agent has closed, the Mac stays awake only while Radial is open.)' : ''}` : `${(r as AgentKeepReply).id} can be parked again.`;
   if (verb === 'comments pull') return `Pulled ${(r as CommentsPullReply).total || 0} Vercel thread${(r as CommentsPullReply).total === 1 ? '' : 's'}: ${(r as CommentsPullReply).added || 0} new, ${(r as CommentsPullReply).updated || 0} updated, ${(r as CommentsPullReply).resolved || 0} resolved${(r as CommentsPullReply).changed ? '' : ' (nothing changed)'}. Read them with list_comments.`;
@@ -248,7 +254,7 @@ function renderResult(verb: string, r: Reply): string {
   }
   if (verb === 'fields') {
     const val = (f: FieldLine) => f.kind === 'image' ? `${f.src || ''}${f.naturalW ? ` (${f.naturalW}×${f.naturalH})` : ''}${f.alt ? ` alt=${JSON.stringify(f.alt)}` : ''}` : f.kind === 'animated' ? `(${f.count} elements change by themselves)` : JSON.stringify(f.text);
-    return [`Route ${(r as FieldsReply).route || '/'}: ${((r as FieldsReply).fields || []).length} fields. Use an id with edit_text (text) or swap_image (image).`, ...((r as FieldsReply).fields || []).map((f: FieldLine) => `${f.id}  [${f.role || f.kind}] ${f.tag || ''}: ${val(f)}${f.truncated ? ' (truncated: pass find with the full text)' : ''}`)].join('\n');
+    return [`Route ${(r as FieldsReply).route || '/'}: ${((r as FieldsReply).fields || []).length} fields. Use an id with edit_text (text), swap_image (image) or duplicate_element (a literal item); a new listing replaces these ids.`, ...((r as FieldsReply).fields || []).map((f: FieldLine) => `${f.id}  [${f.role || f.kind}] ${f.tag || ''}: ${val(f)}${f.truncated ? ' (truncated: pass find with the full text)' : ''}`)].join('\n');
   }
   if (verb === 'agent wait') return `reason: ${(r as AgentWaitReply).reason}${(r as AgentWaitReply).alive === false ? ' (the session has exited)' : ''}${(r as AgentWaitReply).asking ? '\nasking: its CLI asks a question of its own (agent_question shows it)' : ''}\n\n${(r as AgentWaitReply).text || '(no output)'}`;
   if (verb === 'agent question') {

@@ -38,7 +38,7 @@ import { activeRepoDir, notifyCommentsChanged, pullVercelComments, restartDevSer
 import { doRedo, doUndo, notifyMomentCreated, recordEdit } from './history';
 import { agentKeep, agentKill, agentList, agentOutput, agentWait, sessionState } from './agents';
 import { questions } from './questions';
-import { META_FIELDS, nudgePreview, pageFileFor, swapImageFile } from './edits';
+import { duplicateElement, META_FIELDS, nudgePreview, pageFileFor, swapImageFile } from './edits';
 import { createNewProject, migrateLaunch, migratePrepare, migrationPlaybook, publishDeploy, publishPlain, syncCtxIndex, writeMigrationRecord } from './flows';
 import { closeWithoutWindow, openWithoutWindow } from './fallbacks';
 import { sendToAgent, startAgent, startHome } from './agentLane';
@@ -184,6 +184,11 @@ export function cliApi(): CliApi {
 
     // ── write lane: the panels' own deterministic engines, no agent involved ──
     fileExists: (f) => { try { return fs.existsSync(f); } catch { return false; } },
+    async duplicateElement(dir, path, route, at) {
+      const r = await duplicateElement(dir, { subject: { path: path.slice(at) }, inner: path.slice(0, at), preferFile: pageFileFor(dir, route) });
+      if (r.ok) nudgePreview(dir);
+      return r;
+    },
     async editText(dir, { find, to, route, file, path: fieldPath }) {
       const preferFile = file || pageFileFor(dir, route);
       const context: ElementContext = {}; if (preferFile) context.preferFile = preferFile; if (Array.isArray(fieldPath) && fieldPath.length) context.path = fieldPath; // the field's structural pin (from `radial fields`)

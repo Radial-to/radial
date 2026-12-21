@@ -717,6 +717,8 @@ export interface ElementPathLevel {
   nth: number;
   cnt: number;
   twins?: number;
+  /** Collapsed text of the element itself (path[0] only), used to confirm a source node is the one captured. */
+  content?: string;
   src?: string | null;
   href?: string | null;
   alt?: string | null;
@@ -767,6 +769,23 @@ export type InsertPosition = 'before' | 'after' | 'inside';
 export interface InsertSpec { anchor: ElementContext; position: InsertPosition; markup: string; preferFile?: string | null }
 export interface MoveSpec { subject: ElementContext; target: ElementContext; position: InsertPosition; preferFile?: string | null }
 export interface SubjectSpec { subject: ElementContext; preferFile?: string | null }
+/** `inner`: the captured path below the item, when the caller named an ancestor of the field it holds. */
+export interface DuplicateSpec extends SubjectSpec { inner?: ElementPathLevel[] }
+export type DuplicateResult =
+  | { ok: true; file: string; relFile: string; line: number; start: number; end: number;
+      /** Set when the copy went into a file shared by pages: how many pages use it, and so show the copy. */
+      pageCount?: number;
+      /** The shared component's name, and true when it is a layout. */
+      component?: string; layout?: true;
+      /** Routes among them that make several pages (`[slug]`, `getStaticPaths`): pageCount leaves them out. */
+      dynamicRoutes?: string[] }
+  | { ok: false; reason: 'template' | 'data' | 'identity' | 'encoding' | 'stale' | 'ambiguous'; message: string;
+      /** Which file, line or construct made it refuse, when known (e.g. `rendered by plans.map in app/b/page.tsx:12`). */
+      detail?: string;
+      /** True when the item is rendered from a loop, a data record or a conditional: add a record, don't copy markup. */
+      generated?: boolean;
+      /** The item is part of a component the page writes more than once. */
+      instance?: { component: string; count: number; page: string; file: string; pageLine?: number; root: boolean; message: string } };
 export type StructuralEditResult =
   | { ok: true; file: string; relFile: string; line: number; wrapperClass?: string }
   | { ok: false; reason: 'bad-args' | 'unclosed' | 'count-mismatch' | 'no-anchor' | 'void-parent' | 'cross-file' | 'nested' | 'no-children' };
@@ -1529,6 +1548,7 @@ export interface RadialApi {
   insertElement(repoDir: string, spec: InsertSpec): Promise<StructuralEditResult>;
   moveElement(repoDir: string, spec: MoveSpec): Promise<StructuralEditResult>;
   removeElement(repoDir: string, spec: SubjectSpec): Promise<StructuralEditResult>;
+  duplicateElement(repoDir: string, spec: DuplicateSpec): Promise<DuplicateResult>;
   wrapElement(repoDir: string, spec: SubjectSpec): Promise<StructuralEditResult>;
   unwrapElement(repoDir: string, spec: SubjectSpec): Promise<StructuralEditResult>;
   applyImageEdit(repoDir: string, oldSrc: string): Promise<ImageSwapResult | { ok: false; reason: 'cancelled' }>;

@@ -29,7 +29,7 @@ type SelectEnrichPayload = import('../shared/overlayMessages').SelectEnrichPaylo
 type AdjustReadout = import('../shared/overlayMessages').AdjustReadout;
 
 /** What captureSelection takes. enrich: false skips the follow-up provenance scan. */
-interface CaptureSelectionOptions { enrich?: boolean }
+interface CaptureSelectionOptions { enrich?: boolean; content?: boolean }
 type CapturedSelection = import('../shared/overlayMessages').CapturedSelection;
 /** A capture still being built: captureSelection sets the timings last, on both of its returns. */
 type CapturedSelectionDraft = Omit<CapturedSelection, 'captureMs' | 'capturedAt'> & Partial<Pick<CapturedSelection, 'captureMs' | 'capturedAt'>>;
@@ -263,21 +263,29 @@ function cssPath(el: Element | null): string {
   // optimistic DOM op (insert/move/wrap) and live adjust-preview on Tailwind sites.
   const esc = (s: string) => (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(s) : String(s).replace(/[^\w-]/g, '\\$&');
   if (el === document.body) return 'body'; // the Layers root row
-  const parts = [];
-  while (el && el.nodeType === 1 && el.tagName !== 'BODY' && el.tagName !== 'HTML' && parts.length < 6) {
-    let sel = el.tagName.toLowerCase();
-    if (el.id) { parts.unshift(sel + '#' + esc(el.id)); break; }
-    const cls = [...el.classList].filter((c) => !c.startsWith('radial-')).slice(0, 2);
-    if (cls.length) sel += '.' + cls.map(esc).join('.');
-    const parent = el.parentElement;
-    if (parent) {
-      const sibs = [...parent.children].filter((c) => c.tagName === el!.tagName); // el: the loop's current element
-      if (sibs.length > 1) sel += `:nth-of-type(${sibs.indexOf(el) + 1})`;
+  const build = (capped: boolean) => {
+    const parts: string[] = [];
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur.tagName !== 'BODY' && cur.tagName !== 'HTML' && !(capped && parts.length >= 6)) {
+      let sel = cur.tagName.toLowerCase();
+      if (cur.id) { parts.unshift(sel + '#' + esc(cur.id)); cur = null; break; }
+      const cls = [...cur.classList].filter((c) => !c.startsWith('radial-')).slice(0, 2);
+      if (cls.length) sel += '.' + cls.map(esc).join('.');
+      const parent = cur.parentElement;
+      if (parent) {
+        const sibs = [...parent.children].filter((c) => c.tagName === cur!.tagName); // cur: the loop's current element
+        if (sibs.length > 1) sel += `:nth-of-type(${sibs.indexOf(cur) + 1})`;
+      }
+      parts.unshift(sel);
+      cur = cur.parentElement;
     }
-    parts.unshift(sel);
-    el = el.parentElement;
-  }
-  return parts.join(' > ');
+    return { path: parts.join(' > '), cut: !!cur && cur.nodeType === 1 && cur.tagName !== 'BODY' && cur.tagName !== 'HTML' };
+  };
+  const short = build(true);
+  // The six-level cap is for readability. When it makes two deep elements share
+  // one selector, querySelector would reach the first, so only then go on up.
+  if (short.cut) { try { if (document.querySelectorAll(short.path).length > 1) return build(false).path; } catch {} }
+  return short.path;
 }
 
 /** A computed value's number, or `fallback` when it doesn't parse; unlike `parseFloat(v) || fallback`, 0 stays 0. */
@@ -539,7 +547,7 @@ function scheduleEnrich(el: Element, selector: string): void {
 // tag, id, distinctive classes, own direct text, its slot among same-tag
 // siblings, and locating attributes. The source resolver anchors on the
 // deepest level that's unique in source, then descends by these slots.
-function buildStructuralPath(el: Element): StructuralPathLevel[] {
+function buildStructuralPath(el: Element, withContent = false): StructuralPathLevel[] {
   const out: StructuralPathLevel[] = [];
   let n: Element | null = el, depth = 0;
   while (n && n.nodeType === 1 && n.tagName !== 'HTML' && depth < 16) {
@@ -560,6 +568,8 @@ function buildStructuralPath(el: Element): StructuralPathLevel[] {
     if (parent) for (const c of parent.children) { if (c !== n && c.tagName === n.tagName && !c.hasAttribute('data-radial-ui') && [...c.classList].filter((x) => !x.startsWith('radial-')).join(' ') === myCls) twins++; }
     out.push({
       tag: n.tagName.toLowerCase(),
+      // The element's own text is read only when asked for (Duplicate, small fields): a selection never pays for a big <main>.
+      ...(n === el && withContent && { content: (n.textContent || '').replace(/\s+/g, ' ').trim() }),
       id: n.id || null,
       cls: [...n.classList].filter((c) => !c.startsWith('radial-')),
       own: own.replace(/\s+/g, ' ').trim().slice(0, 60),
@@ -619,7 +629,7 @@ function captureSelection(el: Element & { innerText?: string }, opts: CaptureSel
     // carrying its own signature + slot among same-tag siblings. This is what
     // the source resolver walks to pin a repeated element by POSITION rather
     // than by text — the reliable way to tell one identical card from another.
-    path: buildStructuralPath(el),
+    path: buildStructuralPath(el, !!opts.content),
     rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
     url: location.href,
     adjust: readAdjust(el),
@@ -2736,7 +2746,9 @@ ipcRenderer.on('radial:unhover-node', () => clearLayerHover());
 ipcRenderer.on('radial:select-node', (_e: OverlayHostEvent, p: SelectNodeRequest) => {
   try {
     clearLayerHover(); // a real selection supersedes the hover preview
-    const el = document.querySelector<OverlayStyledElement>(p && p.selector); if (!el) return;
+    const matches = document.querySelectorAll<OverlayStyledElement>(p && p.selector);
+    if (p.unique && matches.length !== 1) return; // asked to land on exactly one element, never the first of several
+    const el = matches[0]; if (!el) return;
     [...document.querySelectorAll('.radial-selected')].forEach((x) => x.classList.remove('radial-selected'));
     markSelected(el);
     lastSelected = el;
@@ -2884,7 +2896,7 @@ ipcRenderer.on('radial:read-fields', (_e: OverlayHostEvent, p: ReadFieldsRequest
       const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
       if (!text) continue;
       seen.add(el);
-      fields.push({ kind: 'text', selector: cssPath(el), tag: el.tagName.toLowerCase(), role: roleOf(el), text: text.slice(0, 400), truncated: text.length > 400, hasMarkup: el.children.length > 0, group: groupOf(el), inFocus: inFocus(el), path: buildStructuralPath(el) }); // path: the structural pin `radial edit text --field` hands the source engine
+      fields.push({ kind: 'text', selector: cssPath(el), tag: el.tagName.toLowerCase(), role: roleOf(el), text: text.slice(0, 400), truncated: text.length > 400, hasMarkup: el.children.length > 0, group: groupOf(el), inFocus: inFocus(el), path: buildStructuralPath(el, text.length <= 400) }); // path: the structural pin `radial edit text --field` hands the source engine
     }
     ipcRenderer.sendToHost('radial:fields-result', { focus: (p && p.focus) || null, fields });
   } catch {}
@@ -3047,7 +3059,10 @@ ipcRenderer.on('radial:insert-cancel', () => insClear());
 // fallback ladder uses this to try ancestors when an anchor is unlocatable.
 ipcRenderer.on('radial:capture-node', (_e: OverlayHostEvent, p: CaptureNodeRequest) => {
   let sel = null;
-  try { const el = document.querySelector(p && p.selector); if (el) sel = captureSelection(el, { enrich: false }); } catch {}
+  try {
+    const matches = document.querySelectorAll(p && p.selector);
+    if (matches.length && (!p.unique || matches.length === 1)) sel = captureSelection(matches[0], { enrich: false, content: !!p.unique });
+  } catch {}
   ipcRenderer.sendToHost('radial:node-captured', { id: p && p.id, sel });
 });
 

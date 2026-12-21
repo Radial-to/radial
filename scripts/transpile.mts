@@ -26,6 +26,7 @@ export const DUAL: Partial<Record<string, DualModule>> = {
   'renderer/threadPreview.ts': { global: 'RadialThreadPreview' },
   'renderer/viewport.ts': { global: 'RadialViewport' },
   'shared/chatPermissions.ts': { global: 'RadialChatPermissions' },
+  'shared/duplicateRequest.ts': { global: 'RadialDuplicateRequest' },
   'renderer/windowErrors.ts': { global: 'RadialWindowErrors' },
 };
 

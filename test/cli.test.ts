@@ -2,7 +2,7 @@
 // api: output, exit codes, --json, --no-wait, offline fast paths, launch-on-
 // missing, and the ambiguity pick.
 
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert';
 import fs from 'fs';
 import path from 'path';
@@ -17,6 +17,13 @@ import type { CliApi, ControlServer, HelloInfo, OpReplies } from '../src/main/cl
 import type { OkReply } from '../src/main/cliProto';
 import type { DiscoveredPages } from '../src/main/project';
 import { tmpDir } from './support/tmp';
+import { duplicateFixture } from './fixtures/duplicate';
+import type { Listed } from './fixtures/duplicate';
+import { applyDuplicate } from '../src/main/editInsert';
+import { applyRecord } from '../src/main/editHistory';
+import { CASES } from './fixtures/duplicateCases';
+import type { Case } from './fixtures/duplicateCases';
+import { materialize, PARITY, read, sha, snapshotAll } from './support/duplicateCase';
 import { claudeLogo, screens } from './fixtures/cliScreens';
 import { fakeSessions, trustAsk, apiKeyAsk } from './fixtures/fakeSessions';
 import type { FakeAsk } from './fixtures/fakeSessions';
@@ -182,6 +189,103 @@ test('a bare group prints its verbs and exits 2; a production publish asks at a 
     const y = io(env, { isTTY: true, readline: async () => 'y' }); assert.equal(await cli.main(['publish', '--to', 'production'], y), 0); assert.match(y.out(), /Saved locally for production/); assert.match(y.err(), /may trigger deployment/);
     const no = io(env, { isTTY: true, readline: async () => '' }); assert.equal(await cli.main(['publish', '--to', 'production'], no), 6); assert.match(no.err(), /Cancelled/);
     const j = io(env); assert.equal(await cli.main(['publish', '.', '--json'], j), 0); assert.equal((JSON.parse(j.out()) as Pick<OpReplies['publish'], 'target'>).target, 'staging'); // the fake's merge stand-in, with the target the server adds
+  });
+});
+
+const listed = (c: Case, m: ReturnType<typeof materialize>): Listed => ({ route: '/', file: c.route, path: m.full, text: m.full[0].content ?? '', tag: m.full[0].tag });
+const duplicateRows: Record<string, unknown>[] = [];
+after(() => { if (process.env.DUPLICATE_TABLE) fs.writeFileSync(process.env.DUPLICATE_TABLE + '.cli.json', JSON.stringify(duplicateRows, null, 1)); });
+
+for (const name of PARITY) {
+  const c = CASES.find(x => x.name === name)!;
+  test(`edit duplicate on a real page, through the CLI like the UI path: ${c.name}`, async () => {
+    const direct = materialize(c, 'cli-ui-');
+    const ui = applyDuplicate(direct.dir, { subject: direct.subject, inner: direct.inner, preferFile: c.route });
+    const m = materialize(c, 'cli-dup-');
+    const before = snapshotAll(m.dir, c);
+    const fixture = duplicateFixture(m.dir, [listed(c, m)]);
+    await withServer(fixture, async sock => {
+      const env = { RADIAL_CLI_SOCK: sock };
+      const l = io(env);
+      assert.equal(await cli.main(['fields', '/open/site'], l), 0);
+      const id = l.out().split('\n')[1].split(' ')[0];
+      const t = io(env);
+      const tag = c.pick.ancestor ? ['--tag', c.pick.ancestor.toUpperCase()] : []; // --tag ignores case
+      const code = await cli.main(['edit', 'duplicate', '/open/site', '--field', id, ...tag], t);
+      const row: Record<string, unknown> = { case: c.name, transport: 'cli', expected: c.expect, actual: code === 0 ? 'ok' : (ui.ok ? 'refused' : ui.reason), before: before[c.file || c.route] };
+      duplicateRows.push(row);
+      if (c.expect !== 'ok') {
+        assert(!ui.ok);
+        assert.equal(code, 6);
+        assert.equal(ui.reason, c.expect);
+        assert.match(t.err(), new RegExp(ui.message.slice(0, 30).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+        assert.deepEqual(snapshotAll(m.dir, c), before);
+        return;
+      }
+      assert(ui.ok);
+      assert.equal(code, 0, t.err());
+      assert.match(t.out(), new RegExp(`${ui.relFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:${ui.line} \\[${ui.start},${ui.end}\\)`));
+      assert.deepEqual(read(m.dir, ui.relFile), read(direct.dir, ui.relFile), 'the same bytes as the UI path');
+      if (ui.pageCount) assert.match(t.out(), new RegExp(`Added to ${ui.layout ? 'the layout' : ui.component}, so it shows on all ${ui.pageCount} pages that use it\\.`));
+      else assert.doesNotMatch(t.out(), /Added to/);
+      const last = fixture.state.last!;
+      const after = sha(read(m.dir, ui.relFile));
+      assert(applyRecord(last, 'undo'));
+      const undo = sha(read(m.dir, ui.relFile));
+      assert.equal(undo, before[ui.relFile]);
+      assert(applyRecord(last, 'redo'));
+      Object.assign(row, { after, undo, redo: sha(read(m.dir, ui.relFile)), range: t.out().trim() });
+      assert.equal(row.redo, after);
+    });
+  });
+}
+
+test('edit duplicate refuses a stale ID with its own message, and an older listing never names another page', async () => {
+  const dir = tmpDir('cli-stale-');
+  const a = path.join(dir, 'a.html'), b = path.join(dir, 'b.html');
+  const src = '<main><article><p>Plan</p></article></main>';
+  fs.writeFileSync(a, src); fs.writeFileSync(b, src);
+  const path0 = ['p', 'article', 'main'].map(tag => ({ tag, cls: [], id: null, cnt: 1, nth: 0, content: 'Plan' }));
+  const fixture = duplicateFixture(dir, [{ route: '/a', file: 'a.html', text: 'Plan', tag: 'p', path: path0 }, { route: '/b', file: 'b.html', text: 'Plan', tag: 'p', path: path0 }]);
+  await withServer(fixture, async sock => {
+    const env = { RADIAL_CLI_SOCK: sock };
+    const listA = io(env); assert.equal(await cli.main(['fields', '/open/site', '/a'], listA), 0);
+    const idA = listA.out().split('\n')[1].split(' ')[0];
+    const listB = io(env); assert.equal(await cli.main(['fields', '/open/site', '/b'], listB), 0);
+    assert.match(idA, /^f1-[0-9a-f]+$/);
+    assert.notEqual(idA, listB.out().split('\n')[1].split(' ')[0]);
+    const t = io(env);
+    assert.equal(await cli.main(['edit', 'duplicate', '/open/site', '--field', idA, '--tag', 'article'], t), 6);
+    assert.match(t.err(), /not from the latest listing/);
+    assert.equal(await cli.main(['edit', 'duplicate', '/open/site', '--field', 'f1', '--tag', 'article'], io(env)), 6, 'a bare ordinal never names an element to copy');
+    assert.equal(fs.readFileSync(a, 'utf8'), src); assert.equal(fs.readFileSync(b, 'utf8'), src);
+    // text and image keep their exit codes: an old stamp is an unknown field (3), a bare f1 still means the latest listing
+    const text = io(env); assert.equal(await cli.main(['edit', 'text', '/open/site', '--field', idA, '--to', 'x'], text), 3);
+    const image = io(env); assert.equal(await cli.main(['edit', 'image', '/open/site', '--field', idA, '--file', '/tmp/x.png'], image), 3);
+  });
+});
+
+test('edit duplicate says an ID is older than 15 minutes, and what to run, with the same code and exit status', async () => {
+  const dir = tmpDir('cli-expired-');
+  const a = path.join(dir, 'a.html');
+  const src = '<main><article><p>Plan</p></article></main>';
+  fs.writeFileSync(a, src);
+  const path0 = ['p', 'article', 'main'].map(tag => ({ tag, cls: [], id: null, cnt: 1, nth: 0, content: 'Plan' }));
+  const fixture = duplicateFixture(dir, [{ route: '/a', file: 'a.html', text: 'Plan', tag: 'p', path: path0 }]);
+  await withServer(fixture, async sock => {
+    const env = { RADIAL_CLI_SOCK: sock };
+    const list = io(env); assert.equal(await cli.main(['fields', '/open/site', '/a'], list), 0);
+    const id = list.out().split('\n')[1].split(' ')[0];
+    const real = Date.now;
+    Date.now = () => real() + 16 * 60_000;
+    try {
+      const t = io(env);
+      assert.equal(await cli.main(['edit', 'duplicate', '/open/site', '--field', id, '--tag', 'article'], t), 6);
+      assert.match(t.err(), /older than 15 minutes/);
+      assert.match(t.err(), /radial fields/);
+      assert.doesNotMatch(t.err(), /not from the latest listing/);
+    } finally { Date.now = real; }
+    assert.equal(fs.readFileSync(a, 'utf8'), src);
   });
 });
 

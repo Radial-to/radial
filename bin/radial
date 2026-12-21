@@ -6,8 +6,8 @@
 #   radial status|url|context|pages|comments|shot     Read a project: git + preview, the live URL, rules + .context docs, routes, comments, a screenshot
 #   radial new <name> --template astro|next|html      Scaffold a site from a starter and open it
 #   radial focus · sleep · wake · close               Bring the app forward; sleep, wake, or close a project
-#   radial fields [route]                             The page's editable fields (ids for edit text --field / edit image --field)
-#   radial edit text|image · meta set · comments add  Change a site deterministically (no agent): text, an image, a head tag, a comment
+#   radial fields [route]                             The page's editable fields (ids for edit text|image|duplicate --field)
+#   radial edit text|image|duplicate · meta set · comments add  Change a site deterministically (no agent): text, an image, a copy of a literal item, a head tag, a comment
 #   radial context add · refs add · rules add · undo  Give a site context back (a .context doc, a reference, an AGENTS.md rule); undo the last edit
 #   radial sync · publish · share · moments           Pull, commit + push (production needs --yes), live share, version history
 #   radial agent start|send|output|wait|list|kill     Visible agent sessions in a project's terminal (start "<task>" --submit; send a follow-up; wait reads the bell)

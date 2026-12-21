@@ -3134,14 +3134,7 @@ function openLayerContextMenu(ev: MouseEvent, selector: string, node?: LayerTree
   const sep = () => { const d = document.createElement('div'); d.className = 'bm-sep'; m.appendChild(d); };
   item('Edit with agent', () => ensureSelected(() => focusAskInput()));
   sep();
-  item('Duplicate', () => {
-    const live = (tab.terminals || []).filter((t) => t.engine && !t._exited);
-    quickEditToTerminal(tab, live.length ? live[live.length - 1].id : 'new', {
-      text: `Duplicate the element \`${selector}\`: insert an exact copy immediately after it in the source. Keep classes and structure identical.`,
-      selections: [], submit: false, label: 'Duplicate element',
-    });
-    toast('Duplicate staged \u2014 press \u23CE in the terminal to send', '');
-  });
+  item('Duplicate', () => duplicateItem(tab, selector));
   item('Copy text', () => { _lyCopyKind = 'text'; try { tab.webview.send('radial:copy-node', { selector, kind: 'text' }); } catch {} });
   item('Copy HTML', () => { _lyCopyKind = 'html'; try { tab.webview.send('radial:copy-node', { selector, kind: 'html' }); } catch {} });
   item('Copy selector', async () => { try { await navigator.clipboard.writeText(selector); toast('Selector copied', 'ok'); } catch {} });
@@ -8815,6 +8808,7 @@ function openPanelContextMenu(tab: Tab, sel: PreviewSelection, guestX: number, g
     menu.appendChild(b);
   };
   act('Show in layers panel', () => revealInLayers(tab, sel.selector));
+  act('Duplicate', () => duplicateItem(tab, sel.selector, sel));
   if (expOn()) { act('Wrap in div', () => wrapElementDirect(tab, sel)); act('Unwrap', () => unwrapElementDirect(tab, sel)); } // experimental
   const del = document.createElement('button');
   del.setAttribute('role', 'menuitem');
@@ -10290,12 +10284,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && addDrag)
 
 // Ask the overlay for an arbitrary node's payload (ancestors, mostly).
 let _capSeq = 0; const _capPending = new Map<string, (sel: PreviewSelection | null) => void>();
-function captureNode(tab: Tab, selector: string): Promise<PreviewSelection | null> {
+function captureNode(tab: Tab, selector: string, unique = false): Promise<PreviewSelection | null> {
   return new Promise<PreviewSelection | null>((resolve) => {
     const id = 'cap' + (++_capSeq);
     _capPending.set(id, resolve);
     setTimeout(() => { if (_capPending.has(id)) { _capPending.delete(id); resolve(null); } }, 1500);
-    try { tab.webview.send('radial:capture-node', { id, selector }); } catch { _capPending.delete(id); resolve(null); }
+    try { tab.webview.send('radial:capture-node', { id, selector, unique }); } catch { _capPending.delete(id); resolve(null); }
   });
 }
 
@@ -14132,6 +14126,43 @@ function selectionPreamble(sels: PreviewSelection[]): string {
   return `The user selected ${sels.length} element${sels.length > 1 ? 's' : ''}${where}:\n\n`
     + sels.map(one).join('\n\n')
     + `\n\nFind ${sels.length > 1 ? 'these' : 'this'} in the source and act on the request below.\n\n`;
+}
+
+type DuplicateInstance = NonNullable<Extract<import('../shared/radialApi').DuplicateResult, { ok: false }>['instance']>;
+function duplicateItem(tab: Tab, selector: string, captured?: PreviewSelection): void {
+  const preferFile = currentSourceFile(tab);
+  queueStructural(tab, async () => {
+    // One element, or nothing: a selector that reaches two would copy the wrong one.
+    const subject = await captureNode(tab, selector, true);
+    let reason = 'This page changed, so Radial couldn’t find exactly one element for this item. Refresh and try again.';
+    let kind = 'other', detail = '', generated = false, instance: DuplicateInstance | undefined;
+    if (subject && preferFile === currentSourceFile(tab) && (!captured || JSON.stringify(captured.path) === JSON.stringify(subject.path?.map(({ content, ...level }) => level)))) {
+      const res = await window.radial.duplicateElement(tab.repoDir, { subject, preferFile }).catch(() => null);
+      if (res?.ok) {
+        structuralHold(tab);
+        // The copy is the next same-tag sibling. Say so by position, so a third
+        // sibling or a shared class can never lead to the wrong element.
+        const parts = selector.split(' > ');
+        const copy = `${parts.length > 1 ? parts.slice(0, -1).join(' > ') : 'body'} > ${subject.tagName}:nth-of-type(${(subject.path?.[0]?.nth ?? 0) + 2})`;
+        tab.webview.addEventListener('did-finish-load', () => {
+          tab.webview.send('radial:read-tree', { full: true });
+          tab.webview.send('radial:select-node', { selector: copy, unique: true });
+        }, { once: true });
+        tab.webview.reloadIgnoringCache();
+        toast(res.pageCount != null ? `${window.RadialDuplicateRequest.sharedNotice(res)} ⌘Z undoes it.` : 'Duplicated. ⌘Z undoes it.', 'ok');
+        return;
+      }
+      reason = res ? res.message : 'Couldn’t reach the source files.';
+      kind = res ? res.reason : 'other';
+      if (res && !res.ok) { detail = res.detail || ''; generated = !!res.generated; instance = res.instance; }
+    }
+    const live = (tab.terminals || []).filter((t) => t.engine && !t._exited);
+    const staged = await quickEditToTerminal(tab, live.length ? live[live.length - 1].id : 'new', {
+      text: window.RadialDuplicateRequest.duplicateRequest(selector, kind, generated, detail, instance),
+      selections: [], submit: false, label: 'Duplicate element',
+    }).catch(() => false);
+    toast(`${reason} ${staged ? 'Agent request staged.' : 'Couldn’t stage the request.'}`, '');
+  });
 }
 
 // Delete a selected element by asking the agent to remove it from source —

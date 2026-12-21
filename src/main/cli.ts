@@ -1,4 +1,5 @@
 import * as projectData from './projectData';
+import { sharedNotice } from '../shared/duplicateRequest';
 
 /**
  * The `radial` command — the terminal client of the app's control socket
@@ -54,7 +55,7 @@ const TIMEOUTS: Partial<Record<string, number>> = { hello: 2000, open: 180000, n
   fields: 30000, tokens: 15000, tokenSet: 15000, contextAdd: 10000, refAdd: 10000, refRemove: 10000, ruleAdd: 10000, undo: 10000, redo: 10000,
   migrateStart: 1800000, migrateCapture: 1800000, migrateCompare: 1200000 } satisfies Partial<Record<OpName, number>>;
 const LAUNCH_TIMEOUT_MS = 20000;
-const FLAGS_WITH_VALUE = new Set(['timeout', 'template', 'dir', 'config', 'install', 'route', 'lines', 'engine', 'label', 'find', 'to', 'src', 'file', 'message', 'text', 'selector', 'since', 'field', 'name', 'mode', 'framework', 'include', 'project', 'widths', 'width', 'only', 'dataDir', 'idle', 'listen', 'allowHost', 'allowOrigin', 'expect']);
+const FLAGS_WITH_VALUE = new Set(['timeout', 'template', 'dir', 'config', 'install', 'route', 'lines', 'engine', 'label', 'find', 'to', 'src', 'file', 'message', 'text', 'selector', 'since', 'field', 'tag', 'name', 'mode', 'framework', 'include', 'project', 'widths', 'width', 'only', 'dataDir', 'idle', 'listen', 'allowHost', 'allowOrigin', 'expect']);
 const REPEATABLE = new Set(['include', 'route', 'only', 'allowHost', 'allowOrigin']); // given more than once, these collect into a list
 const AGENT_WAIT_DEFAULT_S = 120;
 
@@ -131,6 +132,7 @@ function buildPayload(verb: string, positional: string[], flags: Flags, io: Pick
     case 'shot': p.route = positional[1] || str(flags.route); p.width = flags.width != null && flags.width !== false ? Number(flags.width) : null; break;
     case 'fields': p.route = positional[1] || str(flags.route); break;
     case 'edit text': Object.assign(p, { field: str(flags.field), find: str(flags.find), to: str(flags.to), file: str(flags.file) }); break;
+    case 'edit duplicate': Object.assign(p, { field: str(flags.field), tag: str(flags.tag) }); break;
     case 'edit image': Object.assign(p, { field: str(flags.field), src: str(flags.src), file: str(flags.file) }); break;
     case 'context add': Object.assign(p, { name: positional[1] || null, text: str(flags.text), file: str(flags.file), replace: !!flags.replace }); break;
     case 'refs add': case 'refs remove': p.url = positional[1] || null; break;
@@ -485,6 +487,7 @@ function printHuman(io: Pick<CliIo, 'stdout'>, verb: string, r: HumanReply, flag
     case 'refs add': return out(`Attached ${r.ref && r.ref.url ? r.ref.url : ''}`);
     case 'refs remove': return out(`Detached ${r.url}`);
     case 'rules add': return out('Added the rule to AGENTS.md.');
+    case 'edit duplicate': return out(`Duplicated → ${r.relFile}:${r.line} [${r.start},${r.end})${r.pageCount != null ? `\n${sharedNotice(r)}` : ''}`);
     case 'undo': return out(`Undid the last edit (${r.relFile}).`);
     case 'redo': return out(`Redid the edit (${r.relFile}).`);
     case 'agent send': return out(`${r.resumedFrom ? `Woke ${r.resumedFrom} with its conversation as ${r.id}, and ${r.submitted ? 'sent' : 'staged'} the text` : `${r.submitted ? 'Sent' : 'Staged'} into ${r.id}`}${r.waiting

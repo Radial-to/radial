@@ -36,7 +36,7 @@ import { activitySnapshot, checkDevMemory, checkExternalServers, checkIdle, conf
 import { autoCommitEnabled, doRedo, doUndo, jumpTo, jumpToLatest, notifyMomentCreated, revertHere } from './history';
 import { discardSleptRecord, homeCwd, homeInfo, initTerminalDaemon, mergeDaemonReaps, parkIdleAgents, reapExpiredAgents, setKeepAwake, startTerminal, syncKeepAwake } from './agents';
 import { sessionAsking } from './questions';
-import { applyStyleEdit, applyTextEdit, insertElement, metaAddTag, metaSetTagValue, moveElement, removeElement, swapImageFile, tokensSet, unwrapElement, wrapElement } from './edits';
+import { applyStyleEdit, applyTextEdit, duplicateElement, insertElement, metaAddTag, metaSetTagValue, moveElement, removeElement, swapImageFile, tokensSet, unwrapElement, wrapElement } from './edits';
 import { createNewProject, DEMO_FRESH, migrateLaunch, migratePrepare, migrationPlaybook, publishDeploy, publishPlain, syncCtxIndex } from './flows';
 import { vercelConnect, vercelDeployStaging, vercelLinkState, vercelProjectInfo, vercelStatus } from './hosting';
 import { cliApi } from './api';
@@ -71,7 +71,7 @@ export function createCore(host: CoreHost, opts: Partial<CoreOptions> = {}) {
     // Agent terminals (agents.ts), and whether one's CLI asks a question of its own (questions.ts).
     homeCwd, homeInfo, startTerminal, discardSleptRecord, setKeepAwake, sessionAsking,
     // The window's edits (edits.ts).
-    applyTextEdit, insertElement, moveElement, removeElement, wrapElement, unwrapElement, applyStyleEdit, metaAddTag, metaSetTagValue, tokensSet, swapImageFile,
+    applyTextEdit, duplicateElement, insertElement, moveElement, removeElement, wrapElement, unwrapElement, applyStyleEdit, metaAddTag, metaSetTagValue, tokensSet, swapImageFile,
     // New projects, migration and publishing (flows.ts).
     DEMO_FRESH, createNewProject, migratePrepare, migrateLaunch, migrationPlaybook, publishPlain, publishDeploy, syncCtxIndex,
   };
