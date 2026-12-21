@@ -11,6 +11,7 @@ import zlib from 'zlib';
 import * as agents from './agents';
 import * as gitwork from './gitwork';
 import { cacheDir, sameHost } from './store';
+import { plain } from './text';
 import type { DeviceFile, Where } from './store';
 
 export interface Job {
@@ -104,6 +105,7 @@ export class Runner {
   async stop(reason = 'stopped'): Promise<void> { if (this.current) await this.current.cancel(reason); }
 
   private fail(jobId: string, code: agents.ErrorCode, message: string): void {
+    message = plain(message, 300);
     this.d.send({ type: 'error', jobId, code, message });
     this.d.log(`Failed ${jobId}: ${message}`);
   }
@@ -119,7 +121,7 @@ export class Runner {
       const bad = this.validate(job);
       if (bad) return this.fail(jobId, 'internal', bad);
       const found = this.d.agents().find((a) => a.id === job.agent.id);
-      const label = KINDS[job.agent.id] || job.agent.id;
+      const label = KINDS[job.agent.id] || plain(job.agent.id, 40);
       if (job.agent.id !== 'claude-code' && job.agent.id !== 'codex') return this.fail(jobId, 'agent_failed', `${label} is not supported for jobs yet.`);
       if (!found) return this.fail(jobId, 'agent_missing', `${label} is not installed on this computer.`);
       if (found.signedIn === false) return this.fail(jobId, 'agent_signed_out', `${label} is signed out on this computer. Sign in to it, then try again.`);

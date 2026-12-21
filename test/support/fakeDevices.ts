@@ -18,7 +18,7 @@ export interface FakeServer {
   url: string; port: number; token: string;
   /** What the server saw. */
   pairs: Record<string, any>[]; unpairs: string[]; connects: { auth: string | undefined; url: string }[]; received: Msg[]; patches: { jobId: string; body: Buffer; sha: string; ok: boolean; auth: string | undefined }[]; fileGets: string[];
-  pairMode: 'ok' | 'invalid' | 'ratelimit' | 'toobig' | 'toomany' | 'toomany_bare'; code: string; welcomeMin: string; welcomeProtocol: number | undefined; respondPongs: boolean;
+  pairMode: 'ok' | 'invalid' | 'ratelimit' | 'toobig' | 'toomany' | 'toomany_bare'; code: string; welcomeMin: string; pairMessage: string; welcomeProtocol: number | undefined; respondPongs: boolean;
   /** Every frame the device sent, as the exact text. */
   frames: string[];
   /** Radial's limits: 120 messages at once and 4 a second on a connection (pings answered by the automatic pong don't count; past it the connection closes with 4429); 10 connects, then one every 6 s (past it the upgrade gets HTTP 429 with retry-after: 6). */
@@ -42,7 +42,7 @@ export async function startFakeServer(): Promise<FakeServer> {
   let connectTokens = 0, connectAt = 0;
   const s: FakeServer = {
     url: '', port: 0, token: newToken(), pairs: [], unpairs: [], connects: [], received: [], patches: [], fileGets: [],
-    pairMode: 'ok', code: 'ABCD-EFGH', welcomeMin: '0.1.0', welcomeProtocol: 1, respondPongs: true, files: new Map(), frames: [], limits: { burst: 120, perSec: 4, connectBurst: 10, connectEveryMs: 6000 }, connectTimes: [], refused: 0, tooMany: 0, closeEvery: null, jobState: new Map(),
+    pairMode: 'ok', pairMessage: '', code: 'ABCD-EFGH', welcomeMin: '0.1.0', welcomeProtocol: 1, respondPongs: true, files: new Map(), frames: [], limits: { burst: 120, perSec: 4, connectBurst: 10, connectEveryMs: 6000 }, connectTimes: [], refused: 0, tooMany: 0, closeEvery: null, jobState: new Map(),
     send: (m) => { sock && sock.send(JSON.stringify(m)); },
     closeSocket: (code) => { sock && sock.close(code, 'test'); },
     waitFor: (pred, ms = 8000) => new Promise((resolve, reject) => {
@@ -64,10 +64,10 @@ export async function startFakeServer(): Promise<FakeServer> {
     if (req.method === 'POST' && req.url === '/api/devices/pair') {
       const body = JSON.parse((await readBody(req)).toString()); s.pairs.push(body);
       if (s.pairMode === 'toobig') return void json(413, { error: 'too_big', message: 'That request is too big.' });
-      if (s.pairMode === 'toomany') return void json(409, { error: 'too_many', message: 'You have 10 computers paired. Remove one to add another.' });
+      if (s.pairMode === 'toomany') return void json(409, { error: 'too_many', message: s.pairMessage || 'You have 10 computers paired. Remove one to add another.' });
       if (s.pairMode === 'toomany_bare') return void json(409, { error: 'too_many' });
       if (s.pairMode === 'ratelimit') return void json(429, { error: 'rate_limited' });
-      if (s.pairMode === 'invalid' || body.code !== s.code) return void json(400, { error: 'code_invalid', message: 'That code is wrong, used or expired.' });
+      if (s.pairMode === 'invalid' || body.code !== s.code) return void json(400, { error: 'code_invalid', message: s.pairMessage || 'That code is wrong, used or expired.' });
       return void json(200, { deviceId: 'dev_test1', token: s.token, connectUrl: `ws://127.0.0.1:${s.port}/api/devices/connect` });
     }
     if (req.method === 'POST' && req.url === '/api/devices/unpair') { s.unpairs.push(auth || ''); if (auth === `Bearer ${s.token}`) { res.writeHead(204); res.end(); } else json(401, { error: 'token_invalid' }); return; }

@@ -104,7 +104,15 @@ test('pairing: the name defaults to the computer’s own; a wrong, used or expir
   rig.server.pairMode = 'invalid'; rig.err.length = 0;
   assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], {}, rig.io), 1);
   assert.match(rig.err.join(''), /didn't work/);
-  rig.server.pairMode = 'ratelimit'; rig.err.length = 0;
+  for (const [mode, status] of [['toomany', 409], ['invalid', 400]] as const) {
+    rig.server.pairMessage = 'Hi\x1b]52;c;QUJD\x07\x1b[2J \u009b31m bye é'; rig.server.pairMode = mode; rig.err.length = 0;
+    assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], {}, rig.io), 1, String(status));
+    const said = rig.err.join('');
+    assert.ok(!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(said.replace(/\n$/, '')), JSON.stringify(said));
+    assert.ok(said.includes('Hi]52;c;QUJD[2J 31m bye é'), JSON.stringify(said)); // é survives
+    assert.equal(fs.existsSync(deviceFile(devices.deps.where(rig.env))), false, 'nothing saved');
+  }
+  rig.server.pairMessage = ''; rig.server.pairMode = 'ratelimit'; rig.err.length = 0;
   assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], {}, rig.io), 1);
   assert.match(rig.err.join(''), /Too many tries/);
   for (const [mode, want] of [['toomany', /^You have 10 computers paired\. Remove one to add another\.\n$/], ['toomany_bare', /^This account has too many computers paired\. Remove one in Radial, then try again\.\n$/], ['toobig', /^Radial couldn't read that pairing request\. Update radial-cli and try again\.\n$/]] as const) {
@@ -899,4 +907,20 @@ test('a job that already finished is never run again: its result still queued ge
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(sent.filter((m) => m.type === 'ack').length, 2); assert.equal(runs(), 1);
   assert.equal(logs.filter((l) => /already ran here/.test(l)).length, 1);
+});
+
+test('text from the server never reaches the terminal with control characters: a job naming an odd agent, and the long-message cap', async () => {
+  await setup(); await paired();
+  const run = await started();
+  rig.server.send(job({ agent: { id: 'x\x1b]52;c;QUJD\x07\x1b[2Jé', model: null } }));
+  const r = await result();
+  assert.equal(r.type, 'error');
+  const printed = rig.out.join('');
+  assert.ok(!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(printed.replace(/\n/g, '')), JSON.stringify(printed));
+  assert.ok(!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(String(r.message)), 'and what goes back is clean too');
+  assert.ok(printed.includes('é'));
+  const { plain } = require('../src/headless/devices/text') as { plain: (v: unknown, n?: number) => string };
+  assert.equal(plain('a\x1b[2Jb\x07  c\n d é'), 'a[2Jb c d é');
+  assert.equal(plain('x'.repeat(1000)).length, 300);
+  await run.stop();
 });

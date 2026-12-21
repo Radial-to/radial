@@ -9,6 +9,7 @@ import os from 'os';
 import * as agents from './agents';
 import { DeviceClient } from './client';
 import { killAllNow } from './runner';
+import { plain } from './text';
 import { baseUrl, readDevice, removeDevice, sameHost, where, writeDevice, deviceFile } from './store';
 import type { DeviceFile, Where } from './store';
 import type { CliIo, Flags } from '../../main/cli';
@@ -55,16 +56,16 @@ export function chosenBase(flags: Flags, env: NodeJS.ProcessEnv): string {
   return u.origin;
 }
 
-const oneLine = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+const oneLine = (s: unknown): string => plain(s);
 
 async function pair(positional: string[], flags: Flags, io: DevIo): Promise<number> {
   const w = deps.where(io.env);
   if (!positional[0]) { io.stderr.write('radial devices pair needs the code Radial shows: radial devices pair ABCD-EFGH [--name <name>]\n'); return 2; }
   const existing = readDevice(w);
-  if (existing) { io.stderr.write(`This computer is already paired as ${existing.name}. Run \`radial devices remove\` first to pair it again.\n`); return 1; }
+  if (existing) { io.stderr.write(`This computer is already paired as ${plain(existing.name, 60)}. Run \`radial devices remove\` first to pair it again.\n`); return 1; }
   let base: string;
   try { base = chosenBase(flags, io.env); } catch (e) { io.stderr.write(`${(e as Error).message}\n`); return 2; }
-  const name = (typeof flags.name === 'string' && flags.name.trim() ? flags.name.trim() : defaultName()).slice(0, 60);
+  const name = plain(typeof flags.name === 'string' && plain(flags.name) ? flags.name : defaultName(), 60) || 'computer';
   let res: Response;
   try {
     res = await deps.fetch(`${base}/api/devices/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: formatCode(positional[0]), name, os: process.platform, arch: process.arch, cliVersion: cliVersion() }), redirect: 'error' });
@@ -80,7 +81,7 @@ async function pair(positional: string[], flags: Flags, io: DevIo): Promise<numb
   if (!sameHost(body.connectUrl, base)) { io.stderr.write('Radial named a different address to connect to than the one it was asked at, so nothing was saved.\n'); return 1; }
   const d: DeviceFile = { deviceId: body.deviceId, token: body.token, name, base, connectUrl: body.connectUrl, pairedAt: new Date().toISOString() };
   try { writeDevice(w, d); } catch { io.stderr.write(`Couldn't save the pairing in ${w.platform === 'win32' ? 'the config folder' : 'the config folder'}. Check that this folder can be written, then try again.\n`); return 1; }
-  io.stdout.write(`Paired as ${name}. Run \`radial devices start\` to take requests.\n`);
+  io.stdout.write(`Paired as ${plain(name, 60)}. Run \`radial devices start\` to take requests.\n`);
   return 0;
 }
 
@@ -91,7 +92,7 @@ async function start(io: DevIo): Promise<number> {
   if (typeof WebSocket === 'undefined' && !deps.newSocket) { io.stderr.write('radial devices needs Node 22.18 or newer. Update Node, then run it again.\n'); return 1; }
   const client = new DeviceClient({
     w, device, cliVersion: cliVersion(), name: device.name,
-    log: (line) => { try { io.stdout.write(line + '\n'); } catch { /* the terminal is gone */ } },
+    log: (line) => { try { io.stdout.write(plain(line, 600) + '\n'); } catch { /* the terminal is gone */ } },
     detect: () => deps.detect(io.env),
     timing: deps.timing, newSocket: deps.newSocket, fetch: deps.fetch === undefined ? undefined : deps.fetch,
   });
@@ -121,8 +122,8 @@ async function status(flags: Flags, io: DevIo): Promise<number> {
   try { const r = await deps.fetch(device.base, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) }); reachable = r.status > 0; } catch { reachable = false; }
   const list = await deps.detect(io.env);
   if (flags.json) { io.stdout.write(JSON.stringify({ paired: true, name: device.name, host, reachable, agents: list }) + '\n'); return 0; }
-  const lines = [`Name:   ${device.name}`, `Host:   ${host}`, `Reach:  ${reachable ? 'can reach it' : "can't reach it"}`, 'Agents:'];
-  for (const a of list) lines.push(`  ${LABEL[a.id] || a.id} ${a.version}, ${a.signedIn === true ? 'signed in' : a.signedIn === false ? 'signed out' : 'sign-in unknown'}${a.id === 'cursor' ? ' (not used for jobs yet)' : ''}`);
+  const lines = [`Name:   ${plain(device.name, 60)}`, `Host:   ${host}`, `Reach:  ${reachable ? 'can reach it' : "can't reach it"}`, 'Agents:'];
+  for (const a of list) lines.push(`  ${LABEL[a.id] || plain(a.id, 40)} ${plain(a.version, 60)}, ${a.signedIn === true ? 'signed in' : a.signedIn === false ? 'signed out' : 'sign-in unknown'}${a.id === 'cursor' ? ' (not used for jobs yet)' : ''}`);
   if (!list.length) lines.push('  none found: install Claude Code or Codex and sign in to it');
   io.stdout.write(lines.join('\n') + '\n');
   return 0;
@@ -141,7 +142,7 @@ async function remove(io: DevIo): Promise<number> {
   } catch { told = false; }
   const gone = removeDevice(w) || !fs.existsSync(deviceFile(w));
   if (!gone) { io.stderr.write('Could not delete the pairing file. Check its permissions and try again.\n'); return 1; }
-  io.stdout.write(told ? `Removed ${device.name}. It no longer takes requests.\n` : `Removed ${device.name} from this computer. Radial could not be reached, so remove it there too.\n`);
+  io.stdout.write(told ? `Removed ${plain(device.name, 60)}. It no longer takes requests.\n` : `Removed ${plain(device.name, 60)} from this computer. Radial could not be reached, so remove it there too.\n`);
   return 0;
 }
 
