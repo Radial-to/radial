@@ -18,7 +18,7 @@ export interface FakeServer {
   url: string; port: number; token: string;
   /** What the server saw. */
   pairs: Record<string, any>[]; unpairs: string[]; connects: { auth: string | undefined; url: string }[]; received: Msg[]; patches: { jobId: string; body: Buffer; sha: string; ok: boolean; auth: string | undefined }[]; fileGets: string[];
-  pairMode: 'ok' | 'invalid' | 'ratelimit'; code: string; welcomeMin: string; welcomeProtocol: number | undefined; respondPongs: boolean;
+  pairMode: 'ok' | 'invalid' | 'ratelimit' | 'toobig' | 'toomany' | 'toomany_bare'; code: string; welcomeMin: string; welcomeProtocol: number | undefined; respondPongs: boolean;
   /** Every frame the device sent, as the exact text. */
   frames: string[];
   /** Radial's limits: 120 messages at once and 4 a second on a connection (pings answered by the automatic pong don't count; past it the connection closes with 4429); 10 connects, then one every 6 s (past it the upgrade gets HTTP 429 with retry-after: 6). */
@@ -63,6 +63,9 @@ export async function startFakeServer(): Promise<FakeServer> {
     const json = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.method === 'POST' && req.url === '/api/devices/pair') {
       const body = JSON.parse((await readBody(req)).toString()); s.pairs.push(body);
+      if (s.pairMode === 'toobig') return void json(413, { error: 'too_big', message: 'That request is too big.' });
+      if (s.pairMode === 'toomany') return void json(409, { error: 'too_many', message: 'You have 10 computers paired. Remove one to add another.' });
+      if (s.pairMode === 'toomany_bare') return void json(409, { error: 'too_many' });
       if (s.pairMode === 'ratelimit') return void json(429, { error: 'rate_limited' });
       if (s.pairMode === 'invalid' || body.code !== s.code) return void json(400, { error: 'code_invalid', message: 'That code is wrong, used or expired.' });
       return void json(200, { deviceId: 'dev_test1', token: s.token, connectUrl: `ws://127.0.0.1:${s.port}/api/devices/connect` });

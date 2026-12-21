@@ -107,6 +107,13 @@ test('pairing: the name defaults to the computer’s own; a wrong, used or expir
   rig.server.pairMode = 'ratelimit'; rig.err.length = 0;
   assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], {}, rig.io), 1);
   assert.match(rig.err.join(''), /Too many tries/);
+  for (const [mode, want] of [['toomany', /^You have 10 computers paired\. Remove one to add another\.\n$/], ['toomany_bare', /^This account has too many computers paired\. Remove one in Radial, then try again\.\n$/], ['toobig', /^Radial couldn't read that pairing request\. Update radial-cli and try again\.\n$/]] as const) {
+    rig.server.pairMode = mode; rig.err.length = 0;
+    assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], {}, rig.io), 1, mode);
+    assert.match(rig.err.join(''), want, mode);
+    assert.equal(fs.existsSync(deviceFile(devices.deps.where(rig.env))), false, 'nothing saved');
+  }
+  rig.server.pairMode = 'ratelimit';
   rig.err.length = 0;
   assert.equal(await devices.command('devices pair', [], {}, rig.io), 2);
   rig.env.RADIAL_URL = 'http://127.0.0.1:1'; rig.err.length = 0;

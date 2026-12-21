@@ -72,6 +72,8 @@ async function pair(positional: string[], flags: Flags, io: DevIo): Promise<numb
   if (res.status === 429) { io.stderr.write('Too many tries. Wait a few minutes and try again.\n'); return 1; }
   let body: Record<string, unknown> = {};
   try { body = (await res.json()) as Record<string, unknown>; } catch { /* handled below */ }
+  if (res.status === 413) { io.stderr.write("Radial couldn't read that pairing request. Update radial-cli and try again.\n"); return 1; }
+  if (res.status === 409) { io.stderr.write(`${oneLine(body.message) || 'This account has too many computers paired. Remove one in Radial, then try again.'}\n`); return 1; }
   if (res.status === 400) { io.stderr.write(`That code didn't work${body.message ? `: ${oneLine(body.message)}` : '.'} Get a new code in Radial and try again.\n`); return 1; }
   if (!res.ok || typeof body.token !== 'string' || typeof body.deviceId !== 'string' || typeof body.connectUrl !== 'string') { io.stderr.write(`Radial didn't pair this computer (HTTP ${res.status}). Try again in a moment.\n`); return 1; }
   if (!TOKEN.test(body.token)) { io.stderr.write('Radial answered with something this version does not understand. Update radial-cli and try again.\n'); return 1; }
