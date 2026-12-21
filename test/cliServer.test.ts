@@ -397,8 +397,9 @@ test('fields lists the page with ids and caches it; edit text --field and edit i
   }, async ({ c, api }) => {
     c.send({ op: 'editText', reqId: 'e0', target: '/open/site', field: 'f1', to: 'Hi' }); assert.match((await c.reply('e0')).error!, /Run `radial fields/);
     c.send({ op: 'fields', reqId: 'f1', target: '/open/site', route: '/pricing' }); const f1 = await c.reply('f1');
-    assert.equal(f1.ok, true); assert.equal(f1.route, '/pricing'); assert.deepEqual(f1.fields!.map((f) => f.id), ['f1', 'f2', 'f3']); assert.equal((f1.fields![1] as ListedField & { thumb?: unknown }).thumb, undefined, 'thumbnails stay in the app'); // probes for the window's field that the reply drops
+    assert.equal(f1.ok, true); assert.equal(f1.route, '/pricing'); assert.deepEqual(f1.fields!.map((f) => f.id.split('-')[0]), ['f1', 'f2', 'f3']); assert.ok(f1.fields!.every((f) => /^f\d-[0-9a-f]+$/.test(f.id)), 'each id names its listing'); assert.equal((f1.fields![1] as ListedField & { thumb?: unknown }).thumb, undefined, 'thumbnails stay in the app'); // probes for the window's field that the reply drops
     c.send({ op: 'fields', reqId: 'f2', target: '/closed/site' }); assert.equal((await c.reply('f2')).code, 'not-open');
+    c.send({ op: 'editText', reqId: 'e00', target: '/open/site', field: f1.fields![0].id.replace(/-[0-9a-f]+$/, '-0'), to: 'x' }); assert.equal((await c.reply('e00')).code, 'not-found', 'an id from another listing is unknown, as before');
     c.send({ op: 'editText', reqId: 'e1', target: '/open/site', field: 'f1', to: 'Welcome back' }); const e1 = await c.reply('e1');
     assert.equal(e1.ok, true);
     assert.deepEqual(calls.find((x) => x[0] === 'editText')![1], { find: 'Welcome home', to: 'Welcome back', route: '/pricing', file: null, path: [{ tag: 'h1', nth: 0, cnt: 1 }] }, 'the field supplies the text, the route and the structural pin');

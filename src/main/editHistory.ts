@@ -14,6 +14,8 @@ export interface EditRecord {
   relFile: string;
   prev: string;
   next: string;
+  /** Undo and redo compare the file's raw bytes, not its decoded text (Duplicate). */
+  exact?: true;
 }
 
 /**
@@ -31,6 +33,8 @@ export interface FileEdit {
   /** The whole file before and after; set together, and both missing on a dry run (nothing written). */
   prevContent?: string;
   newContent?: string;
+  /** Undo and redo of this edit compare raw bytes (Duplicate, which refuses files that can't round-trip). */
+  exact?: true;
 }
 
 /** A project's undo and redo stacks, oldest first. */
@@ -70,12 +74,12 @@ function cap(h: EditHistory): boolean {
   return dropped;
 }
 
-function applyRecord(record: Pick<EditRecord, 'file' | 'prev' | 'next'>, direction: 'undo' | 'redo'): boolean {
+function applyRecord(record: Pick<EditRecord, 'file' | 'prev' | 'next' | 'exact'>, direction: 'undo' | 'redo'): boolean {
   const fs = require('fs') as typeof import('fs');
   const expected = direction === 'undo' ? record.next : record.prev;
   const replacement = direction === 'undo' ? record.prev : record.next;
   try {
-    if (fs.readFileSync(record.file, 'utf8') !== expected) return false;
+    if (record.exact ? !fs.readFileSync(record.file).equals(Buffer.from(expected)) : fs.readFileSync(record.file, 'utf8') !== expected) return false;
     fs.writeFileSync(record.file, replacement, 'utf8');
     return true;
   } catch { return false; }

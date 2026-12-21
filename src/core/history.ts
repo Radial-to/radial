@@ -58,7 +58,7 @@ export function loadHistory(repoDir: string): void {
 export function recordEdit(repoDir: string, result: FileEdit | { ok: false }): void {
   if (!result || !result.ok || result.prevContent === undefined) return;
   const h = historyFor(repoDir);
-  h.undo.push({ file: result.file, relFile: result.relFile, prev: result.prevContent, next: result.newContent! }); // set together with prevContent
+  h.undo.push({ file: result.file, relFile: result.relFile, prev: result.prevContent, next: result.newContent!, ...(result.exact && { exact: true as const }) }); // set together with prevContent
   h.redo.length = 0;
   editHistory.cap(h); // oldest edits fall off past the entry/byte budget
   sendHistoryState(repoDir, 'edit', result.relFile);

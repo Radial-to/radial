@@ -67,7 +67,7 @@ test('npm pack: a radial-cli tarball under budget, its own package.json, node-pt
   assert.ok(!list.some((f) => f.includes('prebuilds/win32')), 'no Windows binaries');
   const pkg = JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' })) as { name: string; bin: Record<string, string>; engines: { node: string }; dependencies: Record<string, string>; optionalDependencies: Record<string, string>; bundleDependencies: string[]; scripts: Record<string, string>; files: string[] };
   assert.deepEqual([pkg.name, pkg.bin, pkg.engines], ['radial-cli', { radial: 'bin/radial' }, { node: '>=22.18' }]);
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@xterm/headless', 'node-pty', 'posthog-node']);
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@astrojs/compiler', '@babel/parser', '@xterm/headless', 'entities', 'node-pty', 'parse5', 'posthog-node']);
   assert.deepEqual(Object.keys(pkg.optionalDependencies), ['playwright-core']);
   assert.deepEqual(pkg.bundleDependencies, ['node-pty']);
   assert.equal(pkg.scripts.postinstall, 'node out/headless/nodePty.js install');

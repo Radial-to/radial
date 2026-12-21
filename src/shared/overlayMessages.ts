@@ -465,7 +465,7 @@ export type SetTextRequest = { selector: string } & SetTextBody;
 /** The many requests that name one element by its CSS path (overlay.ts cssPath, a Layers row's data-layer). */
 export interface SelectorRequest { selector: string }
 /** radial:select-node: select an element; `light` is rapid layer-stepping (outline only, no capture). */
-export interface SelectNodeRequest { selector: string; light?: boolean }
+export interface SelectNodeRequest { selector: string; light?: boolean; /** Select only when exactly one element matches. */ unique?: boolean }
 /** radial:adjust-preview: inline styles to try on the selection, by CSS property. */
 export interface AdjustPreviewRequest { selector: string; styles: Record<string, string> }
 /** radial:highlight: scroll to and flash a commented element; a synced Vercel comment adds its fallbacks (alt selectors, the selected text). */
@@ -491,7 +491,7 @@ export interface ReadFieldsRequest { focus: string | null }
 /** radial:insert-hover: the pointer as fractions of the viewport (zoom-proof). */
 export interface InsertHoverRequest { fx: number; fy: number }
 /** radial:capture-node: capture an element; the id comes back on radial:node-captured. */
-export interface CaptureNodeRequest { id: string; selector: string }
+export interface CaptureNodeRequest { id: string; selector: string; /** Capture only when exactly one element matches. */ unique?: boolean }
 
 /**
  * What the window sends with each message the overlay listens for, by

@@ -190,6 +190,41 @@ test('a reload asks the page only for an open project, and reads its answer', as
   } finally { sessions.delete(site); }
 });
 
+test('duplicate, undo and redo preserve external saves and move one history entry only on success', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const original = '<main>\r\n  <p>June</p>\r\n</main>';
+  const site = makeSite(original);
+  const file = path.join(site, 'index.html');
+  const history = historyFor(site);
+  const check = (bytes: string, undo: number, redo: number) => {
+    assert.deepEqual(fs.readFileSync(file), Buffer.from(bytes));
+    assert.deepEqual([history.undo.length, history.redo.length], [undo, redo]);
+  };
+  const spec = { subject: { path: ['p', 'main'].map(tag => ({ tag, cls: [], id: null, nth: 0, cnt: 1, content: 'June' })) } };
+  const external = original.replace('June', 'Finn');
+  fs.writeFileSync(file, external);
+  assert.equal((await core.duplicateElement(site, spec)).ok, false);
+  check(external, 0, 0);
+  fs.writeFileSync(file, original);
+  assert.equal((await core.duplicateElement(site, spec)).ok, true);
+  const doubled = original.replace('</p>', '</p>\r\n  <p>June</p>');
+  check(doubled, 1, 0);
+  const api = core.cliApi();
+  fs.writeFileSync(file, external);
+  assert.equal((await api.undo(site)).ok, false);
+  check(external, 1, 0);
+  fs.writeFileSync(file, doubled);
+  assert.equal((await api.undo(site)).ok, true);
+  check(original, 0, 1);
+  fs.writeFileSync(file, external);
+  assert.equal((await api.redo(site)).ok, false);
+  check(external, 0, 1);
+  fs.writeFileSync(file, original);
+  assert.equal((await api.redo(site)).ok, true);
+  check(doubled, 1, 0);
+  take();
+});
+
 test('undo and redo reload the page, and tell the events seam only while someone listens', async () => {
   const api = core.cliApi();
   const site = makeSite('<h1>Hi</h1>');

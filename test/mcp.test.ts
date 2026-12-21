@@ -2,7 +2,7 @@
 // fake api. Speaks the protocol subset the way Claude Desktop / Cursor / Codex
 // do: initialize → initialized → tools/list → tools/call, resources/list/read.
 
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert';
 import fs from 'fs';
 import path from 'path';
@@ -19,6 +19,13 @@ import type { CliApi, OpReplies } from '../src/main/cliServer';
 import type { Sketch, FakeMethods } from './cli.test'; // the fake api's types; a type import is erased, so cli.test.ts's tests don't run here
 import { encodePng } from '../src/headless/png';
 import { tmpDir } from './support/tmp';
+import { duplicateFixture } from './fixtures/duplicate';
+import type { Listed } from './fixtures/duplicate';
+import { applyDuplicate } from '../src/main/editInsert';
+import { applyRecord } from '../src/main/editHistory';
+import { CASES } from './fixtures/duplicateCases';
+import { MESSAGES } from '../src/main/literalSource';
+import { materialize, PARITY, read, sha, snapshotAll } from './support/duplicateCase';
 import { fakeSessions, trustAsk } from './fixtures/fakeSessions';
 
 /** What a fake api method was given after the project or session it works on. */
@@ -422,4 +429,110 @@ test('a screenshot’s result carries the image too, at 1x; tools/list carries h
 test('a refusal that says how to fix it and what to run instead carries both commands to the model', () => {
   const text = mcp.renderResult('shot', { ok: false, code: 'no-browser', error: 'This Radial has no browser for its projects\' pages yet (radial serve), so it can\'t take screenshots.', repoDir: '/site', fix: 'radial browser install', instead: 'radial url /site' });
   assert.equal(text, 'no-browser: This Radial has no browser for its projects\' pages yet (radial serve), so it can\'t take screenshots.\nFix: radial browser install\nInstead: radial url /site');
+});
+
+
+const duplicateRows: Record<string, unknown>[] = [];
+after(() => { if (process.env.DUPLICATE_TABLE) fs.writeFileSync(process.env.DUPLICATE_TABLE + '.mcp.json', JSON.stringify(duplicateRows, null, 1)); });
+for (const name of PARITY) {
+  const c = CASES.find(x => x.name === name)!;
+  test(`duplicate_element on a real page, like the UI path: ${c.name}`, async () => {
+    const direct = materialize(c, 'mcp-ui-');
+    const ui = applyDuplicate(direct.dir, { subject: direct.subject, inner: direct.inner, preferFile: c.route });
+    const m = materialize(c, 'mcp-dup-');
+    const before = snapshotAll(m.dir, c);
+    const listed: Listed = { route: '/', file: c.route, path: m.full, text: m.full[0].content ?? '', tag: m.full[0].tag };
+    const fixture = duplicateFixture(m.dir, [listed]);
+    const sock = path.join(tmp(), 'cli.sock');
+    const srv = cliServer.start({ socketPath: sock, api: fakeApi(fixture) });
+    await new Promise((r) => setTimeout(r, 40));
+    const s = session({ RADIAL_CLI_SOCK: sock });
+    try {
+      const fields = (await s.call('tools/call', { name: 'list_fields', arguments: { project: '/open/site' } })).result!;
+      const field = fields.content[0].text.split('\n')[1].split(' ')[0];
+      const args = { project: '/open/site', field, ...(c.pick.ancestor ? { tag: c.pick.ancestor.toUpperCase() } : {}) };
+      const res = (await s.call('tools/call', { name: 'duplicate_element', arguments: args })).result!;
+      const row: Record<string, unknown> = { case: c.name, transport: 'mcp', expected: c.expect, actual: res.isError ? (ui.ok ? 'refused' : ui.reason) : 'ok', before: before[c.file || c.route] };
+      duplicateRows.push(row);
+      if (c.expect !== 'ok') {
+        assert(!ui.ok);
+        assert.equal(res.isError, true);
+        assert.equal(res.content[0].text.split(':')[0], ui.reason, 'the reason leads the text, readable and machine-readable');
+        const { message: _m, ...inst } = ui.instance ?? { message: '' };
+        assert.equal(res.content[0].text, `${c.expect}: ${ui.message}${ui.instance ? `\nInstance: ${JSON.stringify(inst)}` : ''}`, 'the instance details follow the message');
+        if (ui.instance) assert(!/"line"/.test(res.content[0].text) && (ui.instance.pageLine == null || res.content[0].text.includes(`"pageLine":${ui.instance.pageLine}`)), 'the line is the page line');
+        assert(ui.instance ? ui.message === ui.instance.message : ui.message.startsWith(MESSAGES[c.expect]));
+        assert.deepEqual(snapshotAll(m.dir, c), before);
+        return;
+      }
+      assert(ui.ok);
+      assert.equal(res.isError, false, res.content[0].text);
+      const reply = JSON.parse(res.content[0].text) as OpReplies['duplicateElement'];
+      assert.deepEqual([reply.relFile, reply.line, reply.start, reply.end], [ui.relFile, ui.line, ui.start, ui.end]);
+      assert.deepEqual(read(m.dir, ui.relFile), read(direct.dir, ui.relFile), 'the same bytes as the UI path');
+      assert.deepEqual([reply.pageCount, reply.component, reply.layout, reply.dynamicRoutes], [ui.pageCount, ui.component, ui.layout, ui.dynamicRoutes], 'the page count comes through');
+      const after = sha(read(m.dir, ui.relFile));
+      assert(applyRecord(fixture.state.last!, 'undo'));
+      const undo = sha(read(m.dir, ui.relFile));
+      assert.equal(undo, before[ui.relFile]);
+      assert(applyRecord(fixture.state.last!, 'redo'));
+      Object.assign(row, { after, undo, redo: sha(read(m.dir, ui.relFile)), range: `${reply.relFile}:${reply.line} [${reply.start},${reply.end})` });
+      assert.equal(row.redo, after);
+    } finally { await s.end(); srv.stop(); }
+  });
+}
+
+test('interleaved listings: another client listing /b makes the first client\'s ID stale, and nothing is written', async () => {
+  const dir = tmp();
+  const a = path.join(dir, 'a.html'), b = path.join(dir, 'b.html');
+  const src = '<main><article><p>Plan</p></article></main>';
+  fs.writeFileSync(a, src); fs.writeFileSync(b, src.replace('<p>', '<p name="plan">'));
+  const path0 = ['p', 'article', 'main'].map(tag => ({ tag, cls: [], id: null, cnt: 1, nth: 0, content: 'Plan' }));
+  const fixture = duplicateFixture(dir, [{ route: '/a', file: 'a.html', text: 'Plan', tag: 'p', path: path0 }, { route: '/b', file: 'b.html', text: 'Plan', tag: 'p', path: path0 }]);
+  const sock = path.join(tmp(), 'cli.sock');
+  const srv = cliServer.start({ socketPath: sock, api: fakeApi(fixture) });
+  await new Promise((r) => setTimeout(r, 40));
+  const one = session({ RADIAL_CLI_SOCK: sock }), two = session({ RADIAL_CLI_SOCK: sock });
+  const listing = async (s: typeof one, route: string) => ((await s.call('tools/call', { name: 'list_fields', arguments: { project: '/open/site', route } })).result!).content[0].text.split('\n')[1].split(' ')[0];
+  try {
+    const first = await listing(one, '/a');
+    const second = await listing(two, '/b');
+    const stale = (await one.call('tools/call', { name: 'duplicate_element', arguments: { project: '/open/site', field: first, tag: 'article' } })).result!;
+    assert.equal(stale.isError, true);
+    assert.match(stale.content[0].text, /^stale: This field ID is not from the latest listing/);
+    const refused = (await two.call('tools/call', { name: 'duplicate_element', arguments: { project: '/open/site', field: second, tag: 'article' } })).result!;
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /^identity: /); // /b's <p name> is a reference: the right page, the right reason
+    assert.equal(fs.readFileSync(a, 'utf8'), src);
+    assert.equal(fs.readFileSync(b, 'utf8'), src.replace('<p>', '<p name="plan">'));
+    const again = await listing(one, '/a');
+    const saved = (await one.call('tools/call', { name: 'duplicate_element', arguments: { project: '/open/site', field: again, tag: 'article' } })).result!;
+    assert.equal(saved.isError, false, saved.content[0].text);
+    const { relFile, start, end } = JSON.parse(saved.content[0].text) as OpReplies['duplicateElement'];
+    assert.deepEqual([relFile, start, end], ['a.html', 36, 66]);
+    assert.equal(fs.readFileSync(a, 'utf8').slice(start, end), '<article><p>Plan</p></article>');
+  } finally { await one.end(); await two.end(); srv.stop(); }
+});
+
+test('duplicate_element says an ID from a listing older than 15 minutes is old, and what to run', async () => {
+  const dir = tmp();
+  const a = path.join(dir, 'a.html');
+  const src = '<main><article><p>Plan</p></article></main>';
+  fs.writeFileSync(a, src);
+  const path0 = ['p', 'article', 'main'].map(tag => ({ tag, cls: [], id: null, cnt: 1, nth: 0, content: 'Plan' }));
+  const fixture = duplicateFixture(dir, [{ route: '/a', file: 'a.html', text: 'Plan', tag: 'p', path: path0 }]);
+  const sock = path.join(tmp(), 'cli.sock');
+  const srv = cliServer.start({ socketPath: sock, api: fakeApi(fixture) });
+  await new Promise((r) => setTimeout(r, 40));
+  const s = session({ RADIAL_CLI_SOCK: sock });
+  const real = Date.now;
+  try {
+    const id = ((await s.call('tools/call', { name: 'list_fields', arguments: { project: '/open/site', route: '/a' } })).result!).content[0].text.split('\n')[1].split(' ')[0];
+    Date.now = () => real() + 16 * 60_000;
+    const old = (await s.call('tools/call', { name: 'duplicate_element', arguments: { project: '/open/site', field: id, tag: 'article' } })).result!;
+    assert.equal(old.isError, true);
+    assert.match(old.content[0].text, /^stale: This field ID is older than 15 minutes/);
+    assert.match(old.content[0].text, /list_fields/);
+    assert.equal(fs.readFileSync(a, 'utf8'), src);
+  } finally { Date.now = real; await s.end(); srv.stop(); }
 });

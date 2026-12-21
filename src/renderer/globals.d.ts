@@ -7,6 +7,7 @@
 declare var RadialAdjustDirect: typeof import('./adjustDirect');
 declare var RadialCliQuestion: typeof import('../shared/cliQuestion');
 declare var RadialAgentPaste: typeof import('../shared/agentPaste');
+declare var RadialDuplicateRequest: typeof import('../shared/duplicateRequest');
 declare var RadialFuzzy: typeof import('./fuzzy');
 declare var RadialGuides: typeof import('./guides');
 declare var RadialNavigation: typeof import('./navigation');

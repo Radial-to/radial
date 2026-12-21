@@ -1297,6 +1297,7 @@ ipcMain.handle('edit:applyText', (_e, { repoDir, edit }: PackedArgs<'applyTextEd
 
 ipcMain.handle('edit:insertElement', (_e, { repoDir, spec }: PackedArgs<'insertElement', ['repoDir', 'spec']>): Promise<AnswerTo<'insertElement'>> => core.insertElement(repoDir, spec));
 ipcMain.handle('edit:moveElement', (_e, { repoDir, spec }: PackedArgs<'moveElement', ['repoDir', 'spec']>): Promise<AnswerTo<'moveElement'>> => core.moveElement(repoDir, spec));
+ipcMain.handle('edit:duplicateElement', (_e, { repoDir, spec }: PackedArgs<'duplicateElement', ['repoDir', 'spec']>): Promise<AnswerTo<'duplicateElement'>> => core.duplicateElement(repoDir, spec));
 ipcMain.handle('edit:removeElement', (_e, { repoDir, spec }: PackedArgs<'removeElement', ['repoDir', 'spec']>): Promise<AnswerTo<'removeElement'>> => core.removeElement(repoDir, spec));
 ipcMain.handle('edit:wrapElement', (_e, { repoDir, spec }: PackedArgs<'wrapElement', ['repoDir', 'spec']>): Promise<AnswerTo<'wrapElement'>> => core.wrapElement(repoDir, spec));
 ipcMain.handle('edit:unwrapElement', (_e, { repoDir, spec }: PackedArgs<'unwrapElement', ['repoDir', 'spec']>): Promise<AnswerTo<'unwrapElement'>> => core.unwrapElement(repoDir, spec));

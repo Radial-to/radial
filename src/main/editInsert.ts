@@ -17,8 +17,11 @@ import fs from 'fs';
 import path from 'path';
 import * as editEngine from './editEngine';
 import { parseNodes } from './htmlScan';
+import { MESSAGES, locateLiteral, proveLiteral, type Instance } from './literalSource';
+import type { Proof, RefusalReason } from './literalSource';
 import type { ElementContext, ElementPathLevel, InsertPosition, InsertSpec, MoveSpec, SubjectSpec, StructuralEditResult } from '../shared/radialApi';
 import type { WrittenFileEdit } from './editEngine';
+import type { DuplicateResult, DuplicateSpec } from '../shared/radialApi';
 import type { HtmlNode, ParsedHtml } from './htmlScan';
 
 /** One source file, read and parsed (the snapshot, cached by mtime and size). */
@@ -102,11 +105,11 @@ function pathOf(sel: ElementContext): PathLevel[] {
 // Each file is read AND parsed once; a rapid burst re-reads only the file it
 // just wrote (our own writes bump mtime, dropping the stale entry).
 const _cache = new Map<string, SourceEntry>(); // absPath -> { mtimeMs, size, relFile, src, tree }
-function snapshot(repoDir: string): SourceEntry[] {
+function snapshot(repoDir: string, skipped?: string[]): SourceEntry[] {
   const snap: SourceEntry[] = [];
   for (const file of editEngine.listSourceFiles(repoDir)) {
     let st; try { st = fs.statSync(file); } catch { continue; }
-    if (st.size > 2 * 1024 * 1024) continue;
+    if (st.size > 2 * 1024 * 1024) { skipped?.push(path.relative(repoDir, file)); continue; }
     const c = _cache.get(file);
     if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) { snap.push(c); continue; }
     let src; try { src = fs.readFileSync(file, 'utf8'); } catch { continue; }
@@ -444,6 +447,78 @@ function applyMove(repoDir: string, { subject, target, position, preferFile }: M
   const elText = src.slice(s.openStart, s.end);
   const { at, text } = landingFor(src, t, position, (indent) => homeElement(elText, sSpan.indent, indent));
   return write(repoDir, ra.entry, splice(src, sSpan.from, sSpan.to, at, text), Math.min(sSpan.from, at));
+}
+
+type DuplicateOutcome = (Extract<DuplicateResult, { ok: true }> & WrittenFileEdit) | Extract<DuplicateResult, { ok: false }>;
+const no = (reason: RefusalReason, detail?: string, generated?: boolean, instance?: Instance): Extract<DuplicateResult, { ok: false }> =>
+  ({ ok: false, reason, message: instance ? instance.message : detail ? `${MESSAGES[reason]} (${detail})` : MESSAGES[reason], ...(detail && { detail }), ...(generated && { generated }), ...(instance && { instance }) });
+const eolAt = (src: string, nl: number) => (src[nl - 1] === '\r' ? '\r\n' : '\n');
+// The ending of the original's own last line: the one after the element, else the last one inside it,
+// else the one before its line, else LF. The original's bytes are never touched, only a separator is added.
+function lineEnding(src: string, from: number, to: number): string {
+  const after = src.indexOf('\n', to);
+  if (after >= 0) return eolAt(src, after);
+  const inside = src.lastIndexOf('\n', to - 1);
+  if (inside >= from) return eolAt(src, inside);
+  const ls = lineStart(src, from);
+  if (ls > 0) return eolAt(src, ls - 1);
+  return '\n';
+}
+
+/**
+ * Copy one literal item to just after itself. `inner` is the part of the
+ * captured path below the item (a field inside the card the caller named).
+ */
+export function applyDuplicate(repoDir: string, { subject, preferFile, inner }: DuplicateSpec): DuplicateOutcome {
+  const levels = subject?.path;
+  if (!levels?.length) return no('ambiguous');
+  const skipped: string[] = [];
+  const files = snapshot(repoDir, skipped);
+  const route = preferFile ? files.find(f => f.relFile === preferFile) : undefined;
+  if (preferFile && !route) return no('ambiguous', `${preferFile} is not in this project's source`);
+  if (!route && files.filter(f => /\.(?:html?|astro|[jt]sx)$/i.test(f.relFile)).length !== 1) return no('ambiguous', 'more than one page could hold it and none was named');
+  const ctx = { repoDir, files, skipped };
+  // The structural locator proposes a node; a syntax tree has to prove it. When it can't
+  // pin one (siblings an expression may have added) or the proof fails, search the trees directly.
+  const r = resolveTarget(repoDir, subject, preferFile);
+  let entry: SourceEntry | undefined, node: HtmlNode | undefined;
+  let proof: Proof = { ok: false, reason: 'data' };
+  if (!r.fail) { ({ entry, node } = r); proof = proveLiteral(entry, node, levels, route, ctx, inner); }
+  // A cap or the time limit is the answer: no other proof gets to use what the search left behind.
+  if (!proof.ok && proof.final) return no(proof.reason, proof.detail, proof.generated, proof.instance);
+  if (!proof.ok && (r.fail || proof.reason === 'ambiguous' || proof.reason === 'data')) {
+    const found = locateLiteral(files, route, levels, ctx);
+    if (!('entry' in found) && !proof.ok && proof.instance && !found.reason) return no(proof.reason, proof.detail, proof.generated, proof.instance);
+    if (!('entry' in found)) {
+      const reason = found.reason ?? (proof.ok ? 'ambiguous' : proof.reason);
+      const same = reason === (proof.ok ? null : proof.reason);
+      return no(reason, found.detail ?? (same && !proof.ok ? proof.detail : undefined) ?? (reason === 'data' ? found.hint : undefined), found.reason ? found.generated : (!proof.ok && same ? proof.generated : undefined));
+    }
+    entry = found.entry;
+    node = allNodes(entry.tree).find(n => n.openStart === found.start);
+    if (!node) return no('ambiguous');
+    proof = proveLiteral(entry, node, levels, route, ctx, inner);
+  }
+  if (!proof.ok) return no(proof.reason, proof.detail, proof.generated, proof.instance);
+  const { src, relFile } = entry!;
+  node = node!;
+
+  // The cache is a hint. Read the file's bytes now, and write only what they prove can round-trip.
+  let raw: Buffer;
+  try {
+    raw = fs.readFileSync(path.join(repoDir, relFile));
+    if (route && route !== entry! && !fs.readFileSync(path.join(repoDir, route.relFile)).equals(Buffer.from(route.src))) return no('stale');
+  } catch { return no('stale'); }
+  const text = raw.toString('utf8');
+  if (!Buffer.from(text, 'utf8').equals(raw)) return no('encoding');
+  if (text !== src) return no('stale');
+
+  const markup = src.slice(node.openStart, node.end);
+  const indent = src.slice(lineStart(src, node.openStart), node.openStart);
+  const gap = /^[ \t]*$/.test(indent) ? lineEnding(src, node.openStart, node.end) + indent : '';
+  const start = node.end + gap.length;
+  const next = src.slice(0, node.end) + gap + markup + src.slice(node.end);
+  return { ...write(repoDir, entry!, next, start), exact: true, start, end: start + markup.length, ...(proof.shared ? { pageCount: proof.shared.pages, component: proof.shared.component, ...(proof.shared.layout ? { layout: true as const } : {}), ...(proof.shared.dynamic.length ? { dynamicRoutes: proof.shared.dynamic } : {}) } : {}) };
 }
 
 /** Remove `subject` (and the line it owned). */

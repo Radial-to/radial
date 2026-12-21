@@ -6,6 +6,7 @@
 // Opt-in: `npm run test:e2e` (NOT part of `npm test`, which stays browser-free).
 // Skips cleanly if Playwright/Chromium isn't available.
 import fs from 'node:fs';
+import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -14,6 +15,7 @@ import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import type { Browser, Page } from 'playwright-core';
 import type { SelectElementPayload } from '../src/shared/overlayMessages.ts';
+import type { ElementPathLevel } from '../src/shared/radialApi.ts';
 
 const require = createRequire(import.meta.url);
 type Playwright = typeof import('playwright-core');
@@ -64,6 +66,78 @@ async function newPage(t: import('node:test').TestContext): Promise<Page | null>
 test.after(async () => { if (browser) await browser.close(); });
 /** Each test's options: a hung page fails the test instead of the run. */
 const T = { timeout: 30000 };
+
+test('duplicate: deep Layers paths and identical siblings select only the inserted right-hand copy after reload', T, async t => {
+  const page = await newPage(t); if (!page) return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'layers-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'index.html');
+  const section = (id: string, count: number) => `<section id="${id}">${'<div>'.repeat(5)}${'<p>Plan</p>'.repeat(count)}${'</div>'.repeat(5)}</section>`;
+  const write = require('../out/main/editInsert.js') as typeof import('../src/main/editInsert.ts');
+  for (const count of [1, 2]) {
+    const left = section('left', count);
+    fs.writeFileSync(file, left + section('right', count));
+    await page.goto('about:blank');
+    await page.setContent(fs.readFileSync(file, 'utf8'));
+    await page.evaluate(injectOverlay, OVERLAY());
+    await page.evaluate(() => window.__handlers['radial:read-tree']({}, { full: true }));
+    const tree: { nodes: { selector: string; tag: string }[] } | undefined = await lastSent(page, 'radial:tree-result');
+    const rows: { selector: string; tag: string }[] = tree!.nodes.filter(n => n.tag === 'p');
+    assert.equal(new Set(rows.map(n => n.selector)).size, count * 2);
+    const selector = rows.at(-1)!.selector;
+    await page.evaluate(selector => window.__handlers['radial:capture-node']({}, { selector, id: 'capture', unique: true }), selector);
+    const captured = await lastSent<{ sel: SelectElementPayload }>(page, 'radial:node-captured');
+    const result = write.applyDuplicate(dir, { subject: captured!.sel });
+    assert(result.ok);
+    assert.equal(fs.readFileSync(file, 'utf8'), left + section('right', count + 1));
+    await page.reload();
+    await page.setContent(fs.readFileSync(file, 'utf8'));
+    await page.evaluate(injectOverlay, OVERLAY());
+    // The copy is the next same-tag sibling, named by position as the window does.
+    const copy = `${selector.split(' > ').slice(0, -1).join(' > ')} > p:nth-of-type(${captured!.sel.path[0].nth + 2})`;
+    await page.evaluate(selector => window.__handlers['radial:select-node']({}, { selector, unique: true }), copy);
+    const selected: SelectElementPayload | undefined = await lastSent(page, 'radial:select-element');
+    assert.equal(selected!.path[0].nth, count);
+    assert.equal(await page.locator('#right p:last-child.radial-selected').count(), 1);
+    assert.equal(await page.locator('#left .radial-selected').count(), 0);
+  }
+});
+
+test('duplicate: the overlay sends the path the unit tests simulate, and the full text only for the element itself', T, async t => {
+  const page = await newPage(t); if (!page) return;
+  const { domPath } = await import('./support/domPath.ts');
+  const long = 'word '.repeat(400).trim();
+  const body = `<main class="wrap"><section><article class="card"><h3>Ana &amp; Bo</h3><p>${long}</p></article><article class="card"><h3>Cy</h3></article></section></main>`;
+  const doc = `<!doctype html><html><head></head><body>${body}</body></html>`;
+  await page.setContent(doc);
+  await page.evaluate(injectOverlay, OVERLAY());
+  for (const [tag, index] of [['article', 0], ['article', 1], ['h3', 1], ['p', 0]] as const) {
+    await page.evaluate(([tag, index]) => window.__handlers['radial:capture-node']({}, { selector: `section > article:nth-of-type(${index === 0 || tag === 'p' ? 1 : 2})${tag === 'article' ? '' : ' > ' + tag}`, id: 'c', unique: true }), [tag, index] as const);
+    const got: ElementPathLevel[] = (await lastSent<{ sel: SelectElementPayload }>(page, 'radial:node-captured'))!.sel.path;
+    const want: ElementPathLevel[] = domPath(doc, tag, index);
+    const keys = ['tag', 'nth', 'cnt', 'cls', 'own', 'content'] as const;
+    assert.deepEqual(got.map(l => Object.fromEntries(keys.map(k => [k, l[k]]))), want.map(l => Object.fromEntries(keys.map(k => [k, l[k]]))), `${tag} ${index}`);
+  }
+  const p = (await lastSent<{ sel: SelectElementPayload }>(page, 'radial:node-captured'))!.sel.path;
+  assert.equal(p[0].content!.length, long.length, 'no cap on the element itself');
+  assert.equal(p[1].content, undefined, 'ancestors carry no text');
+});
+
+test('duplicate: selecting a large element sends no element text in its path, and the path costs the same as for a small one', T, async t => {
+  const page = await newPage(t); if (!page) return;
+  const small = 'word', large = 'word '.repeat(20_000).trim();
+  await page.setContent(`<!doctype html><html><body><main><ul><li id="s">${small}</li><li id="l">${large}</li></ul></main></body></html>`);
+  await page.evaluate(injectOverlay, OVERLAY());
+  const sizes: number[] = [];
+  for (const id of ['s', 'l']) {
+    await page.evaluate(selector => window.__handlers['radial:select-node']({}, { selector }), `#${id}`);
+    const picked: SelectElementPayload | undefined = await lastSent(page, 'radial:select-element');
+    assert(picked, id);
+    assert(picked.path.every((l: ElementPathLevel) => l.content === undefined), `${id}: no level carries the text of its element`);
+    sizes.push(JSON.stringify(picked.path.map(({ own, ...l }: ElementPathLevel) => l)).length);
+  }
+  assert.equal(sizes[0], sizes[1], 'the path is the same size whatever the element holds');
+});
 
 /** The last payload the overlay sent on a channel. */
 function lastSent<P>(page: Page, ch: string): Promise<P | undefined> {

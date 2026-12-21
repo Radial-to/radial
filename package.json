@@ -75,12 +75,16 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
+    "@astrojs/compiler": "2.13.1",
+    "@babel/parser": "7.29.21",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/headless": "^6.0.0",
     "@xterm/xterm": "^6.0.0",
     "cuelume": "^0.1.2",
     "electron-updater": "6.8.10",
+    "entities": "6.0.1",
     "node-pty": "^1.1.0",
+    "parse5": "7.3.0",
     "posthog-node": "^5.46.0",
     "ws": "^8.22.0",
     "yauzl": "^2.10.0"

@@ -96,6 +96,7 @@ contextBridge.exposeInMainWorld('radial', {
   applyTextEdit: (repoDir, edit) => ipcRenderer.invoke('edit:applyText', { repoDir, edit }),
   insertElement: (repoDir, spec) => ipcRenderer.invoke('edit:insertElement', { repoDir, spec }),
   moveElement: (repoDir, spec) => ipcRenderer.invoke('edit:moveElement', { repoDir, spec }),
+  duplicateElement: (repoDir, spec) => ipcRenderer.invoke('edit:duplicateElement', { repoDir, spec }),
   removeElement: (repoDir, spec) => ipcRenderer.invoke('edit:removeElement', { repoDir, spec }),
   wrapElement: (repoDir, spec) => ipcRenderer.invoke('edit:wrapElement', { repoDir, spec }),
   unwrapElement: (repoDir, spec) => ipcRenderer.invoke('edit:unwrapElement', { repoDir, spec }),
