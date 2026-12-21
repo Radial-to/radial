@@ -924,3 +924,30 @@ test('text from the server never reaches the terminal with control characters: a
   assert.equal(plain('x'.repeat(1000)).length, 300);
   await run.stop();
 });
+
+test('plain(): invisible format characters go (bidi controls, zero-width, BOM), line separators become spaces, letters, accents and emoji stay', () => {
+  const { plain } = require('../src/headless/devices/text') as { plain: (v: unknown, n?: number) => string };
+  assert.equal(plain('Ines\u202e-MacBook'), 'Ines-MacBook');
+  assert.equal(plain('a\u202ab\u202cc\u202dd\u202ee\u2066f\u2067g\u2068h\u2069i'), 'abcdefghi');
+  assert.equal(plain('\ufeffz\u200bw\u200ex\u200fy'), 'zwxy');
+  assert.equal(plain('caf\u00e9 cafe\u0301 \u00fcber'), 'caf\u00e9 cafe\u0301 \u00fcber');
+  assert.equal(plain('line one\u2028line two\u2029three'), 'line one line two three');
+  assert.equal(plain('ok \u{1F600} \u65e5\u672c\u8a9e'), 'ok \u{1F600} \u65e5\u672c\u8a9e');
+  assert.equal(plain('\x1b[2Jx\x07 y\ttab'), '[2Jx y tab');
+});
+
+test('a saved or chosen computer name with a right-to-left override prints without it, in pair, status and remove', async () => {
+  await setup();
+  assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], { name: 'Ines\u202e-Mac\u200bbook' }, rig.io), 0);
+  assert.equal(readDevice(devices.deps.where(rig.env))!.name, 'Ines-Macbook');
+  // A name saved by an older or other tool is still cleaned when shown.
+  const file = deviceFile(devices.deps.where(rig.env));
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')); saved.name = 'Desk\u202e\u2066 top x'; fs.writeFileSync(file, JSON.stringify(saved));
+  rig.out.length = 0;
+  assert.equal(await devices.command('devices status', [], {}, rig.io), 0);
+  assert.ok(rig.out.join('').includes('Name:   Desk top x'), JSON.stringify(rig.out.join('')));
+  assert.ok(!/[\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff\u2028]/.test(rig.out.join('')));
+  rig.out.length = 0;
+  assert.equal(await devices.command('devices remove', [], {}, rig.io), 0);
+  assert.ok(rig.out.join('').startsWith('Removed Desk top x.'), JSON.stringify(rig.out.join('')));
+});
