@@ -77,7 +77,12 @@ export class Runner {
       this.d.send({ type: 'error', jobId: job.jobId, code: 'busy', message: 'This computer is already running a job.' });
       return;
     }
-    if (this.finished.includes(job.jobId) && !(this.d.pending && this.d.pending(job.jobId))) { this.d.log(`Job ${job.jobId} already ran here, so it was not run again.`); return; }
+    if (this.finished.includes(job.jobId)) {
+      // Never run twice. Its one result is still queued: say so with an ack and let the queue deliver it. Already delivered: nothing to say to Radial.
+      if (this.d.pending && this.d.pending(job.jobId)) this.d.send({ type: 'ack', jobId: job.jobId });
+      else this.d.log(`Job ${job.jobId} already ran here, so it was not run again.`);
+      return;
+    }
     this.d.send({ type: 'ack', jobId: job.jobId });
     const state: JobState = { cancelled: null, timedOut: false, ac: new AbortController(), kill: null };
     const seconds = Math.min(MAX_JOB_SECONDS, Math.max(1, Number(job.limits?.timeoutSec) || MAX_JOB_SECONDS));
@@ -137,6 +142,7 @@ export class Runner {
       if (typeof saved === 'string') return this.fail(jobId, 'internal', saved);
 
       const spec: agents.JobSpec = { cwd: co.cwd, attachments: co.attachments, model: job.agent.model || null, instructions: [job.instructions || '', CLI_RULES].filter(Boolean).join('\n\n'), prompt: (job.prompt || '').split('{attachments}').join(co.attachments), maxTurns: job.limits?.maxTurns || 40 };
+      if (job.agent.id === 'codex') { spec.tmp = path.join(co.root, 'tmp'); fs.mkdirSync(spec.tmp, { mode: 0o700 }); }
       const launch = job.agent.id === 'claude-code' ? agents.claudeLaunch(spec) : agents.codexLaunch(spec);
       const outcome = await this.agent(job, launch, co.cwd, names, state);
       if (outcome.kind === 'stopped' || state.cancelled) return this.stopped(jobId);
@@ -223,7 +229,7 @@ export class Runner {
     { kind: 'done'; final: string } | { kind: 'stopped' } | { kind: 'timeout' } | { kind: 'error'; code: agents.ErrorCode; message: string }> {
     return new Promise((resolve) => {
       let child: ReturnType<typeof spawn>;
-      try { child = spawn(launch.bin, launch.args, { cwd, env: agents.agentEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'], detached: true }); }
+      try { child = spawn(launch.bin, launch.args, { cwd, env: { ...agents.agentEnv(process.env), ...(launch.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], detached: true }); }
       catch { return resolve({ kind: 'error', code: 'agent_missing', message: `${KINDS[job.agent.id]} could not be started.` }); }
       let seq = 0, buf = '', lastText = '', final = '', ended = false, settled = false, err = '';
       let failure: { code: agents.ErrorCode; message: string } | null = null;

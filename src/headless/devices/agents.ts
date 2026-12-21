@@ -76,8 +76,10 @@ export const versionAtLeast = (have: string, need: string): boolean => {
   return true;
 };
 
-export interface JobSpec { cwd: string; attachments: string; model: string | null; instructions: string; prompt: string; maxTurns: number }
-export interface Launch { bin: string; args: string[]; stdin: string }
+export interface JobSpec { cwd: string; attachments: string; model: string | null; instructions: string; prompt: string; maxTurns: number;
+  /** A private temp folder for this job, outside the checkout (Codex only: /tmp and $TMPDIR are closed to it). */
+  tmp?: string }
+export interface Launch { bin: string; args: string[]; stdin: string; env?: Record<string, string> }
 
 /**
  * Claude Code, held to the job's folder: the file tools only (no Bash, because
@@ -102,10 +104,10 @@ export function claudeLaunch(j: JobSpec): Launch {
 
 /** Codex: its workspace-write sandbox with the network off, the folder as its root, no session saved, no rules files read. */
 export function codexLaunch(j: JobSpec): Launch {
-  const args = ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', '--ephemeral', '--skip-git-repo-check', '--ignore-rules', '-C', j.cwd];
+  const args = ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', ...(j.tmp ? ['-c', `sandbox_workspace_write.writable_roots=[${JSON.stringify(j.tmp)}]`] : []), '--ephemeral', '--skip-git-repo-check', '--ignore-rules', '-C', j.cwd];
   if (j.model) args.push('-m', j.model);
   args.push('-');
-  return { bin: 'codex', args, stdin: j.instructions ? `${j.instructions}\n\n${j.prompt}` : j.prompt };
+  return { bin: 'codex', args, stdin: j.instructions ? `${j.instructions}\n\n${j.prompt}` : j.prompt, ...(j.tmp ? { env: { TMPDIR: j.tmp } } : {}) };
 }
 
 /** What a line of an agent's output means for the job. */

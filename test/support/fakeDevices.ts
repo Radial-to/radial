@@ -194,7 +194,7 @@ if (a[0] === 'login' && a[1] === 'status') { if (process.env.FAKE_CODEX_OUT) { c
 let input = ''; process.stdin.on('data', (d) => input += d).on('end', () => run(input));
 function run(prompt) {
   const sc = process.env.FAKE_SCENARIO || 'edit';
-  log({ argv: a, cwd: process.cwd(), prompt, envKeys: Object.keys(process.env).filter((k) => /^(GIT_CONFIG|RADIAL_)/.test(k)) });
+  log({ argv: a, cwd: process.cwd(), prompt, envKeys: Object.keys(process.env).filter((k) => /^(GIT_CONFIG|RADIAL_)/.test(k)), tmpdir: process.env.TMPDIR, tmpExists: !!process.env.TMPDIR && fs.existsSync(process.env.TMPDIR) });
   out({ type: 'thread.started', thread_id: 't' }); out({ type: 'turn.started' });
   if (sc === 'limit') { out({ type: 'turn.failed', error: { message: "You've hit your usage limit. Try again later." } }); process.exit(1); }
   if (sc === 'signedout') { out({ type: 'error', message: 'Not logged in' }); out({ type: 'turn.failed', error: { message: 'Not logged in' } }); process.exit(1); }

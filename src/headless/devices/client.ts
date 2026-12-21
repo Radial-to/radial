@@ -186,7 +186,7 @@ export class DeviceClient {
     };
     ws.onmessage = (ev: { data: unknown }) => { this.lastSeen = Date.now(); this.message(String(ev.data)); };
     // A refused upgrade (such as HTTP 429) reports an error and may never report a close: a connection that never opened is over.
-    ws.onerror = () => { if (ws.readyState !== 1) this.dropped(ws, 1000); };
+    ws.onerror = () => { if (ws.readyState === 0) this.dropped(ws, 1000); }; // only a connection that never opened; a close code is left to onclose
     ws.onclose = (ev: { code: number; retryAfter?: number }) => this.closed(ws, ev && typeof ev.code === 'number' ? ev.code : 1006, ev && typeof ev.retryAfter === 'number' ? ev.retryAfter : 0);
   }
 

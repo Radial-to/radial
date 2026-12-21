@@ -10,7 +10,7 @@ import * as devices from '../src/headless/devices';
 import * as agents from '../src/headless/devices/agents';
 import * as gitwork from '../src/headless/devices/gitwork';
 import { backoffMs, STOP_MESSAGES } from '../src/headless/devices/client';
-import { CLI_RULES, killAllNow } from '../src/headless/devices/runner';
+import { CLI_RULES, killAllNow, Runner } from '../src/headless/devices/runner';
 import { configDir, cacheDir, deviceFile, readDevice, sameHost } from '../src/headless/devices/store';
 import { makeOrigin, startFakeServer, writeFakeAgents } from './support/fakeDevices';
 import type { FakeServer, Msg } from './support/fakeDevices';
@@ -301,7 +301,14 @@ test('a job with Codex: its flags, the instructions in front of the prompt, and 
     { kind: 'text', text: 'Changed the heading.' }]);
   const l = agentLog().find((x) => x.argv.includes('exec'))!;
   const a = l.argv as string[];
-  assert.deepEqual(a.slice(0, 12), ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', '--ephemeral', '--skip-git-repo-check']);
+  const tmp = String(l.tmpdir);
+  assert.deepEqual(a.slice(0, 14), ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', '-c', `sandbox_workspace_write.writable_roots=[${JSON.stringify(tmp)}]`, '--ephemeral', '--skip-git-repo-check']);
+  assert.equal(path.basename(tmp), 'tmp'); assert.equal(l.tmpExists, true);
+  const jobRoot = String(l.cwd).split(path.sep + 'checkout')[0];
+  assert.equal(tmp, path.join(jobRoot, 'tmp'), 'a sibling of the checkout, not inside it')
+  assert.ok(!tmp.startsWith(path.join(jobRoot, 'checkout') + path.sep));
+  assert.ok(a.every((x, i) => x !== '-c' || /^sandbox_workspace_write\./.test(a[i + 1] || '')), 'every -c keeps its value');
+  assert.equal(a[a.length - 1], '-'); assert.equal(fs.existsSync(tmp), false, 'removed with the job folder');
   assert.ok(a.includes('--ignore-rules') && a[a.indexOf('-C') + 1] === l.cwd && a[a.indexOf('-m') + 1] === 'gpt-x' && a[a.length - 1] === '-');
   assert.ok(l.prompt.startsWith(`Be brief.\n\n${CLI_RULES}\n\n`) && l.prompt.includes('Change the heading.'), 'instructions come before the prompt');
   assert.match(rig.server.patches[0].body.toString(), /deleted file mode/);
@@ -857,4 +864,32 @@ test('a job that already ran is not run again once its result went out; the repe
   assert.equal(rig.server.received.filter((m) => m.type === 'result').length, 1);
   assert.equal(lines().filter((l) => /already ran here/.test(l)).length, 1, lines().join('|'));
   await run.stop();
+});
+
+test('a job that already finished is never run again: its result still queued gets a re-ack and no second run; once delivered it gets one line', async () => {
+  await setup(); await paired();
+  const w = devices.deps.where(rig.env);
+  const sent: Msg[] = []; const logs: string[] = [];
+  let pending = false;
+  const runner = new Runner({ w, device: readDevice(w)!, agents: () => found, send: (m) => { sent.push(m as Msg); }, log: (l) => logs.push(l), pending: () => pending });
+  const found = await devices.deps.detect(rig.env);
+  rig.server.jobState.set('job_1', 'acked'); // Radial took the ack, so it takes the patch
+  const runs = () => agentLog().filter((l) => l.argv && l.argv.includes('-p')).length;
+  runner.handleJob(job() as never);
+  for (let i = 0; i < 400 && !sent.some((m) => m.type === 'result'); i++) await new Promise((r) => setTimeout(r, 25));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(sent.filter((m) => m.type === 'result').length, 1); assert.equal(runs(), 1);
+  // The result is still queued (the socket dropped before it went out); Radial sends the job again after the reconnect.
+  pending = true;
+  runner.handleJob(job() as never);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(runs(), 1, 'one agent run');
+  assert.deepEqual(sent.map((m) => m.type).filter((t) => t === 'ack' || t === 'result'), ['ack', 'result', 'ack'], 'a re-ack, and still one result');
+  assert.equal(runner.running, null);
+  // Delivered: one plain line, no ack, no run.
+  pending = false;
+  runner.handleJob(job() as never);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(sent.filter((m) => m.type === 'ack').length, 2); assert.equal(runs(), 1);
+  assert.equal(logs.filter((l) => /already ran here/.test(l)).length, 1);
 });
