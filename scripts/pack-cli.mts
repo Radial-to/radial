@@ -174,10 +174,10 @@ function readmeSection(text: string, heading: string): string {
   return rest.slice(1, end === -1 ? undefined : end).join('\n').trim();
 }
 
-/** The package's README, from the public README (oss/README.md here, README.md in the public copy): its "Run Radial without a window" section, and the part of "Usage data" about the package, from the first paragraph that names `radial-cli`. */
+/** The package's README, from the public README (README.md): its "Run Radial without a window" section, and the part of "Usage data" about the package, from the first paragraph that names `radial-cli`. */
 export function packageReadme(repo: string, root = ROOT): string {
-  const source = ['oss/README.md', 'README.md'].map((f) => path.join(root, f)).find((f) => fs.existsSync(f) && /^## Run Radial without a window$/m.test(fs.readFileSync(f, 'utf8')));
-  if (!source) throw new Error('No "## Run Radial without a window" section in oss/README.md (or README.md): the package\'s README comes from it.');
+  const source = ['README.md'].map((f) => path.join(root, f)).find((f) => fs.existsSync(f) && /^## Run Radial without a window$/m.test(fs.readFileSync(f, 'utf8')));
+  if (!source) throw new Error('No "## Run Radial without a window" section in README.md: the package\'s README comes from it.');
   const text = fs.readFileSync(source, 'utf8').replaceAll('{{REPO}}', repo).replaceAll('{{REPO_NAME}}', repo.split('/')[1]);
   const body = readmeSection(text, 'Run Radial without a window').replace(/^### /gm, '## ');
   const usage = /^## Usage data$/m.test(text) ? readmeSection(text, 'Usage data').split(/\n\n+/) : [];

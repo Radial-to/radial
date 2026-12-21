@@ -41,7 +41,7 @@ test('reads PNGs other encoders wrote, every filter type in use, exactly as Pill
   assert.deepEqual(pixels(image.data)[0], [0, 0, 0, 0], 'a transparent corner');
 });
 
-// The official app's own icon and logo, which a public copy replaces with placeholders.
+// The official app's own icon and logo, which this repository replaces with placeholders.
 const ICON = path.join(ROOT, 'build', 'icon.png');
 const LOGO = path.join(ROOT, 'src', 'renderer', 'radial-logo-flame-dark.png');
 const officialBrand = fs.existsSync(ICON) && sha256(fs.readFileSync(ICON)) === '24f7d98aea1c6e38ea070d861be6c8b8ef3f6034f3e6c7cbe6e8c8aecba52536';

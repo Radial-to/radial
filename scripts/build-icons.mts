@@ -180,8 +180,7 @@ if (set === 'central' && !centralInstalled()) {
   process.exit(1);
 }
 // Picked open only because Central isn't installed: never quietly swap the
-// committed Central set for Lucide in the private repo. (The public repo's file
-// is already Lucide, so this only stops the swap here.) Ask for it explicitly.
+// committed Central set for Lucide. Ask for it explicitly.
 if (!opts.set && set === 'open' && existsSync(outFile) && !readFileSync(outFile, 'utf8').slice(0, 400).includes('Lucide')) {
   console.error(`${relative(root, outFile)} holds the licensed Central set and Central isn't installed here.`);
   console.error('Install it (npm run icons:reinstall) to regenerate it, or write the open set with npm run icons:open.');

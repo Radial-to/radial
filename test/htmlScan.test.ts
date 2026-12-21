@@ -109,7 +109,7 @@ test('multiple top-level roots', () => {
   assert.deepEqual(roots(src).map((r) => r.tag), ['header', 'main', 'footer']);
 });
 
-// ── JSX inside a {…} expression (fixed in Radial Cloud's copy first) ─────────
+// ── JSX inside a {…} expression ─────────
 // The element tags of a scan, depth first.
 function tags(src: string): string[] {
   const out: string[] = [];

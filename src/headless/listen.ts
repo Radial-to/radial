@@ -2,8 +2,7 @@
  * radial serve --listen (plans/headless-core.md, phase 4): Radial over HTTP,
  * for agents and viewers that can't reach its control socket (another
  * machine, another user, a container's host):
- * - POST /mcp: MCP over Streamable HTTP, stateless, answered in JSON, as
- *   radial-cloud's route.ts does it. The methods are `radial mcp`'s own
+ * - POST /mcp: MCP over Streamable HTTP, stateless, answered in JSON. The methods are `radial mcp`'s own
  *   (mcp.ts createHandler), so tools/list is the same over both, and a
  *   notification gets 202.
  * - POST /rpc: the control socket's protocol. The body is one request; the

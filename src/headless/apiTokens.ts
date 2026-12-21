@@ -2,11 +2,9 @@
  * radial serve's API tokens (plans/headless-core.md, phase 4): what every HTTP
  * caller of `radial serve --listen` sends as `Authorization: Bearer <token>`,
  * on /mcp, /rpc, /events and file downloads alike, even on loopback, where the
- * other users of a shared machine can reach the port too. The approach is
- * radial-cloud's (src/lib/apiTokens.ts), copied here:
+ * other users of a shared machine can reach the port too. How they work:
  * - a token is `rcore_` and 43 random characters (32 bytes): a prefix of its
- *   own, apart from Radial Cloud's `rad_`, so people and leak scanners can
- *   tell the two apart;
+ *   own, so people and leak scanners can tell it from other tokens;
  * - it shows once, when it's made. The data dir keeps its SHA-256 only, in
  *   api-tokens.json (mode 0600), with its name, a short prefix and when it
  *   was made;

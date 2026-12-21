@@ -78,7 +78,7 @@ test('MCP tools map one-to-one onto verbs, with snake_case names and object sche
   assert.ok(tools.find((x) => x.name === 'edit_text')!.inputSchema.properties.field, 'edit_text takes a field id');
   assert.ok(!tools.find((x) => x.name === 'edit_text')!.inputSchema.required!.includes('find'), 'find is optional when a field id is given');
   // Outward-facing or destructive tools (the CLI's --yes gates) take an explicit confirm argument and say they're destructive
-  // (radial-cloud's pattern); the ones that always need it require it. Every other tool is not destructive, and reads are read-only.
+  // the ones that always need it require it. Every other tool is not destructive, and reads are read-only.
   const gated = spec.COMMANDS.filter((c) => c.needsYes && c.mcp).map((c) => c.mcp!.tool);
   assert.deepEqual(gated.sort(), ['agent_answer', 'close_project', 'kill_agent', 'publish', 'restore_moment']);
   for (const t of tools) {

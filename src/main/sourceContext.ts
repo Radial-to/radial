@@ -6,12 +6,11 @@
 // an unquoted attribute with spaces), escapeTyped says so and the edit is
 // refused instead.
 //
-// Ported from Radial Cloud's copy of the edit engine, which made it first.
-// Three differences: MDX has its own dialect (Cloud reads a whole .mdx file as
-// JavaScript, so prose with an apostrophe looked like a string and most prose
+// Three things a plain reading gets wrong: MDX has its own dialect (read as
+// whole-file JavaScript, prose with an apostrophe looked like a string and most prose
 // like code); a <title> is raw text only in plain HTML (in JSX, Astro and
 // Svelte its braces are code); and text right inside a JSX fragment is page
-// text (Cloud's version re-read the fragment until the stack ran out).
+// text (re-reading the fragment would never finish).
 
 import path from 'path';
 import { parseNodes, skipBraces, skipComment, skipRegex, skipString, jsxStarts, skipJsx } from './htmlScan';
@@ -111,7 +110,7 @@ function withinMarkup(src: string, from: number, to: number, pos: number, dialec
   const el = deepest(roots, pos);
   if (!el) {
     // Text right inside a fragment (`<>Don't stop</>`) belongs to no element.
-    // Reading the fragment as code again (Cloud's version) re-entered it here
+    // Reading the fragment as code again re-entered it here
     // until the stack ran out.
     if (nested) return jsxText(src, from, to, pos, roots);
     if (dialect === 'jsx') return jsContext(src, from, to, pos, true);
@@ -122,7 +121,7 @@ function withinMarkup(src: string, from: number, to: number, pos: number, dialec
   if (el.tag === 'style') return { kind: 'code' };
   // Tags aren't read in a <title> or <textarea>: in plain HTML its text is
   // raw. In JSX, MDX, Astro and Svelte its braces are still code, so it's
-  // page text like any other (Cloud's raw text let a typed `{` into an SVG's
+  // page text like any other (reading it as raw text would let a typed `{` into an SVG's
   // <title> in JSX break the file).
   if ((el.tag === 'title' || el.tag === 'textarea') && dialect === 'html') return { kind: 'raw' };
   if (dialect === 'html' || dialect === 'vue') return { kind: 'markup' };

@@ -112,9 +112,9 @@ test('the public CI installs the packed radial-cli by a path npm reads as a file
   // npm reads `pkg/radial-cli-1.0.0.tgz` as the GitHub repo pkg/radial-cli-1.0.0.tgz, and refuses it ("Fetching packages of
   // type "git" have been disabled", EALLOWGIT): the public repo's CLI package check failed at its first install on every
   // run until 2026-11-21. A tarball given to npm install starts with ./, ../, / or a variable such as $PWD. The workflows
-  // are in oss/.github here and in .github in the public copy, where this test runs too.
+  // are in .github/workflows.
   const root = path.join(__dirname, '..');
-  const dir = [path.join(root, 'oss', '.github', 'workflows'), path.join(root, '.github', 'workflows')].find((d) => fs.existsSync(d));
+  const dir = [path.join(root, '.github', 'workflows')].find((d) => fs.existsSync(d));
   assert.ok(dir, 'the public workflows are here');
   const bare: string[] = [];
   let tarballs = 0;

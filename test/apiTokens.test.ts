@@ -25,7 +25,7 @@ test('a token is rcore_ and 43 random characters, shown once; the data dir keeps
   const made = apiTokens.create(dataDir, 'laptop', 1000);
   assert.ok(made.ok);
   assert.match(made.token, /^rcore_[A-Za-z0-9_-]{43}$/);
-  assert.ok(!made.token.startsWith('rad_'), 'apart from Radial Cloud’s');
+  assert.ok(!made.token.startsWith('rad_'), 'its own prefix, apart from other tokens’');
   assert.deepEqual([made.row.name, made.row.prefix, made.row.createdAt, made.row.lastUsedAt], ['laptop', made.token.slice(0, 10), 1000, null]);
   const file = apiTokens.tokensFile(dataDir);
   const text = fs.readFileSync(file, 'utf8');
@@ -59,7 +59,7 @@ test('a request’s token: none, the wrong scheme, a malformed or unknown one, a
     assert.deepEqual(store.check('Bearer'), { ok: false, why: 'missing' });
     assert.deepEqual(store.check('Bearer rcore_short'), { ok: false, why: 'invalid' });
     assert.deepEqual(store.check(`Bearer ${a.token.slice(0, -1)}x`), { ok: false, why: 'invalid' }, 'one character off');
-    assert.deepEqual(store.check(`Bearer rad_${a.token.slice(6)}`), { ok: false, why: 'invalid' }, 'a Radial Cloud token is not one');
+    assert.deepEqual(store.check(`Bearer rad_${a.token.slice(6)}`), { ok: false, why: 'invalid' }, 'a token with another prefix is not one');
     assert.deepEqual(store.check(`bearer   ${b.token}  `), { ok: true, id: b.row.id, name: 'b' }, 'the scheme in any case, spaces around');
     assert.deepEqual(store.check([`Bearer ${a.token}`]), { ok: true, id: a.row.id, name: 'a' });
     assert.equal(store.count(), 2);

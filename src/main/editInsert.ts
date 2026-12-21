@@ -206,8 +206,7 @@ function insideVoidComponent(node: HtmlNode, src: string): boolean {
 // DOM can't see past it: a capitalized one (`<Nav>`, and `<Link>`, which the
 // scanner records wrongly), a kebab-case one (Vue's `<base-card>`), or a
 // framework element (`<template>`, `svelte:head`). `motion.div` is compared as
-// the tag it renders. Ported from Radial Cloud's copy of the engine, which
-// stops only at the capitalized ones the scanner nests.
+// the tag it renders. It stops only at the capitalized ones the scanner nests.
 function ancestryContradicts(node: HtmlNode, src: string, path0: PathLevel[], from: number): boolean {
   let n = node;
   for (let i = from + 1; i < Math.min(path0.length, from + 3) && n.parent; i++) {

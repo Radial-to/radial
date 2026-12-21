@@ -3,8 +3,7 @@
 // where text can't go the edit is refused instead of breaking the file. Edits
 // run through the same path as the Text tool, the Content panel and
 // `radial edit text` (editEngine.applyTextEdit), on files in a temp folder, and
-// every JS/TS result must still parse. Ported from Radial Cloud's engine tests,
-// plus the three places this port reads differently from Cloud's version: a
+// every JS/TS result must still parse. It covers the places a plain reading gets wrong: a
 // JSX fragment's text, a <title> in JSX, and MDX.
 import { test } from 'node:test';
 import assert from 'node:assert';
@@ -136,9 +135,9 @@ test('an unquoted attribute takes a word, but not text with spaces', () => {
   assert.equal(after, source);
 });
 
-// ── Where this port reads differently from Cloud's version ────────────────
+// ── Where a plain reading goes wrong ────────────────
 test('text right inside a JSX fragment is page text', () => {
-  // Cloud's version read the fragment as code, re-entered it, and ran out of stack.
+  // Reading the fragment as code re-enters it and runs out of stack.
   const source = "export const Hours = ({ open }) => (\n\t<div>{open ? <>Don't stop by late</> : <p>Closed</p>}</div>\n);\nexport const Note = () => <>Hello there, friend</>;\n";
   const late = edit('Hours.jsx', source, "Don't stop by late", 'Stop by {before} <ten>');
   assert.equal(late.result.ok, true, why(late.result));
@@ -150,7 +149,7 @@ test('text right inside a JSX fragment is page text', () => {
 });
 
 test('an SVG <title> in JSX is page text: braces and > become entities; in HTML it stays raw', () => {
-  // Cloud reads every <title> as raw HTML text, so `{` and `>` went in as typed.
+  // Reading every <title> as raw HTML text would let `{` and `>` in as typed.
   const source = 'export const Mark = () => (\n\t<svg viewBox="0 0 10 10"><title>Brand mark</title><path d="M0 0h10v10H0z" /></svg>\n);\n';
   const { result, after } = edit('Mark.tsx', source, 'Brand mark', 'Mark {v2} > logo');
   assert.equal(result.ok, true, why(result));
@@ -161,8 +160,8 @@ test('an SVG <title> in JSX is page text: braces and > become entities; in HTML 
 });
 
 test('MDX: prose is page text, an export is code, a code block and the frontmatter are as written', () => {
-  // Cloud reads a whole .mdx file as JavaScript: an apostrophe in the prose
-  // opened a "string", so braces went in raw (MDX reads them as an expression).
+  // Reading a whole .mdx file as JavaScript, an apostrophe in the prose would
+  // open a "string", so braces went in raw (MDX reads them as an expression).
   const source = [
     '---',
     'summary: Notes from the week',

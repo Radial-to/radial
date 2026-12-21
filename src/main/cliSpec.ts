@@ -56,7 +56,7 @@ export interface Command {
 }
 
 /**
- * An MCP tool's hints for a client (radial-cloud's pattern): readOnlyHint for
+ * An MCP tool's hints for a client: readOnlyHint for
  * the read lane, destructiveHint for the yes-gated tools, whose confirm
  * argument a model sends only after the person agreed.
  */

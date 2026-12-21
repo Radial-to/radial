@@ -233,7 +233,7 @@ test('alt text twins: the pinned <img> gets the new alt, its twin on another pag
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
 
-// ── F. a hidden twin whose parents contradict the page (ported from Radial Cloud) ──
+// ── F. a hidden twin whose parents contradict the page ──
 // A nav rendered from a list on desktop (invisible to the scanner: it's inside
 // `{…}`), with the mobile menu's copy written out. The only source match for a
 // desktop link is then the hidden mobile copy, under the wrong parents. Paths
@@ -290,7 +290,7 @@ test('hidden twin: the mobile copy itself still edits, and only it', () => {
 
 test('hidden twin check: an element a <Link> wraps still pins (the scanner reads <Link> as a void <link>)', () => {
   // The DOM shows the Link as an <a>; the scanner records the span beside the
-  // Link, under the <div>. Cloud's check took that for a contradiction.
+  // Link, under the <div>. A naive check would take that for a contradiction.
   const source = `import Link from 'next/link';
 export function Footer() {
   return (
