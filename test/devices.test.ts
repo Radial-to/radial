@@ -37,7 +37,7 @@ async function setup(files: Record<string, string> = { 'index.html': '<h1>Hello<
   const r: Rig = { dir, server, env, out, err, io: { stdout: { write: (t) => { out.push(t); } }, stderr: { write: (t) => { err.push(t); } }, env }, origin, log: process.env.FAKE_LOG, gitCalls, interrupt: () => {}, config, cache };
   Object.assign(devices.deps, {
     where: () => ({ env, platform: 'linux' as const, home: path.join(dir, 'home') }),
-    timing: { pingMs: 60, idleMs: 5000, recheckMs: 600000, backoffBaseMs: 20, backoffMaxMs: 200, stableMs: 100000, jitter: 0, random: () => 0.5 },
+    timing: { connectFloorMs: 0, pingMs: 60, idleMs: 5000, recheckMs: 600000, backoffBaseMs: 20, backoffMaxMs: 200, stableMs: 100000, jitter: 0, random: () => 0.5 },
     onInterrupt: (fn: () => void) => { r.interrupt = fn; return () => {}; },
   });
   // GitHub's address stands for the local remote; every git call is noted.
@@ -629,4 +629,114 @@ test('each attachment is fetched once, with the device token, from the paired ho
   await result();
   assert.deepEqual(rig.server.fileGets, [`job_1/0|Bearer ${rig.server.token}`, `job_1/1|Bearer ${rig.server.token}`]);
   await run.stop();
+});
+
+const stepsOf = (id = 'job_1') => forJob(id).filter((m) => m.type === 'step');
+
+test('limits: an agent that emits 1,000 steps in a few seconds never gets the connection closed, and the result still arrives', async () => {
+  await setup(); await paired();
+  devices.deps.timing = { ...devices.deps.timing!, burst: 100, perSec: 2 }; // the real budget
+  process.env.FAKE_SCENARIO = 'flood';
+  const run = await started();
+  rig.server.send(job());
+  const r = await result();
+  assert.equal(r.type, 'result');
+  assert.equal(rig.server.tooMany, 0, 'Radial never closed the connection for sending too much');
+  assert.equal(rig.server.connects.length, 1);
+  const steps = stepsOf();
+  assert.ok(steps.length <= 300 && steps.length >= 90, String(steps.length));
+  assert.deepEqual(steps.map((m) => m.seq), steps.map((_, i) => i + 1), 'steps are numbered 1, 2, 3 … with no gaps');
+  assert.equal(rig.server.received.filter((m) => m.type === 'ack').length, 1);
+  await run.stop();
+});
+
+test('limits: text steps that wait for the budget are merged, up to 4,000 characters, and nothing is lost', async () => {
+  await setup(); await paired();
+  devices.deps.timing = { ...devices.deps.timing!, burst: 5, perSec: 50 };
+  process.env.FAKE_SCENARIO = 'floodtext';
+  const run = await started();
+  rig.server.send(job());
+  await result();
+  const texts = stepsOf().filter((m) => m.step.kind === 'text').map((m) => String(m.step.text));
+  assert.ok(texts.length < 100, `${texts.length} text steps arrived merged`);
+  assert.ok(texts.every((t) => t.length <= 4000));
+  const all = texts.join('\n');
+  for (const i of [0, 1, 150, 299]) assert.ok(all.includes(`line ${i}`), `line ${i} is in a merged step`);
+  await run.stop();
+});
+
+test('limits: no more than 300 steps go out for a job, and the result still goes ahead of waiting steps', async () => {
+  await setup(); await paired();
+  devices.deps.timing = { ...devices.deps.timing!, burst: 100, perSec: 400 };
+  process.env.FAKE_SCENARIO = 'flood';
+  const run = await started();
+  rig.server.send(job());
+  await result();
+  assert.ok(stepsOf().length <= 300, String(stepsOf().length));
+  assert.equal(rig.server.received.filter((m) => m.type === 'result').length, 1);
+  await run.stop();
+});
+
+test('limits: a 4429 close reconnects with the usual backoff, says so in one line, and the job continues', async () => {
+  await setup(); await paired();
+  devices.deps.timing = { ...devices.deps.timing!, backoffBaseMs: 300, backoffMaxMs: 300 };
+  process.env.FAKE_SCENARIO = 'slow';
+  const run = await started();
+  rig.server.send(job());
+  await rig.server.waitFor((m) => m.type === 'ack');
+  const closedAt = Date.now();
+  rig.server.closeSocket(4429);
+  await rig.server.waitConnections(2, 6000);
+  assert.ok(Date.now() - closedAt >= 280, 'it waited out the backoff');
+  await result();
+  const hellos = rig.server.received.filter((m) => m.type === 'hello');
+  assert.equal(hellos[1].running, 'job_1');
+  assert.equal(lines().filter((l) => /too many messages/i.test(l)).length, 1, lines().join('|'));
+  assert.equal(rig.server.patches.filter((p) => p.ok).length, 1);
+  await run.stop();
+});
+
+test('limits: HTTP 429 on connect is waited out, not retried at once', async () => {
+  await setup(); await paired();
+  devices.deps.timing = { ...devices.deps.timing!, backoffBaseMs: 20, backoffMaxMs: 20, connectFloorMs: 400 };
+  rig.server.limits.connectBurst = 1; rig.server.limits.connectEveryMs = 700;
+  const run = await started(); // the first connect takes the only token
+  rig.server.closeSocket(1011);
+  await rig.server.waitConnections(2, 8000);
+  assert.ok(rig.server.refused >= 1, 'Radial turned at least one attempt away');
+  const t = rig.server.connectTimes;
+  assert.ok(t[1] - t[0] >= 400, `the second connect came ${t[1] - t[0]} ms after the first`);
+  assert.ok(rig.server.refused <= 3, `${rig.server.refused} refused attempts, not a tight loop`);
+  await run.stop();
+});
+
+test('limits: a retry-after from the socket is honoured, and a refused connect never goes faster than the backoff', async () => {
+  await setup(); await paired();
+  const times: number[] = [];
+  const sockets: any[] = [];
+  const t0 = Date.now();
+  devices.deps.timing = { ...devices.deps.timing!, backoffBaseMs: 30, backoffMaxMs: 30, connectFloorMs: 0 };
+  devices.deps.newSocket = () => {
+    times.push(Date.now());
+    const ws: any = { readyState: 0, send() {}, close() {} }; sockets.push(ws);
+    setTimeout(() => ws.onclose && ws.onclose({ code: 1006, retryAfter: times.length === 1 ? 0.5 : 0 }), 5);
+    return ws;
+  };
+  const run = devices.command('devices start', [], {}, rig.io);
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.ok(times[1] - times[0] >= 500, `second attempt after ${times[1] - times[0]} ms`);
+  assert.ok(times.length <= 1 + Math.ceil((Date.now() - t0 - 500) / 30) + 1);
+  rig.interrupt(); await run;
+});
+
+test('limits: a server that closes every connection at once does not make the CLI loop faster than the backoff', async () => {
+  await setup(); await paired();
+  devices.deps.timing = { ...devices.deps.timing!, backoffBaseMs: 50, backoffMaxMs: 400 };
+  rig.server.closeEvery = 1011;
+  const run = devices.command('devices start', [], {}, rig.io);
+  await new Promise((r) => setTimeout(r, 1500));
+  rig.interrupt(); await run;
+  const t = rig.server.connectTimes;
+  assert.ok(t.length >= 3 && t.length <= 8, `${t.length} connects in 1.5 s`);
+  for (let i = 2; i < t.length; i++) assert.ok(t[i] - t[i - 1] >= 90, `gap ${i}: ${t[i] - t[i - 1]} ms`); // 50, 100, 200, 400 …
 });

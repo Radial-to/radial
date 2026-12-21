@@ -21,6 +21,10 @@ export interface FakeServer {
   pairMode: 'ok' | 'invalid' | 'ratelimit'; code: string; welcomeMin: string; welcomeProtocol: number | undefined; respondPongs: boolean;
   /** Every frame the device sent, as the exact text. */
   frames: string[];
+  /** Radial's limits: 120 messages at once and 4 a second on a connection (pings answered by the automatic pong don't count; past it the connection closes with 4429); 10 connects, then one every 6 s (past it the upgrade gets HTTP 429 with retry-after: 6). */
+  limits: { burst: number; perSec: number; connectBurst: number; connectEveryMs: number };
+  /** Accepted connections' times, the count of 429s, and the biggest message count seen waiting in a bucket; closeEvery closes each new socket with that code right after the welcome. */
+  connectTimes: number[]; refused: number; tooMany: number; closeEvery: number | null;
   /** Each job's state as Radial keeps it: a patch is taken only between its ack and its result. */
   jobState: Map<string, 'acked' | 'result'>;
   files: Map<string, Buffer>;
@@ -35,9 +39,10 @@ export interface FakeServer {
 export async function startFakeServer(): Promise<FakeServer> {
   const wss = new WebSocketServer({ noServer: true });
   let sock: WebSocket | null = null;
+  let connectTokens = 0, connectAt = 0;
   const s: FakeServer = {
     url: '', port: 0, token: newToken(), pairs: [], unpairs: [], connects: [], received: [], patches: [], fileGets: [],
-    pairMode: 'ok', code: 'ABCD-EFGH', welcomeMin: '0.1.0', welcomeProtocol: 1, respondPongs: true, files: new Map(), frames: [], jobState: new Map(),
+    pairMode: 'ok', code: 'ABCD-EFGH', welcomeMin: '0.1.0', welcomeProtocol: 1, respondPongs: true, files: new Map(), frames: [], limits: { burst: 120, perSec: 4, connectBurst: 10, connectEveryMs: 6000 }, connectTimes: [], refused: 0, tooMany: 0, closeEvery: null, jobState: new Map(),
     send: (m) => { sock && sock.send(JSON.stringify(m)); },
     closeSocket: (code) => { sock && sock.close(code, 'test'); },
     waitFor: (pred, ms = 8000) => new Promise((resolve, reject) => {
@@ -52,6 +57,7 @@ export async function startFakeServer(): Promise<FakeServer> {
     close: async () => { for (const c of wss.clients) c.terminate(); wss.close(); await new Promise<void>((r) => server.close(() => r())); },
   };
   const readBody = (req: http.IncomingMessage): Promise<Buffer> => new Promise((r) => { const c: Buffer[] = []; req.on('data', (d) => c.push(d)); req.on('end', () => r(Buffer.concat(c))); });
+  connectTokens = s.limits.connectBurst; connectAt = Date.now();
   const server = http.createServer(async (req, res) => {
     const auth = req.headers.authorization;
     const json = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -85,11 +91,22 @@ export async function startFakeServer(): Promise<FakeServer> {
   });
   server.on('upgrade', (req, socket, head) => {
     if (!req.url!.startsWith('/api/devices/connect')) { socket.destroy(); return; }
+    const now = Date.now();
+    connectTokens = Math.min(s.limits.connectBurst, connectTokens + (now - connectAt) / s.limits.connectEveryMs); connectAt = now;
+    if (connectTokens < 1) { s.refused++; socket.end('HTTP/1.1 429 Too Many Requests\r\nretry-after: 6\r\nconnection: close\r\ncontent-length: 0\r\n\r\n'); return; }
+    connectTokens -= 1; s.connectTimes.push(now);
     s.connects.push({ auth: req.headers.authorization, url: req.url! });
     wss.handleUpgrade(req, socket, head, (ws) => {
       sock = ws;
       ws.send(JSON.stringify({ type: 'welcome', deviceId: 'dev_test1', ...(s.welcomeProtocol === undefined ? {} : { protocol: s.welcomeProtocol }), minCliVersion: s.welcomeMin }));
+      if (s.closeEvery !== null) { ws.close(s.closeEvery, 'test'); return; }
+      let tokens = s.limits.burst, at = Date.now();
       ws.on('message', (d) => {
+        if (String(d) !== '{"type":"ping"}' || !s.respondPongs) {
+          const t = Date.now(); tokens = Math.min(s.limits.burst, tokens + ((t - at) / 1000) * s.limits.perSec); at = t;
+          if (tokens < 1) { s.tooMany++; ws.close(4429, 'Too many messages'); return; }
+          tokens -= 1;
+        }
         s.frames.push(String(d));
         const m = JSON.parse(String(d)) as Msg; s.received.push(m);
         if (m.type === 'ack') s.jobState.set(m.jobId, 'acked');
@@ -141,6 +158,8 @@ function run(prompt) {
   const file = path.join(process.cwd(), 'index.html');
   if (sc === 'signedout') { asst([{ type: 'text', text: 'Invalid API key' }], { error: 'authentication_failed' }); out({ type: 'result', subtype: 'success', is_error: true, result: 'Please run /login' }); process.exit(1); }
   if (sc === 'limit') { asst([{ type: 'text', text: 'limit' }], { error: 'rate_limit' }); out({ type: 'result', subtype: 'success', is_error: true, result: 'You have hit your limit' }); process.exit(1); }
+  if (sc === 'flood') for (let i = 0; i < 500; i++) { asst([{ type: 'tool_use', id: 'f' + i, name: 'Read', input: { file_path: path.join(process.cwd(), 'f' + i + '.txt') } }]); asst([{ type: 'text', text: 'note ' + i }]); }
+  if (sc === 'floodtext') for (let i = 0; i < 300; i++) asst([{ type: 'text', text: 'line ' + i }]);
   if (sc === 'hang') {
     const child = require('child_process').spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
     fs.writeFileSync(process.env.FAKE_PIDFILE, String(child.pid));

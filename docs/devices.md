@@ -47,3 +47,11 @@ The agents use their own sign-in, on your computer, as they do when you run them
 ## What Radial receives
 
 Only the change. When the agent finishes, the CLI turns what changed in the checkout into a patch and sends that, with a short list of the steps the agent took (what it read and edited, in paths inside the repository) and the agent's final message. Radial never gets your files, the rest of the repository from your computer, your environment, or your sign-in. The CLI refuses to send a patch that is larger than 10 MiB, has more than 500 files or a file over 5 MiB, or contains a symbolic link, a submodule, a `.git` folder or a path outside the repository.
+
+## Limits
+
+Radial limits how fast a connected computer may talk, and the CLI stays well inside it:
+
+- Messages: about 100 at once, then about 2 a second. Radial closes a connection with code 4429 ("Too many messages") if one sends far more. What doesn't fit waits: answers and errors go first and are never dropped; neighbouring text steps are merged (up to 4,000 characters), and no more than 300 steps are sent for one job. Pings are not counted.
+- If a connection is closed with 4429, the CLI says so in one line and reconnects with the usual wait (1 to 60 seconds, doubling, with some randomness). A running job continues.
+- Connects: a device may connect about 10 times in a row, then about once every 6 seconds. Past that, Radial answers HTTP 429 with a `retry-after` of a few seconds. The CLI waits at least that long (and at least its usual wait) before it tries again.
