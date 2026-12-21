@@ -82,7 +82,7 @@ export interface BrowserDeps {
   /** Whether a folder holds a font file, in it or a few folders down. */
   hasFont(dir: string): boolean;
   /** Runs a command; onOutput hears its output as it comes. */
-  run(command: string, args: string[], onOutput?: (text: string) => void): Promise<RunResult>;
+  run(command: string, args: string[], onOutput?: (text: string) => void, timeoutMs?: number): Promise<RunResult>;
 }
 
 const packageJson = (): string | null => { try { return require.resolve('playwright-core/package.json'); } catch { return null; } };
@@ -107,10 +107,11 @@ export const deps: BrowserDeps = {
     return look(dir, 4);
   },
   isRoot: () => typeof process.getuid === 'function' && process.getuid() === 0,
-  run(command, args, onOutput) {
+  run(command, args, onOutput, timeoutMs) {
     return new Promise((resolve) => {
       let stdout = '', stderr = '';
       const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] }); // a command that isn't there is an 'error' event
+      if (timeoutMs) setTimeout(() => { if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); resolve({ code: null, stdout, stderr, error: `${command} took longer than ${Math.round(timeoutMs / 1000)} s` }); } }, timeoutMs).unref();
       child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
       child.stdout.on('data', (d: string) => { stdout += d; onOutput?.(d); });
       child.stderr.on('data', (d: string) => { stderr += d; onOutput?.(d); });
@@ -200,12 +201,14 @@ export function candidates(): Candidates {
 
 // ── Missing libraries ──────────────────────────────────────────────────────
 
+/** Where ldd lives on Debian, Ubuntu and most others. */
+const LDD = '/usr/bin/ldd';
 /** What ldd found for a browser: whether it could tell, and the libraries (sonames, like libnss3.so.0) the browser links that aren't here. */
 export interface LibraryReport { checked: boolean; missing: string[] }
 /** The libraries a Linux executable links that this machine lacks: `ldd` reads them offline and without root. Other platforms, a script instead of a binary, or no ldd: not checked. */
 export async function libraryReport(executable: string): Promise<LibraryReport> {
   if (deps.platform !== 'linux') return { checked: false, missing: [] };
-  const r = await deps.run('ldd', [executable]);
+  const r = await deps.run(deps.stat(LDD) ? LDD : 'ldd', [executable], undefined, 10000); // /usr/bin/ldd where it is; only without it a PATH lookup
   const text = r.stdout + '\n' + r.stderr;
   if (r.error || /not a dynamic executable/i.test(text)) return { checked: false, missing: [] };
   const missing = [...text.matchAll(/^\s*(\S+) => not found\s*$/gm), ...text.matchAll(/Error loading shared library (\S+?):/g)].map((m) => m[1]);
@@ -244,6 +247,7 @@ function distro(): { family: 'apt' | 'other'; t64: boolean; name: string } {
   if (id === 'ubuntu') t64 = atLeast(ver(os.VERSION_ID), [24, 4]);
   else if (os.UBUNTU_CODENAME) t64 = noble.includes(os.UBUNTU_CODENAME);
   else if (id === 'debian') t64 = os.VERSION_ID ? Number(os.VERSION_ID.split('.')[0]) >= 13 : trixie.includes(os.VERSION_CODENAME || 'sid');
+  else if (id === 'kali') t64 = true; // rolling, and trixie-based now
   else t64 = trixie.includes(os.DEBIAN_CODENAME || os.VERSION_CODENAME || '');
   return { family: 'apt', t64, name };
 }
@@ -277,7 +281,8 @@ export function fontsFix(): string {
 export const FONTS_MISSING = 'No font is installed, so Chrome lays text out with no width and `radial fields` leaves inline text (a link inside a paragraph, say) out without saying so.';
 /** Playwright's own installer of a browser's libraries (Debian and Ubuntu), for when the missing ones can't be named. */
 export function depsCommand(): string {
-  return `${deps.isRoot() ? '' : 'sudo '}${process.execPath} ${deps.playwrightCli() || 'node_modules/playwright-core/cli.js'} install-deps ${SHELL}`;
+  const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`; // single-quoted, so a path with spaces pastes whole
+  return `${deps.isRoot() ? '' : 'sudo '}${q(process.execPath)} ${q(deps.playwrightCli() || 'node_modules/playwright-core/cli.js')} install-deps ${SHELL}`;
 }
 /** The words for missing libraries: which, the packages that hold them, and who runs the fix. */
 function librariesMessage(who: string, missing: string[], fix: LibraryFix): string {
@@ -325,13 +330,28 @@ async function diagnose(c: Candidate, e: unknown): Promise<Attempt> {
  * RADIAL_BROWSER_PATH alone when it's set. When none starts, the answer says
  * why for each, in order, with the fix of the first that has one.
  */
-export async function launchFirst<B>(start: (c: Candidate) => Promise<B>, list: Candidates = candidates()): Promise<Started<B> | Unavailable> {
+/** How long the whole choice may take, every candidate and the retry without a sandbox included. */
+export const LAUNCH_BUDGET_MS = 90000;
+export async function launchFirst<B>(start: (c: Candidate) => Promise<B>, list: Candidates = candidates(), budgetMs: number = LAUNCH_BUDGET_MS): Promise<Started<B> | Unavailable> {
   if (list.problem) return { ok: false, error: list.problem, explicit: true, attempts: [] };
   if (!list.list.length) return { ok: false, explicit: false, attempts: [], error: noBrowserYet(), fix: 'radial browser install' };
   const attempts: Attempt[] = [];
+  const deadline = Date.now() + budgetMs;
   for (const c of list.list) {
-    try { const browser = await start(c); attempts.push({ source: c.source, executable: c.executable, ok: true }); return { ok: true, browser, candidate: c, attempts }; }
-    catch (e) { attempts.push(await diagnose(c, e)); }
+    const left = deadline - Date.now();
+    const TIMED_OUT = Symbol('timed out');
+    let timer: NodeJS.Timeout | undefined;
+    const started = start(c);
+    try {
+      const won = await Promise.race([started, new Promise<typeof TIMED_OUT>((r) => { timer = setTimeout(() => r(TIMED_OUT), Math.max(0, left)); })]);
+      if (won === TIMED_OUT) {
+        started.then((b) => (b as { close?: () => Promise<void> }).close?.(), () => {}); // a browser that arrives late is closed, not leaked
+        attempts.push({ source: c.source, executable: c.executable, ok: false, error: `${describe(c)} didn't start within ${Math.round(budgetMs / 1000)} s (the limit for choosing a browser), so no other was tried.` });
+        break;
+      }
+      attempts.push({ source: c.source, executable: c.executable, ok: true }); return { ok: true, browser: won, candidate: c, attempts };
+    } catch (e) { attempts.push(await diagnose(c, e)); }
+    finally { clearTimeout(timer); }
   }
   const first = attempts.find((a) => a.fix) || attempts[0];
   const alone = list.list.length === 1 && !list.explicit && list.list[0].source === 'managed' ? ` There's no other browser to fall back on: no Chrome or Chromium at the usual system paths, and ${BROWSER_ENV} isn't set.` : '';

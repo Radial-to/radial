@@ -205,7 +205,10 @@ async function browserChecks(dataDir: string): Promise<Check[]> {
   }
   const skipped = r.attempts.filter((a) => !a.ok);
   const out: Check[] = [{ name: 'browser', ok: true, required: false, detail: `${browser.describe(r.candidate)} version ${r.version} started and closed.${skipped.length ? ` Used instead of: ${skipped.map((a) => a.error).join(' ')}` : ''}`, executable: r.candidate.executable, source: r.candidate.source }];
-  if (browser.deps.platform === 'linux') out.push({ name: 'libraries', ok: true, required: false, detail: 'Everything the browser links is installed.' });
+  if (browser.deps.platform === 'linux') {
+    const report = await browser.libraryReport(r.candidate.executable);
+    out.push({ name: 'libraries', ok: true, required: false, detail: report.checked ? 'Everything the browser links is installed.' : 'Not checked: ldd can\'t read this browser here. It started and closed, so what it needs is there.' });
+  }
   if (browser.fontsMissing()) out.push({ name: 'fonts', ok: false, required: false, detail: browser.FONTS_MISSING, fix: browser.fontsFix() });
   const sandbox = sandboxCheck(dataDir, { sandbox: r.sandbox, reason: r.reason });
   if (sandbox) out.push(sandbox);

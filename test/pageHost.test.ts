@@ -470,3 +470,16 @@ test('a route that answers with an HTTP error says so, in fields and in a shot: 
   const fixed = await host.fields('/site', null);
   assert.deepEqual(fixed.ok && Object.keys(fixed), ['ok', 'route', 'fields']);
 });
+
+test('a page that moves to a good route by itself (a client-side navigation) after a 404 is no longer the error page', async () => {
+  const { b, host } = setup();
+  b.statuses.set('/missing', 404);
+  const gone = await host.fields('/site', '/missing');
+  assert.equal(gone.ok && gone.status, 404);
+  const page = b.contextsMade[0].pages[0];
+  page.address = new URL('/pricing', page.address).href; // history.pushState or a router link: no goto, no reload
+  const moved = await host.fields('/site', null);
+  assert.deepEqual(moved.ok && Object.keys(moved), ['ok', 'route', 'fields'], 'no status, and its ids are not the error page’s');
+  const shot = await host.shot('/site', null, null);
+  assert.equal(shot.ok && shot.status, undefined);
+});

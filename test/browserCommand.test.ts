@@ -358,6 +358,7 @@ test('doctor: Node and git are required, ps, lsof and the browser are not, and e
   assert.equal(b.detail, `Chrome Headless Shell 151.0.7922.34 (downloaded by radial browser install: ${fake.executable}) version 151.0.7922.34 started and closed.`);
   assert.equal(m.started.length, 1, 'one launch, for the browser and the sandbox both'); assert.equal(m.started[0].closed, true);
   assert.deepEqual(withBrowser.find((c) => c.name === 'libraries')!.ok, true);
+  assert.equal(withBrowser.find((c) => c.name === 'libraries')!.detail, 'Everything the browser links is installed.');
   const sandbox = withBrowser.find((c) => c.name === 'sandbox')!;
   assert.deepEqual([sandbox.ok, sandbox.required, sandbox.fix], [false, false, 'run radial serve as a user other than root']);
   assert.equal(sandbox.detail, 'The browser runs without Chrome\'s sandbox: it runs as root, where Chrome refuses its sandbox. Page work still works, with less protection from the sites it opens.');
@@ -501,4 +502,56 @@ test('fonts: a Linux machine with no font file is said so (Chrome then gives inl
   assert.equal((await doctor.checks(tmpDir('radial-doctor-'))).some((c) => c.name === 'fonts'), false);
   machine({ platform: 'darwin', fonts: false });
   assert.equal(browser.fontsMissing(), null, 'only Linux has the problem');
+});
+
+test('ldd: /usr/bin/ldd when it is there, a PATH lookup only when it is not, and a stuck ldd is given up on', async () => {
+  const seen: [string, number | undefined][] = [];
+  const record = (m: ReturnType<typeof machine>) => { const run = browser.deps.run; browser.deps.run = (c, a, o, t) => { seen.push([c, t]); return run(c, a, o, t); }; return m; };
+  record(machine({ platform: 'linux', files: { '/usr/bin/ldd': {} } }));
+  await browser.libraryReport('/x');
+  record(machine({ platform: 'linux' }));
+  await browser.libraryReport('/x');
+  assert.deepEqual(seen, [['/usr/bin/ldd', 10000], ['ldd', 10000]]);
+  // The real runner kills a command that outlives its limit, and says so.
+  Object.assign(browser.deps, realBrowser);
+  const t0 = Date.now();
+  const hung = await browser.deps.run(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], undefined, 200);
+  assert.match(hung.error || '', /took longer than \d+ s/);
+  assert.ok(Date.now() - t0 < 5000);
+});
+
+test('launchFirst gives the whole choice a time limit and names the candidate that used it', async () => {
+  const exe = { mode: 0o755, uid: 0 };
+  machine({ platform: 'linux', files: { '/usr/bin/chromium': exe, '/usr/bin/google-chrome': exe } });
+  const list = browser.candidates();
+  assert.ok(list.list.length >= 2);
+  let closed = false;
+  const slow = await browser.launchFirst(async (c) => {
+    if (c === list.list[0]) { await new Promise((r) => setTimeout(r, 80)); return { close: async () => { closed = true; } }; }
+    return { close: async () => {} };
+  }, list, 30);
+  assert.ok(!slow.ok);
+  assert.equal(slow.attempts.length, 1, 'no other candidate is tried once the time is up');
+  assert.match(slow.attempts[0].error || '', /didn't start within \d+ s/);
+  assert.ok(browser.LAUNCH_BUDGET_MS === 90000);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(closed, true, 'a browser that arrives late is closed');
+});
+
+test('the install-deps command single-quotes the node and the cli.js paths; Kali is a t64 distro', () => {
+  machine({ platform: 'linux', os: 'ID=kali\nID_LIKE=debian\nVERSION_ID="2025.4"\n' });
+  assert.equal(browser.libraryFix(['libasound.so.2'])!.packages[0], 'libasound2t64');
+  const was = process.execPath;
+  Object.defineProperty(process, 'execPath', { value: "/opt/my node/it's/node", configurable: true });
+  try { assert.match(browser.depsCommand(), /^sudo '\/opt\/my node\/it'\\''s\/node' '.*' install-deps /); }
+  finally { Object.defineProperty(process, 'execPath', { value: was, configurable: true }); }
+});
+
+test('doctor: when ldd can’t read the browser, the libraries check says "not checked", not that everything is installed', async () => {
+  const fake = fakeRegistry(tmpDir('radial-browser-'));
+  browser.deps.registry = () => fake.registry;
+  fs.mkdirSync(path.dirname(fake.executable), { recursive: true }); fs.writeFileSync(fake.executable, '');
+  machine({ platform: 'linux', ldd: { code: 1, stdout: '', stderr: 'not a dynamic executable' } });
+  Object.assign(doctor.deps, { ...readyMachine(), nodeVersion: '24.12.0', gitVersion: () => '2.39.5', which: () => '/usr/bin/x' });
+  assert.match((await doctor.checks(tmpDir('radial-doctor-'))).find((c) => c.name === 'libraries')!.detail!, /^Not checked: /);
 });

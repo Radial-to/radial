@@ -96,6 +96,18 @@ test('npm pack: a radial-cli tarball under budget, its own package.json, node-pt
   assert.equal(fs.existsSync(path.join(OUT, 'main', 'official-build.json')), false, 'the key never lands in out/');
 });
 
+test('pack:cli --version sets the package’s version, and without it the app’s version stays', async () => {
+  const log = console.log; console.log = () => {};
+  try {
+    const versionOf = (t: string) => (JSON.parse(execFileSync('tar', ['-xzOf', t, 'package/package.json'], { encoding: 'utf8' })) as { version: string }).version;
+    const set = await pack(['--out', tmpDir('radial-pack-version-'), '--no-build', '--version', '1.0.1']);
+    assert.equal(path.basename(set), 'radial-cli-1.0.1.tgz'); assert.equal(versionOf(set), '1.0.1');
+    const app = (JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }).version;
+    assert.equal(versionOf(await pack(['--out', tmpDir('radial-pack-version-'), '--no-build'])), app);
+    await assert.rejects(pack(['--out', tmpDir('radial-pack-version-'), '--no-build', '--version', 'latest']), /--version takes a version like 1\.0\.1, not "latest"/);
+  } finally { console.log = log; }
+});
+
 test('the public CI installs the packed radial-cli by a path npm reads as a file, never as owner/repo', () => {
   // npm reads `pkg/radial-cli-1.0.0.tgz` as the GitHub repo pkg/radial-cli-1.0.0.tgz, and refuses it ("Fetching packages of
   // type "git" have been disabled", EALLOWGIT): the public repo's CLI package check failed at its first install on every

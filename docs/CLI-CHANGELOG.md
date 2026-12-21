@@ -22,4 +22,4 @@ Changes since 1.0.0. Nothing here changes how a site is edited or what is writte
 
 ### Package
 
-- The package's code is otherwise the same as 1.0.0. The official package is made with `--official`, as before.
+- This release includes the Linux browser fixes and the missing-route fixes above. The official package is made with `--official`, as before, and its version is set with `--version 1.0.1`.

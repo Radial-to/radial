@@ -149,6 +149,8 @@ interface ProjectPage {
   fresh: boolean;
   /** The HTTP status of the main document's last load (a failing image or script doesn't count), or null when it isn't known. */
   status: number | null;
+  /** The address that status was read at: a page that has moved on its own (a client-side route change) isn't that document any more. */
+  statusAt: string | null;
   /** The last address the loopback guard kept the page from: a load that fails on it says so. */
   blocked: string | null;
   lastUsed: number;
@@ -172,7 +174,10 @@ function listed(field: ContentFieldReadout): ContentField {
 }
 
 /** The page's status when its document answered with an error (400 and up), for a reply to carry; nothing for a page that loaded. */
-function errorStatus(pp: { status: number | null }): { status?: number } { return pp.status !== null && pp.status >= 400 ? { status: pp.status } : {}; }
+function errorStatus(pp: { status: number | null; statusAt: string | null; page: { url(): string } }): { status?: number } {
+  if (pp.status !== null && pp.statusAt !== pp.page.url()) pp.status = null; // moved on without a load: the status isn't this page's
+  return pp.status !== null && pp.status >= 400 ? { status: pp.status } : {};
+}
 
 /** Why the browser didn't start, in words, with what to run: the libraries it lacks and the command to add them, or why the chosen browser won't do. */
 function launchFailure(e: unknown): CliFailure {
@@ -294,7 +299,7 @@ export function createPageHost(opts: PageHostOptions): PageHost {
     context.on('page', (p) => { if (page && p !== page) p.close().catch(() => {}); }); // a popup that got through closes at once
     page = await context.newPage();
     const cdp = await context.newCDPSession(page);
-    const pp: ProjectPage = { repoDir, context, page, cdp, mainFrame: '', world: null, origin, width: 0, fresh: true, status: null, blocked: null, lastUsed: now(), waiters: new Map(), closed: false };
+    const pp: ProjectPage = { repoDir, context, page, cdp, mainFrame: '', world: null, origin, width: 0, fresh: true, status: null, statusAt: null, blocked: null, lastUsed: now(), waiters: new Map(), closed: false };
     const frame = await cdp.send('Page.getFrameTree');
     pp.mainFrame = frame.frameTree.frame.id;
     cdp.on('Runtime.executionContextCreated', ({ context: c }) => {
@@ -352,7 +357,7 @@ export function createPageHost(opts: PageHostOptions): PageHost {
     if (!pp.fresh && onPreview && (!route || normRoute(route) === routeOf(pp))) return;
     const target = new URL(route || (onPreview ? routeOf(pp) : '/'), pp.origin).href;
     pp.blocked = null;
-    try { const res = await pp.page.goto(target, { waitUntil: 'load', timeout: 45000 }); pp.status = res ? res.status() : null; } // the document's own answer, after any redirect
+    try { const res = await pp.page.goto(target, { waitUntil: 'load', timeout: 45000 }); pp.status = res ? res.status() : null; pp.statusAt = pp.page.url(); } // the document's own answer, after any redirect
     catch (e) {
       if (pp.blocked) throw new Error(`${new URL(target).pathname} sent the page to ${pp.blocked}, and Radial's browser only goes to this machine's own addresses (loopback).`);
       throw e;
@@ -462,7 +467,7 @@ export function createPageHost(opts: PageHostOptions): PageHost {
       if (!where.ok) { await closeProject(repoDir, 'its project is not running'); return where.code === 'no-dev-server' ? { ok: false, reason: 'asleep' } : { ok: false, reason: 'not-open' }; }
       busy++;
       const release = await slot();
-      try { const res = await pp.page.reload({ waitUntil: 'load', timeout: 45000 }); if (res) pp.status = res.status(); pp.lastUsed = now(); return { ok: true }; }
+      try { const res = await pp.page.reload({ waitUntil: 'load', timeout: 45000 }); if (res) { pp.status = res.status(); pp.statusAt = pp.page.url(); } pp.lastUsed = now(); return { ok: true }; }
       catch (e) { return fail('error', `The page didn't reload: ${String((e as Error).message || e).split('\n')[0]}`); }
       finally { release(); busy--; touch(); }
     });

@@ -133,6 +133,7 @@ function createHandler(api: McpApi, log: (line: string) => void = () => {}): (ms
       const args = ((params && params.arguments) || {}) as ToolArgs; // an object (or none): argsProblem checked
       const r = await api.call(tool.verb, args);
       const content: ToolContent[] = [{ type: 'text', text: renderResult(tool.verb, r) }];
+      if (r.ok && tool.verb === 'shot' && (r as ShotReply).status) content.push({ type: 'text', text: `${(r as ShotReply).route || '/'} answered HTTP ${(r as ShotReply).status}${proto.missingPage((r as ShotReply).status!) ? ': that route doesn\'t exist on the site, and this is its error page' : ''}.` });
       if (r.ok && tool.verb === 'shot') await addShotImage(api, r as ShotReply, content); // the shot's own reply (OpReplies' shot), with the url an HTTP listener adds
       return { content, isError: !r.ok };
     },

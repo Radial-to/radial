@@ -3,8 +3,10 @@
 // Node (plans/headless-core.md, phase 5). Its `radial` runs the CLI, `radial
 // serve` and `radial mcp` on that Node, and never looks for a Mac app.
 //
-//   npm run pack:cli [-- --out <dir>] [--prebuilds <dir>] [--official] [--no-build] [--keep]
+//   npm run pack:cli [-- --out <dir>] [--prebuilds <dir>] [--version <x.y.z>] [--official] [--no-build] [--keep]
 //
+//   --version <x.y.z>  the package's version. Without it, the root package.json's (the
+//                      Mac app's), so a CLI release can have a version of its own.
 //   --out <dir>        where the tarball goes (default dist/cli)
 //   --prebuilds <dir>  node-pty binaries for Linux, <dir>/linux-x64/pty.node and
 //                      <dir>/linux-arm64/pty.node, built against an old glibc by
@@ -273,16 +275,20 @@ function filesAllowlist(stagedOut: string[]): string[] {
 }
 
 /** Parses this script's flags. */
-function parseArgs(argv: string[]): { out: string; prebuilds: string | null; official: boolean; build: boolean; keep: boolean } {
-  const a = { out: path.join(ROOT, 'dist', 'cli'), prebuilds: null as string | null, official: false, build: true, keep: false };
+function parseArgs(argv: string[]): { out: string; prebuilds: string | null; version: string | null; official: boolean; build: boolean; keep: boolean } {
+  const a = { out: path.join(ROOT, 'dist', 'cli'), prebuilds: null as string | null, version: null as string | null, official: false, build: true, keep: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--out') a.out = path.resolve(argv[++i]);
     else if (k === '--prebuilds') a.prebuilds = path.resolve(argv[++i]);
+    else if (k === '--version') {
+      a.version = argv[++i] || '';
+      if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(a.version)) throw new Error(`--version takes a version like 1.0.1, not "${a.version}".`);
+    }
     else if (k === '--official') a.official = true;
     else if (k === '--no-build') a.build = false;
     else if (k === '--keep') a.keep = true;
-    else throw new Error(`Unknown option ${k}. Usage: npm run pack:cli -- [--out <dir>] [--prebuilds <dir>] [--official] [--no-build] [--keep]`);
+    else throw new Error(`Unknown option ${k}. Usage: npm run pack:cli -- [--out <dir>] [--prebuilds <dir>] [--version <x.y.z>] [--official] [--no-build] [--keep]`);
   }
   return a;
 }
@@ -326,7 +332,7 @@ export async function pack(argv: string[]): Promise<string> {
     const versions = Object.fromEntries(Object.keys(PACKAGES).map((p) => [p, installedVersion(p)]));
     const pkg = {
       name: 'radial-cli',
-      version: appPkg.version,
+      version: args.version || appPkg.version,
       description: 'Radial without a window: radial serve, the radial command line and radial mcp, for coding agents on a server, in a VM or in a container.',
       keywords: ['radial', 'mcp', 'coding-agent', 'claude-code', 'codex', 'marketing-site', 'headless'],
       homepage: 'https://radial.to',

@@ -426,6 +426,20 @@ test('a screenshot’s result carries the image too, at 1x; tools/list carries h
   } finally { await s.end(); srv.stop(); }
 });
 
+test('a screenshot of a route that answered an HTTP error carries a note saying so, as the CLI does', async () => {
+  const dir = tmp();
+  const sock = path.join(dir, 'cli.sock');
+  const png = path.join(dir, 'site-home-full.png');
+  fs.writeFileSync(png, encodePng({ width: 8, height: 6, data: Buffer.alloc(8 * 6 * 4, 200) }));
+  const srv = cliServer.start({ socketPath: sock, api: fakeApi({ shot: async () => ({ ok: true, path: png, scale: 1, route: '/nope', status: 404 }) }) });
+  await new Promise((r) => setTimeout(r, 40));
+  const s = session({ RADIAL_CLI_SOCK: sock });
+  try {
+    const shot = (await s.call('tools/call', { name: 'screenshot', arguments: { project: '/open/site' } })).result! as unknown as { content: { type: string; text?: string }[] };
+    assert.ok(shot.content.some((c) => c.type === 'text' && c.text === '/nope answered HTTP 404: that route doesn\'t exist on the site, and this is its error page.'), JSON.stringify(shot.content.map((c) => c.text)));
+  } finally { await s.end(); srv.stop(); }
+});
+
 test('a refusal that says how to fix it and what to run instead carries both commands to the model', () => {
   const text = mcp.renderResult('shot', { ok: false, code: 'no-browser', error: 'This Radial has no browser for its projects\' pages yet (radial serve), so it can\'t take screenshots.', repoDir: '/site', fix: 'radial browser install', instead: 'radial url /site' });
   assert.equal(text, 'no-browser: This Radial has no browser for its projects\' pages yet (radial serve), so it can\'t take screenshots.\nFix: radial browser install\nInstead: radial url /site');
