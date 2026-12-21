@@ -531,8 +531,8 @@ function parseJsonc(text: string): Record<string, any> | null { // eslint-disabl
   try { return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')); } catch { return null; }
 }
 /** compilerOptions.paths and baseUrl of the nearest tsconfig/jsconfig above a file, with `extends` followed. */
-function aliases(repoDir: string, fromRel: string): Array<{ prefix: string; wild: boolean; targets: string[] }> {
-  const out: Array<{ prefix: string; wild: boolean; targets: string[] }> = [];
+function aliases(repoDir: string, fromRel: string): Array<{ prefix: string; wild: boolean; targets: string[]; /** tsconfig's baseUrl: it resolves imports, never a glob pattern. */ base?: boolean }> {
+  const out: Array<{ prefix: string; wild: boolean; targets: string[]; /** tsconfig's baseUrl: it resolves imports, never a glob pattern. */ base?: boolean }> = [];
   let dir = path.dirname(path.join(repoDir, fromRel));
   for (;;) {
     for (const name of ['tsconfig.json', 'jsconfig.json']) {
@@ -547,7 +547,7 @@ function aliases(repoDir: string, fromRel: string): Array<{ prefix: string; wild
           const wild = pattern.endsWith('*');
           out.push({ prefix: wild ? pattern.slice(0, -1) : pattern, wild, targets: (targets || []).map(t => path.relative(repoDir, path.resolve(base, wild ? t.replace(/\*$/, '') : t))) });
         }
-        if (co.baseUrl && !out.some(a => a.prefix === '')) out.push({ prefix: '', wild: true, targets: [path.relative(repoDir, base)] });
+        if (co.baseUrl && !out.some(a => a.prefix === '')) out.push({ prefix: '', wild: true, targets: [path.relative(repoDir, base)], base: true });
         file = typeof cfg.extends === 'string' && cfg.extends.startsWith('.') ? path.resolve(path.dirname(file), cfg.extends.endsWith('.json') ? cfg.extends : cfg.extends + '.json') : null;
       }
       if (out.length) return out;
@@ -980,7 +980,7 @@ function globBases(fromRel: string, pattern: string, ctx: Ctx): string[] | null 
   if (pattern.startsWith('.')) return [norm(path.join(path.dirname(fromRel), pattern))];
   if (pattern.startsWith('/')) { const rest = pattern.replace(/^\/+/, ''); return [rest, norm(path.join('src', rest))]; }
   const out: string[] = [];
-  for (const a of aliasesFor(ctx, fromRel)) if (a.wild ? pattern.startsWith(a.prefix) : pattern === a.prefix) for (const t of a.targets) out.push(norm(path.join(t, a.wild ? pattern.slice(a.prefix.length) : '')));
+  for (const a of aliasesFor(ctx, fromRel)) if (!a.base && (a.wild ? pattern.startsWith(a.prefix) : pattern === a.prefix)) for (const t of a.targets) out.push(norm(path.join(t, a.wild ? pattern.slice(a.prefix.length) : '')));
   return out.length ? out : null;
 }
 /** The component-capable files of the project, listed once. */

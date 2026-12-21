@@ -499,7 +499,26 @@ const dynamicCases: Case[] = [
   layoutCase('Astro layout over two pages and a [slug] page', layoutFiles(layoutPage(useLayout('<h1>Three</h1>')), { 'src/pages/blog/[slug].astro': layoutPage(useLayout('<h1>Post</h1>'), `import Layout from '../../layouts/Layout.astro';`) }), 'ok', { pageCount: 3, dynamicRoutes: ['src/pages/blog/[slug].astro'], notice: 'Added to the layout, so it shows on 3 pages and on every page made by src/pages/blog/[slug].astro.' }),
 ];
 
-CASES.push(...policy, ...shares, ...helpers, ...dataNotStale, ...astroShares, ...globs, ...pageCounts, ...layouts, ...aliasCases, ...forms, ...dynamicCases);
+// ── tsconfig baseUrl never resolves a glob pattern ──
+const BASE = { 'tsconfig.json': '{ "compilerOptions": { "baseUrl": "." } }\n' };
+const baseGlob = (pattern: string, extra: Record<string, string> = {}) => jsxOnlyA({ ...BASE, ...extra, 'app/b/page.tsx': `const g = import.meta.glob('${pattern}');\nexport default () => <main>{Object.keys(g).length}</main>\n` });
+const UNRESOLVED = (pattern: string) => new RegExp(`app/b/page\\.tsx:1 loads files with a pattern Radial can't resolve \\(${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`);
+const baseCases: Case[] = [
+  sharedCase('baseUrl: a # pattern nothing defines', baseGlob('#comp/*.tsx'), 'ambiguous', { detail: UNRESOLVED('#comp/*.tsx') }),
+  sharedCase('baseUrl: a made-up @nope pattern', baseGlob('@nope/*.tsx'), 'ambiguous', { detail: UNRESOLVED('@nope/*.tsx') }),
+  sharedCase('baseUrl: a bare pattern', baseGlob('components/*.tsx'), 'ambiguous', { detail: UNRESOLVED('components/*.tsx') }),
+  sharedCase('baseUrl: an alias written with path.resolve, as @comp', baseGlob('@comp/*.tsx', { 'vite.config.ts': `import path from 'node:path';\nexport default { resolve: { alias: { '@comp': path.resolve(__dirname, 'components') } } };\n` }), 'ambiguous', { detail: UNRESOLVED('@comp/*.tsx') }),
+  sharedCase('baseUrl: an alias written with path.resolve, as #comp', baseGlob('#comp/*.tsx', { 'vite.config.ts': `import path from 'node:path';\nexport default { resolve: { alias: { '#comp': path.resolve(__dirname, 'components') } } };\n` }), 'ambiguous', { detail: UNRESOLVED('#comp/*.tsx') }),
+  sharedCase('baseUrl: an alias written with fileURLToPath', baseGlob('@comp/*.tsx', { 'vite.config.ts': "export default { resolve: { alias: { '@comp': fileURLToPath(new URL('./components', import.meta.url)) } } };\n" }), 'ambiguous', { detail: UNRESOLVED('@comp/*.tsx') }),
+  sharedCase('baseUrl: a tsconfig paths alias that resolves', baseGlob('@c/*.tsx', { 'tsconfig.json': '{ "compilerOptions": { "baseUrl": ".", "paths": { "@c/*": ["./components/*"] } } }\n' }), 'ambiguous', { detail: CARDS_GLOB }),
+  sharedCase('baseUrl: a literal Vite alias that resolves', baseGlob('@comp/*.tsx', { 'vite.config.ts': `export default { resolve: { alias: { '@comp': '/components' } } };\n` }), 'ambiguous', { detail: CARDS_GLOB }),
+  sharedCase('baseUrl: a relative pattern', baseGlob('../../components/*.tsx'), 'ambiguous', { detail: CARDS_GLOB }),
+  sharedCase('baseUrl: a plain import through baseUrl that exists, rendered once', jsxOnlyA({ ...BASE, 'app/b/page.tsx': `import Cards from 'components/Cards';\nexport default () => <main><Cards /></main>\n` }), 'ok'),
+  sharedCase('baseUrl: a plain import through baseUrl that exists, in a map', jsxOnlyA({ ...BASE, 'app/b/page.tsx': `import Cards from 'components/Cards';\nexport default () => <main>{[1, 2].map(n => <Cards key={n} />)}</main>\n` }), 'data', { detail: /app\/b\/page\.tsx/ }),
+  sharedCase('baseUrl: a plain import that finds no file, in a map', jsxOnlyA({ ...BASE, 'app/b/page.tsx': `import Cards from 'ui/Cards';\nexport default () => <main>{[1, 2].map(n => <Cards key={n} />)}</main>\n` }), 'data', { detail: /app\/b\/page\.tsx/ }),
+];
+
+CASES.push(...policy, ...shares, ...helpers, ...dataNotStale, ...astroShares, ...globs, ...pageCounts, ...layouts, ...aliasCases, ...forms, ...dynamicCases, ...baseCases);
 
 // ── v6: a shared component's item, whoever renders it and with what ──
 const footer = `export default function Footer({ year }) {\n  return <footer>\n    <ul>\n      <li>Terms</li>\n      <li>Privacy</li>\n    </ul>\n  </footer>\n}\n`;
