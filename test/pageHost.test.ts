@@ -13,6 +13,8 @@ import path from 'path';
 import vm from 'vm';
 
 import { BINDING, DEFAULT_WIDTH, DISPATCH, LAUNCH_ARGS, WORLD, createPageHost, isLoopbackUrl, overlayScript } from '../src/headless/page';
+import * as browserModule from '../src/headless/browser';
+import type { Candidate, Candidates } from '../src/headless/browser';
 import type { PageHostOptions } from '../src/headless/page';
 import type { PreviewNow } from '../src/core/sessions';
 import { encodePng } from '../src/headless/png';
@@ -69,9 +71,10 @@ class FakePage extends EventEmitter {
     this.browser.loads.push(url);
     if (this.browser.gate) await this.browser.gate; // a slow page: the test lets it load
     if (this.browser.blockLoads) throw new Error('page.goto: net::ERR_CONNECTION_REFUSED at ' + url);
-    this.address = url; this.cdp.load(); return null;
+    this.address = url; this.cdp.load();
+    return { status: () => this.browser.statuses.get(new URL(url).pathname) ?? 200 } as unknown as null; // a Response, as far as the host reads one
   }
-  async reload(): Promise<null> { this.browser.reloads++; this.cdp.load(); return null; }
+  async reload(): Promise<null> { this.browser.reloads++; this.cdp.load(); return { status: () => this.browser.statuses.get(new URL(this.address).pathname) ?? 200 } as unknown as null; }
   async close(): Promise<void> { this.closed = true; this.emit('close'); }
   async evaluate(): Promise<number> { return 1000; }
 }
@@ -94,6 +97,10 @@ class FakeBrowser extends EventEmitter {
   closed = false;
   blockLoads = false;
   launchError: string | null = null;
+  /** A launch that fails for the executable it's given (undefined: Playwright's own pick, the managed browser), whatever else is set. */
+  failFor = new Map<string | undefined, string>();
+  /** The HTTP status each route answers with; a route not here is a 200. */
+  statuses = new Map<string, number>();
   /** What a launch with Chrome's sandbox throws, as on a machine that can't give it one. */
   sandboxError: string | null = null;
   /** While set, pages wait for it before they load. */
@@ -105,7 +112,9 @@ class FakeBrowser extends EventEmitter {
 }
 
 /** A page host on a stand-in browser, a clock the test moves, and previews the test sets. */
-function setup(extra: Partial<PageHostOptions> = {}) {
+const MANAGED: Candidate = { source: 'managed', executable: '/fake/managed/chrome-headless-shell', name: 'Chrome Headless Shell 151.0.7922.34' };
+const SYSTEM: Candidate = { source: 'system', executable: '/usr/bin/chromium', name: 'chromium' };
+function setup(extra: Partial<PageHostOptions> = {}, browsers: Candidates = { list: [MANAGED], explicit: false, problem: null }) {
   const b = new FakeBrowser();
   let clock = 1_000_000;
   const previews = new Map<string, PreviewNow>([['/site', { ok: true, url: 'http://127.0.0.1:4321/', name: 'fixture' }], ['/other', { ok: true, url: 'http://localhost:5555/', name: 'other' }], ['/third', { ok: true, url: 'http://127.0.0.1:6666/', name: 'third' }]]);
@@ -119,10 +128,11 @@ function setup(extra: Partial<PageHostOptions> = {}) {
     notify: (channel, payload) => told.push([channel, payload]),
     idleMs: 60_000,
     now: () => clock,
-    installed: () => true,
+    browsers: () => browsers,
     overlay: () => '/* overlay.js */',
     playwright: () => ({ chromium: { launch: async (options: Params) => {
       b.launches.push(options);
+      if (b.failFor.has(options.executablePath as string | undefined)) throw new Error(b.failFor.get(options.executablePath as string | undefined));
       if (b.launchError) throw new Error(b.launchError);
       if (options.chromiumSandbox && b.sandboxError) throw new Error(b.sandboxError);
       b.closed = false; return b;
@@ -169,7 +179,7 @@ test('the browser starts on the first page op, with popups blocked; each project
   await host.fields('/other', '/');
   assert.equal(b.contextsMade.length, 2, 'another project, another context');
   assert.equal(b.launches.length, 1, 'one browser');
-  assert.deepEqual(host.state(), { projects: ['/site', '/other'], browser: true, sandbox: true, running: 0, waiting: 0 });
+  assert.deepEqual(host.state(), { projects: ['/site', '/other'], browser: true, sandbox: true, chosen: { source: 'managed', executable: MANAGED.executable }, running: 0, waiting: 0 });
   // A popup that got past Chrome's block closes at once.
   const popup = new FakePage(b);
   b.contextsMade[0].emit('page', popup);
@@ -300,12 +310,27 @@ test('idle: a page unused for idleMs closes at the sweep, and then the browser; 
   assert.equal(b.launches.length, 2, 'the next op starts it again');
 });
 
-test('a browser that won’t start answers no-browser with what to run, and the next op tries again', async () => {
+test('a browser that won’t start answers no-browser with what failed and what to run, and the next op tries again', async () => {
   const { b, host } = setup();
-  b.launchError = 'browserType.launch: \n╔══╗\n║ Host system is missing dependencies to run browsers. ║';
-  assert.deepEqual(await host.fields('/site', '/'), { ok: false, code: 'no-browser', error: 'The browser is installed, but this machine is missing system libraries it needs.', fix: 'radial doctor' });
+  // Chrome's own error names one library; ldd (a stand-in here) names every one, and the distro's packages come with them.
+  const real = { ...browserModule.deps };
+  Object.assign(browserModule.deps, {
+    platform: 'linux', isRoot: () => false,
+    readFile: (f: string) => (f === '/etc/os-release' ? 'PRETTY_NAME="Ubuntu 24.04.5 LTS"\nID=ubuntu\nVERSION_ID="24.04"\n' : null),
+    run: async () => ({ code: 0, stdout: '\tlibnss3.so => not found\n\tlibasound.so.2 => not found\n\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x1)\n', stderr: '' }),
+  });
+  try {
+    b.launchError = 'browserType.launch: \n[pid=1][err] chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file: No such file or directory';
+    const r = await host.fields('/site', '/');
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.ok ? null : [r.code, r.fix], ['no-browser', 'sudo apt-get update && sudo apt-get install -y --no-install-recommends libnss3 libasound2t64']);
+    assert.match(r.ok ? '' : r.error, /^Chrome Headless Shell 151\.0\.7922\.34 \(downloaded by radial browser install: \/fake\/managed\/chrome-headless-shell\) can't start: this machine is missing 2 system libraries, libnss3\.so, libasound\.so\.2 \(Ubuntu 24\.04\.5 LTS: libnss3, libasound2t64\)\. Adding them needs an admin/);
+    assert.match(r.ok ? '' : r.error, /There's no other browser to fall back on/);
+  } finally { Object.assign(browserModule.deps, real); }
   b.launchError = 'browserType.launch: Executable doesn\'t exist at /root/.cache/ms-playwright/chromium_headless_shell-1234/chrome-linux/headless_shell';
-  assert.deepEqual(await host.shot('/site', null, null), { ok: false, code: 'no-browser', error: 'The browser isn\'t installed.', fix: 'radial browser install' });
+  const gone = await host.shot('/site', null, null);
+  assert.deepEqual(gone.ok ? null : [gone.code, gone.fix], ['no-browser', 'radial browser install']);
+  assert.match(gone.ok ? '' : gone.error, /isn't there\./);
   b.launchError = null;
   assert.equal((await host.fields('/site', '/')).ok, true);
   assert.equal(b.launches.length, 3);
@@ -321,7 +346,7 @@ test('Chrome’s sandbox where it can run; where a sandboxed launch fails for wa
   assert.match(lines.join('\n'), /Run radial serve as a user other than root/);
   const record = JSON.parse(fs.readFileSync(path.join(dataDir, 'browser.json'), 'utf8')) as { sandbox: boolean; reason: string; pid: number };
   assert.deepEqual([record.sandbox, record.pid], [false, process.pid]); assert.match(record.reason, /root/);
-  assert.deepEqual(told.filter(([c]) => c === 'page:browser').map(([, p]) => p), [{ state: 'started', version: '151.0.7922.34', sandbox: false }], 'watchers hear it started, without its sandbox');
+  assert.deepEqual(told.filter(([c]) => c === 'page:browser').map(([, p]) => p), [{ state: 'started', version: '151.0.7922.34', sandbox: false, source: 'managed', executable: MANAGED.executable }], 'watchers hear it started, without its sandbox');
   // Idle, the browser stops; the next start goes straight to no sandbox, and says nothing again.
   tick(61_000); await host.sweep(); tick(61_000); await host.sweep();
   assert.equal(host.state().browser, false);
@@ -381,5 +406,67 @@ test('the migration shooter: a fresh context per call, no loopback guard, shots.
   assert.deepEqual(b.loads, ['https://www.example.com/', 'https://www.example.com/']);
   b.launchError = 'browserType.launch: Executable doesn\'t exist at /x';
   await host.close();
-  assert.deepEqual((await host.shoot('https://www.example.com/', [768])), [{ width: 768, error: 'The browser isn\'t installed.' }]);
+  const gone = await host.shoot('https://www.example.com/', [768]);
+  assert.equal(gone.length, 1); assert.match(String(gone[0].error), /^Chrome Headless Shell 151\.0\.7922\.34 \(downloaded by radial browser install: .*\) isn't there\./);
+});
+
+test('the browser is chosen once for every page op: the managed one, else a system Chrome that starts; RADIAL_BROWSER_PATH alone when it is set, and a bad one is an error, not a fallback', async () => {
+  // Managed first, when it starts: the system browser is never launched.
+  let t = setup({}, { list: [MANAGED, SYSTEM], explicit: false, problem: null });
+  assert.equal((await t.host.fields('/site', '/')).ok, true);
+  assert.deepEqual(t.b.launches.map((l) => l.executablePath), [undefined], 'Playwright’s own pick for the managed browser');
+  assert.deepEqual(t.host.state().chosen, { source: 'managed', executable: MANAGED.executable });
+  // The managed browser won't start: the system one does, said in the log, and kept as the choice.
+  t = setup({}, { list: [MANAGED, SYSTEM], explicit: false, problem: null });
+  t.b.failFor.set(undefined, 'browserType.launch: Host system is missing dependencies to run browsers.');
+  assert.equal((await t.host.fields('/site', '/')).ok, true);
+  assert.deepEqual(t.b.launches.map((l) => l.executablePath), [undefined, '/usr/bin/chromium'], 'the managed one tried, then the system one by its path');
+  assert.deepEqual(t.host.state().chosen, { source: 'system', executable: '/usr/bin/chromium' });
+  assert.match(t.lines.join('\n'), /Using chromium \(found on this machine: \/usr\/bin\/chromium\) instead\./);
+  assert.match(t.lines.join('\n'), /The browser started \(151\.0\.7922\.34 from chromium \(found on this machine/);
+  // Neither starts: both say why, in order.
+  t = setup({}, { list: [MANAGED, SYSTEM], explicit: false, problem: null });
+  t.b.failFor.set(undefined, 'browserType.launch: Host system is missing dependencies to run browsers.'); t.b.failFor.set('/usr/bin/chromium', 'browserType.launch: Failed to launch: spawn EACCES');
+  const none = await t.host.fields('/site', '/');
+  assert.equal(none.ok, false);
+  assert.match(none.ok ? '' : none.error, /Chrome Headless Shell .* can't start: this machine is missing system libraries it needs.* chromium \(found on this machine: \/usr\/bin\/chromium\) didn't start: Failed to launch: spawn EACCES/);
+  // RADIAL_BROWSER_PATH names one: only that one is tried, even with a managed one around.
+  const env: Candidate = { source: 'env', executable: '/opt/chrome/chrome', name: 'chrome' };
+  t = setup({}, { list: [env], explicit: true, problem: null });
+  assert.equal((await t.host.fields('/site', '/')).ok, true);
+  assert.deepEqual(t.b.launches.map((l) => l.executablePath), ['/opt/chrome/chrome']);
+  t = setup({}, { list: [env], explicit: true, problem: null });
+  t.b.failFor.set('/opt/chrome/chrome', 'browserType.launch: Failed to launch: spawn EACCES');
+  const bad = await t.host.fields('/site', '/');
+  assert.match(bad.ok ? '' : bad.error, /^chrome \(from RADIAL_BROWSER_PATH: \/opt\/chrome\/chrome\) didn't start: Failed to launch: spawn EACCES$/, 'no fallback, and nothing about other browsers');
+  // A path that's invalid never launches anything, and the op says what's wrong with it.
+  t = setup({}, { list: [], explicit: true, problem: 'RADIAL_BROWSER_PATH points at /nope, which doesn\'t exist. Give the full path of a Chrome or Chromium executable, or unset it to use the browser radial browser install fetches.' });
+  assert.equal(t.host.available(), true, 'a launch is how the op says what is wrong');
+  const invalid = await t.host.shot('/site', null, null);
+  assert.deepEqual(invalid.ok ? null : [invalid.code, invalid.error.startsWith('RADIAL_BROWSER_PATH points at /nope, which doesn\'t exist.')], ['no-browser', true]);
+  assert.equal(t.b.launches.length, 0);
+  // Nothing at all to start: not available, and the op says what to run.
+  t = setup({}, { list: [], explicit: false, problem: null });
+  assert.equal(t.host.available(), false);
+});
+
+test('a route that answers with an HTTP error says so, in fields and in a shot: the document’s status, not a subresource’s; a page that loaded says nothing', async () => {
+  const { b, host } = setup();
+  b.statuses.set('/missing', 404); b.statuses.set('/boom', 500);
+  const home = await host.fields('/site', '/');
+  assert.deepEqual(home.ok && Object.keys(home), ['ok', 'route', 'fields'], 'a normal page’s reply is what it was');
+  const gone = await host.fields('/site', '/missing');
+  assert.deepEqual(gone.ok && [gone.route, gone.status], ['/missing', 404]);
+  const again = await host.fields('/site', null); // the page stays where it is, and so does what it answered
+  assert.deepEqual(again.ok && [again.route, again.status], ['/missing', 404]);
+  const picture = await host.shot('/site', null, null);
+  assert.deepEqual(picture.ok && [picture.route, picture.status], ['/missing', 404]);
+  const boom = await host.fields('/site', '/boom');
+  assert.deepEqual(boom.ok && boom.status, 500);
+  const good = await host.fields('/site', '/');
+  assert.deepEqual(good.ok && Object.keys(good), ['ok', 'route', 'fields'], 'a good route afterwards is a normal reply');
+  // A static site's change reloads the page: the status follows it.
+  await host.fields('/site', '/missing'); b.statuses.delete('/missing'); await host.reload('/site');
+  const fixed = await host.fields('/site', null);
+  assert.deepEqual(fixed.ok && Object.keys(fixed), ['ok', 'route', 'fields']);
 });

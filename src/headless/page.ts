@@ -57,7 +57,7 @@ export const DEFAULT_WIDTH = 1440;
 /** How long a project's page, and then the browser, stay up unused. */
 export const IDLE_MS = 5 * 60 * 1000;
 /** Chrome's own switches: no new windows from a page (window.open answers null), no sound. */
-export const LAUNCH_ARGS = ['--block-new-web-contents', '--mute-audio'];
+export const LAUNCH_ARGS = browser.LAUNCH_ARGS;
 /** How many page ops (shots, fields, reloads, the migration's shooter) run at once across projects. */
 export const MAX_OPS = 2;
 
@@ -110,9 +110,9 @@ export interface PageHostOptions {
   notify?: (channel: string, payload: unknown) => void;
   /** How many page ops run at once (MAX_OPS, or RADIAL_PAGE_OPS). */
   maxOps?: number;
-  /** Stand-ins for tests: Playwright, whether the browser is installed, the overlay's source, and the clock. */
+  /** Stand-ins for tests: Playwright, the browsers to choose from (browser.candidates), the overlay's source, and the clock. */
   playwright?: () => Pick<typeof import('playwright-core'), 'chromium'> | null;
-  installed?: () => boolean;
+  browsers?: () => browser.Candidates;
   overlay?: () => string;
   now?: () => number;
 }
@@ -128,8 +128,8 @@ export interface PageHost extends Page {
   sweep(): Promise<void>;
   /** Closes every page and the browser (radial serve stopping). */
   close(): Promise<void>;
-  /** For tests: the open projects' pages, whether the browser runs (and with its sandbox), and the page ops running and waiting. */
-  state(): { projects: string[]; browser: boolean; sandbox: boolean | null; running: number; waiting: number };
+  /** For tests: the open projects' pages, whether the browser runs (and with its sandbox, and which one it is), and the page ops running and waiting. */
+  state(): { projects: string[]; browser: boolean; sandbox: boolean | null; chosen: { source: browser.BrowserSource; executable: string } | null; running: number; waiting: number };
 }
 
 /** One project's page: its context, its CDP session, and the overlay world in its main frame. */
@@ -147,6 +147,8 @@ interface ProjectPage {
   width: number;
   /** Nothing loaded yet (about:blank). */
   fresh: boolean;
+  /** The HTTP status of the main document's last load (a failing image or script doesn't count), or null when it isn't known. */
+  status: number | null;
   /** The last address the loopback guard kept the page from: a load that fails on it says so. */
   blocked: string | null;
   lastUsed: number;
@@ -169,11 +171,13 @@ function listed(field: ContentFieldReadout): ContentField {
   return out as ContentField; // the readout less the two keys the window drops is a ContentField
 }
 
-/** Why the browser didn't start, in words, with what to run. */
+/** The page's status when its document answered with an error (400 and up), for a reply to carry; nothing for a page that loaded. */
+function errorStatus(pp: { status: number | null }): { status?: number } { return pp.status !== null && pp.status >= 400 ? { status: pp.status } : {}; }
+
+/** Why the browser didn't start, in words, with what to run: the libraries it lacks and the command to add them, or why the chosen browser won't do. */
 function launchFailure(e: unknown): CliFailure {
+  if (e instanceof browser.BrowserUnavailable) return fail('no-browser', e.failure.error, e.failure.fix ? { fix: e.failure.fix } : { fix: 'radial doctor' });
   const message = String((e as Error)?.message || e);
-  if (/missing dependencies|error while loading shared libraries/i.test(message)) return fail('no-browser', 'The browser is installed, but this machine is missing system libraries it needs.', { fix: 'radial doctor' });
-  if (/Executable doesn't exist/i.test(message)) return fail('no-browser', 'The browser isn\'t installed.', { fix: 'radial browser install' });
   const line = message.split('\n').map((l) => l.replace(/^browserType\.launch:\s*/, '').trim()).find((l) => l && !/^[╔║╚═]/.test(l)) || 'unknown error';
   return fail('no-browser', `The browser didn't start: ${line}`, { fix: 'radial doctor' });
 }
@@ -186,11 +190,10 @@ export function createPageHost(opts: PageHostOptions): PageHost {
   const playwright = opts.playwright || (() => { try { return require('playwright-core') as typeof import('playwright-core'); } catch { return null; } });
   let overlaySource: string | null = null;
   const overlay = opts.overlay || (() => (overlaySource ??= fs.readFileSync(path.join(__dirname, '..', 'overlay', 'overlay.js'), 'utf8')));
-  let executable: string | null | undefined; // where Playwright puts the browser: looked up once, checked each time
-  const installed = opts.installed || (() => {
-    if (executable === undefined) executable = browser.browserInfo().executable;
-    return !!executable && fs.existsSync(executable);
-  });
+  const browsers = opts.browsers || browser.candidates;
+  /** Whether a launch can be tried: there's a browser to start, or RADIAL_BROWSER_PATH is set (the launch then says what's wrong with it). */
+  const installed = () => { const c = browsers(); return c.list.length > 0 || !!c.problem; };
+  let chosen: { source: browser.BrowserSource; executable: string } | null = null;
 
   const notify = opts.notify || (() => {});
   let launching: Promise<Browser> | null = null;
@@ -232,20 +235,22 @@ export function createPageHost(opts: PageHostOptions): PageHost {
     if (launching) return launching;
     const pw = playwright();
     if (!pw) return Promise.reject(new Error(browser.noPlaywright()));
-    const start = (sandboxed: boolean) => pw.chromium.launch({ headless: true, chromiumSandbox: sandboxed, args: LAUNCH_ARGS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, timeout: 60000 });
+    // Each candidate in turn (browser.launchFirst): the one RADIAL_BROWSER_PATH names, else the managed browser, else a system Chrome or Chromium that starts.
+    const start = async (c: browser.Candidate): Promise<Browser> => {
+      const s = await browser.startCandidate(pw, c, sandbox);
+      if (sandbox === null) settleSandbox(s.sandbox, s.reason);
+      return s.browser;
+    };
     const p: Promise<Browser> = (async () => {
-      if (sandbox !== false) {
-        try { const b = await start(true); settleSandbox(true, null); return b; }
-        catch (e) {
-          const why = browser.sandboxFailure(String((e as Error)?.message || e));
-          if (!why) throw e; // another failure (no libraries, no browser): the sandbox isn't the reason
-          settleSandbox(false, why);
-        }
-      }
-      return start(false);
+      const r = await browser.launchFirst(start, browsers());
+      if (!r.ok) throw new browser.BrowserUnavailable(r);
+      chosen = { source: r.candidate.source, executable: r.candidate.executable };
+      if (r.attempts.length > 1) log(`[page] ${r.attempts.filter((a) => !a.ok).map((a) => a.error).join(' ')} Using ${browser.describe(r.candidate)} instead.`);
+      return r.browser;
     })().then((b) => {
-      log(`[page] The browser started (${browser.SHELL_NAME} ${b.version()}${sandbox ? ', with its sandbox' : ', without its sandbox'}).`);
-      notify('page:browser', { state: 'started', version: b.version(), sandbox: !!sandbox });
+      const what = chosen && chosen.source === 'managed' ? `${browser.SHELL_NAME} ${b.version()}` : `${b.version()} from ${chosen && browser.describe({ ...chosen, name: path.basename(chosen.executable) })}`;
+      log(`[page] The browser started (${what}${sandbox ? ', with its sandbox' : ', without its sandbox'}).`);
+      notify('page:browser', { state: 'started', version: b.version(), sandbox: !!sandbox, source: chosen && chosen.source, executable: chosen && chosen.executable });
       b.on('disconnected', () => { if (launching === p) { launching = null; for (const pp of projects.values()) pp.closed = true; projects.clear(); } });
       return b;
     });
@@ -289,7 +294,7 @@ export function createPageHost(opts: PageHostOptions): PageHost {
     context.on('page', (p) => { if (page && p !== page) p.close().catch(() => {}); }); // a popup that got through closes at once
     page = await context.newPage();
     const cdp = await context.newCDPSession(page);
-    const pp: ProjectPage = { repoDir, context, page, cdp, mainFrame: '', world: null, origin, width: 0, fresh: true, blocked: null, lastUsed: now(), waiters: new Map(), closed: false };
+    const pp: ProjectPage = { repoDir, context, page, cdp, mainFrame: '', world: null, origin, width: 0, fresh: true, status: null, blocked: null, lastUsed: now(), waiters: new Map(), closed: false };
     const frame = await cdp.send('Page.getFrameTree');
     pp.mainFrame = frame.frameTree.frame.id;
     cdp.on('Runtime.executionContextCreated', ({ context: c }) => {
@@ -347,7 +352,7 @@ export function createPageHost(opts: PageHostOptions): PageHost {
     if (!pp.fresh && onPreview && (!route || normRoute(route) === routeOf(pp))) return;
     const target = new URL(route || (onPreview ? routeOf(pp) : '/'), pp.origin).href;
     pp.blocked = null;
-    try { await pp.page.goto(target, { waitUntil: 'load', timeout: 45000 }); }
+    try { const res = await pp.page.goto(target, { waitUntil: 'load', timeout: 45000 }); pp.status = res ? res.status() : null; } // the document's own answer, after any redirect
     catch (e) {
       if (pp.blocked) throw new Error(`${new URL(target).pathname} sent the page to ${pp.blocked}, and Radial's browser only goes to this machine's own addresses (loopback).`);
       throw e;
@@ -430,7 +435,7 @@ export function createPageHost(opts: PageHostOptions): PageHost {
       let file = path.join(dir, safe + '.png');
       for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, `${safe}-${i}.png`);
       fs.writeFileSync(file, Buffer.from(data, 'base64'));
-      return { ok: true as const, path: file, scale, route: here };
+      return { ok: true as const, path: file, scale, route: here, ...errorStatus(pp) };
     });
   }
 
@@ -442,7 +447,7 @@ export function createPageHost(opts: PageHostOptions): PageHost {
       await withTimeout(evaluate(pp, `(async () => { try { await document.fonts.ready; } catch {} await Promise.all([...document.images].filter((i) => !i.complete).map((i) => new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); setTimeout(r, 5000); }))); await new Promise((r) => setTimeout(r, 300)); })()`), 30000, 'Settling the page');
       const res = await ask(pp, 'radial:read-fields', [{ focus: null }], 'radial:fields-result', 10000);
       if (!res) return fail('timeout', 'The page did not answer with its fields.');
-      return { ok: true as const, route: routeOf(pp), fields: res.fields.map(listed) };
+      return { ok: true as const, route: routeOf(pp), fields: res.fields.map(listed), ...errorStatus(pp) };
     });
   }
 
@@ -457,7 +462,7 @@ export function createPageHost(opts: PageHostOptions): PageHost {
       if (!where.ok) { await closeProject(repoDir, 'its project is not running'); return where.code === 'no-dev-server' ? { ok: false, reason: 'asleep' } : { ok: false, reason: 'not-open' }; }
       busy++;
       const release = await slot();
-      try { await pp.page.reload({ waitUntil: 'load', timeout: 45000 }); pp.lastUsed = now(); return { ok: true }; }
+      try { const res = await pp.page.reload({ waitUntil: 'load', timeout: 45000 }); if (res) pp.status = res.status(); pp.lastUsed = now(); return { ok: true }; }
       catch (e) { return fail('error', `The page didn't reload: ${String((e as Error).message || e).split('\n')[0]}`); }
       finally { release(); busy--; touch(); }
     });
@@ -548,6 +553,6 @@ export function createPageHost(opts: PageHostOptions): PageHost {
       launching = null;
       if (p) { try { await (await p).close(); } catch {} }
     },
-    state: () => ({ projects: [...projects.keys()], browser: !!launching, sandbox, running, waiting: waiting.length }),
+    state: () => ({ projects: [...projects.keys()], browser: !!launching, sandbox, chosen, running, waiting: waiting.length }),
   };
 }

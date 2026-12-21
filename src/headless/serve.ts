@@ -336,8 +336,8 @@ export async function run({ dataDir, idleSleepMs, log, listen = null }: { dataDi
   const note = usage.notice(dataDir);
   if (note) for (const line of note.split('\n')) log(line);
   telemetry.capture('serve_started', { listen: !!listener, remote: !!(listener && listen && listen.allowRemote) });
-  const shell = (() => { try { return (require('./browser') as typeof import('./browser')).browserInfo(); } catch { return null; } })(); // also loads Playwright's registry now, not during a request
-  log(shell && shell.installed ? `Page work (screenshots, page fields, migration compares) uses ${shell.name} ${shell.version}; it starts with the first one.` : 'No browser yet, so screenshots, page fields and migration compares refuse. `radial browser install` adds one, with no restart.');
+  const pick = (() => { try { const b = require('./browser') as typeof import('./browser'); b.browserInfo(); return { b, ...b.candidates() }; } catch { return null; } })(); // also loads Playwright's registry now, not during a request
+  log(pick && pick.problem ? `${pick.problem} Page work (screenshots, page fields, migration compares) refuses until it's fixed.` : pick && pick.list[0] ? `Page work (screenshots, page fields, migration compares) uses ${pick.b.describe(pick.list[0])}; it starts with the first one.` : 'No browser yet, so screenshots, page fields and migration compares refuse. `radial browser install` adds one, with no restart.');
 
   const signal = await new Promise<NodeJS.Signals>((resolve) => {
     for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => resolve(sig));

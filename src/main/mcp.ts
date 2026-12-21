@@ -248,7 +248,11 @@ function renderResult(verb: string, r: Reply): string {
   }
   if (verb === 'fields') {
     const val = (f: FieldLine) => f.kind === 'image' ? `${f.src || ''}${f.naturalW ? ` (${f.naturalW}×${f.naturalH})` : ''}${f.alt ? ` alt=${JSON.stringify(f.alt)}` : ''}` : f.kind === 'animated' ? `(${f.count} elements change by themselves)` : JSON.stringify(f.text);
-    return [`Route ${(r as FieldsReply).route || '/'}: ${((r as FieldsReply).fields || []).length} fields. Use an id with edit_text (text) or swap_image (image).`, ...((r as FieldsReply).fields || []).map((f: FieldLine) => `${f.id}  [${f.role || f.kind}] ${f.tag || ''}: ${val(f)}${f.truncated ? ' (truncated: pass find with the full text)' : ''}`)].join('\n');
+    const fr = r as FieldsReply;
+    const head = fr.status
+      ? `Route ${fr.route || '/'} answered HTTP ${fr.status}${fr.missing ? ': no such route on this site' : ': an error page'}. The ${(fr.fields || []).length} fields below are the error page's own (ids start with e), not the site's content, and no edit_text or swap_image takes them. Call list_fields on a route that exists.`
+      : `Route ${fr.route || '/'}: ${(fr.fields || []).length} fields. Use an id with edit_text (text) or swap_image (image).`;
+    return [head, ...((r as FieldsReply).fields || []).map((f: FieldLine) => `${f.id}  [${f.role || f.kind}] ${f.tag || ''}: ${val(f)}${f.truncated ? ' (truncated: pass find with the full text)' : ''}`)].join('\n');
   }
   if (verb === 'agent wait') return `reason: ${(r as AgentWaitReply).reason}${(r as AgentWaitReply).alive === false ? ' (the session has exited)' : ''}${(r as AgentWaitReply).asking ? '\nasking: its CLI asks a question of its own (agent_question shows it)' : ''}\n\n${(r as AgentWaitReply).text || '(no output)'}`;
   if (verb === 'agent question') {

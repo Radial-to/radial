@@ -18,6 +18,7 @@
     "test:e2e": "node scripts/build.mts && node --test test/*.e2e.mts",
     "test:headless": "node scripts/build.mts && node --test test/headless.e2e.mts",
     "test:headless:browser": "node scripts/build.mts && RADIAL_BROWSER_REQUIRED=1 node --test test/headlessBrowser.e2e.mts",
+    "test:headless:missing-route": "node scripts/build.mts && RADIAL_BROWSER_REQUIRED=1 node --test test/headlessMissingRoute.e2e.mts",
     "test:headless:remote": "node scripts/build.mts && RADIAL_BROWSER_REQUIRED=1 node --test test/headlessRemote.e2e.mts",
     "test:cloud": "node --test cloud/test/*.test.js",
     "test:smoke": "node scripts/build.mts && node scripts/smoke.mts",

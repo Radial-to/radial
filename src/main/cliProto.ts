@@ -160,3 +160,6 @@ function err<E extends object>(code: ErrorCode, error: string, extra: E & ErrExt
 function err(code: ErrorCode, error: string, extra?: object): ErrorReply { return { ok: false, code: CODES.includes(code) ? code : 'error', error, ...(extra || {}) }; }
 
 export { PROTOCOL, CODES, EXIT, exitCodeFor, encode, makeDecoder, err };
+
+/** Whether an HTTP status says the page isn't there (404 Not Found, 410 Gone): `radial fields` and `radial shot` say so for a route that answers with one. */
+export const missingPage = (status: number): boolean => status === 404 || status === 410;

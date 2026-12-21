@@ -18,7 +18,7 @@
 import net from 'net';
 import fs from 'fs';
 import path from 'path';
-import { encode, makeDecoder, PROTOCOL, err } from './cliProto';
+import { encode, makeDecoder, PROTOCOL, err, missingPage } from './cliProto';
 import { META_TAGS, ENGINES } from './cliSpec';
 import { probeSocket } from './socketProbe';
 import type { RequestFrame, Reply, OkReply, ErrorReply, ServerFrame } from './cliProto';
@@ -243,11 +243,11 @@ export type PagesAnswer = PageEntry[] | DiscoveredPages | { pages: []; framework
 /** A field as the window reports it; a thumbnail, if one comes along, stays in the app. */
 export type PageField = ContentField & { thumb?: string | null };
 /** fields: the page's editable fields, or why they can't be read. */
-export type FieldsAnswer = { ok: true; route: string; fields: PageField[] } | Exclude<CliResult<'fields'>, { ok: true }>;
+export type FieldsAnswer = { ok: true; route: string; fields: PageField[]; status?: number } | Exclude<CliResult<'fields'>, { ok: true }>;
 /** A field in a `fields` reply, with the id `edit text --field` takes. */
-export type ListedField = ContentField & { id: string };
+export type ListedField = ContentField & { id: string; /** The HTTP status of the error page this field is on (a missing route's 404): not a field of the site, and no edit takes its id. */ errorPage?: number };
 /** The last `fields` listing of a project. */
-interface FieldListing { route: string; at: number; fields: ListedField[] }
+interface FieldListing { route: string; at: number; fields: ListedField[]; /** The page's HTTP error status (400 and up), when it was one. */ status: number | null }
 
 /** new: what to scaffold (main.ts createNewProject). */
 export interface NewSiteRequest { name: string; template: Template; dir: string | null; github: boolean }
@@ -546,7 +546,8 @@ export type NewReply = Omit<OpenedReply, 'github'> & NewProjectExtras;
 /** new, when the project was created but didn't open: the error still says what was created. */
 export type NewOpenFailure = ErrorReply & NewProjectExtras;
 /** fields: the page's fields with their ids (the last listing, which `edit text --field` reads). */
-export type FieldsReply = OkReply<{ repoDir: string; route: string; fields: ListedField[] }>;
+/** status: the page answered with an HTTP error, and missing: it is a missing route (404 or 410), so these fields (ids e1, e2…) are the error page's own. */
+export type FieldsReply = OkReply<{ repoDir: string; route: string; fields: ListedField[]; status?: number; missing?: true }>;
 /** tokens, from the app or (the app closed) straight from tokens.indexTokens. */
 export type TokensReply = OkReply<{ repoDir: string } & Omit<TokenIndex, 'ok'>>;
 /** comments pull: how the Vercel threads changed .radial/comments.json. */
@@ -794,6 +795,7 @@ function start({ socketPath, api, log = () => {} }: StartOptions): ControlServer
     if (api.info().browser === false) return noBrowser(kind === 'image' ? 'field-image' : 'field-text', dir); // no browser, no listing to read ids from
     const c = lastFields.get(dir);
     if (!c) return err('bad-request', `Run \`radial fields ${dir}\` first; field ids come from that listing.`);
+    if (c.status) return err('bad-request', `The last listing, ${c.route}, was HTTP ${c.status}: ${missingPage(c.status) ? 'a page that doesn\'t exist on the site' : 'an error page'}. Its fields are the error page's, so no edit goes by ${id}. Run \`radial fields\` on a page that exists.`);
     const f = c.fields.find((x) => x.id === id);
     if (!f) return err('not-found', `No field ${id} in the last listing of ${c.route} (${c.fields.length} fields). Run \`radial fields\` again.`);
     if (kind && f.kind !== kind) return err('bad-request', `${id} is ${f.kind === 'image' ? 'an image' : f.kind === 'animated' ? 'an animated block' : 'text'}, not ${kind === 'image' ? 'an image' : 'text'}.`);
@@ -871,9 +873,11 @@ function start({ socketPath, api, log = () => {} }: StartOptions): ControlServer
       if (!api.isOpen(r.dir)) return err('not-open', `${r.dir} is not open in Radial. Run \`radial open ${r.dir}\` first.`, { repoDir: r.dir });
       const res = await api.fields(r.dir, p.route || null);
       if (!res || !res.ok) return res && res.code ? res : err('error', (res && res.error) || 'Could not read the page.');
-      const fields = (res.fields || []).map(({ thumb, ...f }, i) => ({ id: 'f' + (i + 1), ...f }));
-      lastFields.set(r.dir, { route: res.route || '/', at: Date.now(), fields });
-      return { ok: true, repoDir: r.dir, route: res.route || '/', fields };
+      // A page that answered with an error (a missing route's custom 404) lists what it shows, labeled and with ids that edit nothing; the listing replaces the last one, so an older page's ids can't be mistaken for these.
+      const status = typeof res.status === 'number' && res.status >= 400 ? res.status : null;
+      const fields: ListedField[] = (res.fields || []).map(({ thumb, ...f }, i) => status ? { id: 'e' + (i + 1), errorPage: status, ...f } : { id: 'f' + (i + 1), ...f });
+      lastFields.set(r.dir, { route: res.route || '/', at: Date.now(), fields, status });
+      return { ok: true, repoDir: r.dir, route: res.route || '/', fields, ...(status ? { status, ...(missingPage(status) ? { missing: true as const } : {}) } : {}) };
     },
     async editText(p, ctx) {
       const r = await target(p, ctx); if (!r.ok) return r;

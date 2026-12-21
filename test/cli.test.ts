@@ -334,6 +334,27 @@ test('edit image says the source already uses the image instead of printing unde
   });
 });
 
+test('fields and shot of a route that answers with an HTTP error say so in text and JSON; a page that loaded prints as it did', async () => {
+  const h1 = (text: string) => ({ kind: 'text' as const, selector: 'h1', tag: 'h1', role: 'Heading', text, path: [{ tag: 'h1', nth: 0, cnt: 1 }] });
+  await withServer({
+    fields: async (d, route) => route === '/nope' ? { ok: true, route: '/nope', status: 404, fields: [h1('Page not found')] } : { ok: true, route: route || '/', fields: [h1('Welcome')] },
+    shot: async (d, route) => ({ ok: true, path: '/data/shots/site-nope.png', scale: 2, route: route || '/', ...(route === '/nope' ? { status: 404 } : {}) }),
+  }, async (sock) => {
+    const gone = io({ RADIAL_CLI_SOCK: sock }); assert.equal(await cli.main(['fields', '/open/site', '/nope'], gone), 0);
+    assert.equal(gone.out(), '/nope: HTTP 404, no such route on this site. 1 field below is the error page\'s own (ids start with e): nothing here can be edited by id, and it isn\'t the site\'s content.\ne1    Heading    h1      "Page not found"\n');
+    const json = io({ RADIAL_CLI_SOCK: sock }); assert.equal(await cli.main(['fields', '/open/site', '/nope', '--json'], json), 0);
+    const j = JSON.parse(json.out()) as { route: string; status: number; missing: boolean; fields: { id: string; errorPage: number }[] };
+    assert.deepEqual([j.route, j.status, j.missing, j.fields[0].id, j.fields[0].errorPage], ['/nope', 404, true, 'e1', 404]);
+    const good = io({ RADIAL_CLI_SOCK: sock }); assert.equal(await cli.main(['fields', '/open/site', '/'], good), 0);
+    assert.equal(good.out(), '/: 1 field\nf1    Heading    h1      "Welcome"\n');
+    const shot = io({ RADIAL_CLI_SOCK: sock }); assert.equal(await cli.main(['shot', '/open/site', '/nope'], shot), 0);
+    assert.equal(shot.out(), '/data/shots/site-nope.png\n', 'stdout stays the path');
+    assert.equal(shot.err(), 'radial: /nope answered HTTP 404: that route doesn\'t exist on the site, and this is its error page.\n');
+    const fine = io({ RADIAL_CLI_SOCK: sock }); assert.equal(await cli.main(['shot', '/open/site'], fine), 0);
+    assert.equal(fine.err(), '');
+  });
+});
+
 test('pages prints the reason when discovery is empty', async () => {
   await withServer({ pages: async () => ({ pages: [], framework: 'vite', router: null, source: 'fallback', reason: 'unsupported-router' }) }, async (sock) => {
     const t = io({ RADIAL_CLI_SOCK: sock }); assert.equal(await cli.main(['pages', '/open/site'], t), 0);

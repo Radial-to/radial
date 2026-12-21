@@ -63,7 +63,19 @@ Agent sessions run in terminals that need node-pty, a native module. The package
 
 To install without root, give npm a folder of your own for global packages first: `npm config set prefix ~/.npm-global`, then add `~/.npm-global/bin` to your PATH.
 
-Screenshots, page fields and migration compares need a browser. `radial browser install` downloads Chrome Headless Shell. On Linux it also needs some system libraries: as root it installs them, and otherwise it prints the line to run.
+Screenshots, page fields and migration compares need a browser. `radial browser install` downloads Chrome Headless Shell, then starts it once and closes it, so a browser that can't run says why right there.
+
+On Linux the browser needs some system libraries. As root, `radial browser install` installs them. Anyone else gets the libraries that are actually missing by name, and the command an admin runs, with the package names of that distro: on Ubuntu 24.04 and Debian 13 several carry a `t64` suffix (`libasound2t64`, `libatk1.0-0t64`, `libglib2.0-0t64`…). In a container, run that command as root in the image build, before the `USER` line. Radial never changes system packages by itself, and a browser that fails to start later (`radial fields`, `radial shot`, MCP) gives the same libraries and the same command. Where Radial has no package names for the distro, it lists the libraries and leaves the packages to you. A machine with no font at all starts the browser but gives inline text no width, so `radial fields` quietly leaves out links inside paragraphs: `radial browser install` and `radial doctor` say so, with the package to add (`fonts-liberation` on Debian and Ubuntu).
+
+Radial picks the browser the same way for `radial doctor`, `radial fields`, `radial shot` and MCP:
+
+1. `RADIAL_BROWSER_PATH`, when it's set: the full path of a Chrome or Chromium executable. Only that one is tried, and a path that doesn't exist, isn't a file or isn't executable is an error, not a reason to use another browser. Set it for the process that runs the browser, `radial serve`.
+2. The browser `radial browser install` downloaded.
+3. A Chrome or Chromium already on the machine, when the downloaded one is missing or won't start: `/usr/bin/google-chrome-stable`, `/usr/bin/google-chrome`, `/opt/google/chrome/chrome`, `/usr/bin/chromium`, `/usr/lib/chromium/chromium`, `/usr/bin/chromium-browser` or `/usr/lib/chromium-browser/chromium-browser` on Linux, and Chrome's or Chromium's app in `/Applications` on a Mac. Only a regular executable that root or the current user owns, and that nobody else can write to, counts. Radial looks nowhere else: not on `PATH`, and never in a project.
+
+A browser counts when it starts and closes, not when its file exists. `radial doctor` starts the one Radial would use and says which executable it was and where it came from (the variable, the download, or the system), and when the first choice failed, why. Chrome runs with its sandbox where the machine allows it, and `radial doctor` says when it doesn't.
+
+A route the site doesn't have usually answers with a custom 404 page, which has text and links of its own. When the page's HTTP status is 404 or 410, `radial fields` and the MCP tool `list_fields` say so, naming the route and the status (`--json` has `route`, `status` and `missing`), and label what they list as the error page's own: its ids start with `e`, each field carries `errorPage`, and no edit takes them. The listing also replaces the last one, so an id from an earlier page can't be used by mistake. List a route that exists to edit its fields. `radial shot` reports the status in its JSON, and on stderr in text. Only the page's own document counts: an image or script that fails with a 404 doesn't make the page a missing one.
 
 ### Docker
 

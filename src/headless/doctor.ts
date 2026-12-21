@@ -18,13 +18,19 @@ import { spawnSync } from 'child_process';
 import * as browser from './browser';
 import * as nodePty from './nodePty';
 import * as dataDirs from '../main/dataDirs';
-import { sandboxFailure, sandboxFile } from './browser';
+import { sandboxFile } from './browser';
 import type { SandboxRecord } from './browser';
 import type { PtyStatus } from './nodePty';
 import type { CliIo, Flags } from '../main/cli';
 
 /** One check: whether it passed, whether serve needs it to run at all, what was found, and what to run when it's missing (label: the word printed when it didn't pass, missing unless it says). */
-export interface Check { name: string; ok: boolean; required: boolean; detail: string; fix?: string; label?: string }
+export interface Check {
+  name: string; ok: boolean; required: boolean; detail: string; fix?: string; label?: string;
+  /** The browser check, when a browser started: the executable doctor started and closed, and where it came from. */
+  executable?: string; source?: browser.BrowserSource;
+  /** The libraries the browser links that this machine lacks, and the distro's packages for them. */
+  missing?: string[]; packages?: string[];
+}
 
 /** The oldest Node Radial runs on (package.json engines). */
 const MIN_NODE: [number, number] = [22, 18];
@@ -36,8 +42,8 @@ export interface DoctorDeps {
   which(name: string): string | null;
   /** `git --version`'s answer, or null when git doesn't run. */
   gitVersion(): string | null;
-  /** Starts the browser with its sandbox and closes it: whether it could, and why not; null when it didn't start for another reason. */
-  trySandbox(): Promise<{ sandbox: boolean; reason: string | null } | null>;
+  /** Starts the browser radial would use, as radial serve does, and closes it (browser.probe). */
+  probeBrowser(): Promise<browser.Probe>;
   /** Whether node-pty loads here, and which binary (nodePty.status). */
   pty(): PtyStatus;
   /** A file's text, or null when it can't be read. */
@@ -65,12 +71,7 @@ export const deps: DoctorDeps = {
     const r = spawnSync('git', ['--version'], { encoding: 'utf8' });
     return r.status === 0 ? String(r.stdout).trim().replace(/^git version /, '') : null;
   },
-  async trySandbox() {
-    let pw: typeof import('playwright-core');
-    try { pw = require('playwright-core') as typeof import('playwright-core'); } catch { return null; }
-    try { const b = await pw.chromium.launch({ headless: true, chromiumSandbox: true, timeout: 30000 }); await b.close(); return { sandbox: true, reason: null }; }
-    catch (e) { const reason = sandboxFailure(String((e as Error)?.message || e)); return reason ? { sandbox: false, reason } : null; }
-  },
+  probeBrowser: () => browser.probe(),
   pty: () => nodePty.status(),
   readFile(file) { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } },
   size(file) { try { return fs.statSync(file).size; } catch { return null; } },
@@ -89,11 +90,11 @@ export const deps: DoctorDeps = {
 /** Whether a process is still there. */
 function alive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } }
 
-/** The sandbox check: the mode a running serve's browser is in (browser.json), else what starting the browser now shows. */
-async function sandboxCheck(dataDir: string): Promise<Check | null> {
+/** The sandbox check: the mode a running serve's browser is in (browser.json), else what the launch test just showed. */
+function sandboxCheck(dataDir: string, probed: { sandbox: boolean; reason: string | null } | null): Check | null {
   let found: { sandbox: boolean; reason: string | null } | null = null, running = false;
   try { const rec = JSON.parse(fs.readFileSync(sandboxFile(dataDir), 'utf8')) as SandboxRecord; if (rec && typeof rec.sandbox === 'boolean' && alive(rec.pid)) { found = rec; running = true; } } catch {}
-  if (!found) found = await deps.trySandbox();
+  if (!found) found = probed;
   if (!found) return null; // the browser didn't start, for a reason the browser and libraries checks cover
   const whose = running ? 'radial serve\'s browser runs' : 'The browser runs';
   if (found.sandbox) return { name: 'sandbox', ok: true, required: false, detail: `${whose} with Chrome's sandbox.` };
@@ -183,6 +184,34 @@ function agentChecks(): Check[] {
   return out;
 }
 
+/**
+ * The browser: doctor starts the one radial would use (RADIAL_BROWSER_PATH,
+ * else the managed browser, else a system Chrome or Chromium; browser.ts) and
+ * closes it, and says which executable that was, where it came from, and, when
+ * the first choice didn't start, why. Then, on Linux, whether every library it
+ * links is here, and whether it runs with Chrome's sandbox.
+ */
+async function browserChecks(dataDir: string): Promise<Check[]> {
+  const info = browser.browserInfo(), pick = browser.candidates();
+  if (!pick.problem && !pick.list.length) {
+    return [info.playwright ? { name: 'browser', ok: false, required: false, detail: `Not installed, and no Chrome or Chromium found at the usual system paths. Screenshots, page fields and migration compares need ${info.name} ${info.version} or a browser named in ${browser.BROWSER_ENV}.`, fix: 'radial browser install' } : { name: 'browser', ok: false, required: false, detail: browser.noPlaywright() }];
+  }
+  const r = await deps.probeBrowser();
+  if (!r.ok) {
+    // Missing libraries are the libraries check's to list (and to carry the fix); the browser line names the executable and says why it didn't start.
+    const out: Check[] = [{ name: 'browser', ok: false, required: false, detail: r.missing && r.missing.length && r.attempts.length === 1 ? `${r.attempts[0].executable} can't start: ${r.missing.length} system ${r.missing.length === 1 ? 'library it links is' : 'libraries it links are'} missing (below).` : r.error, ...(r.fix && !r.missing ? { fix: r.fix } : {}) }];
+    if (r.missing && r.missing.length) out.push({ name: 'libraries', ok: false, required: false, detail: `Missing: ${r.missing.join(', ')}${r.packages && r.packages.length ? ` (packages ${r.packages.join(', ')})` : ''}. Adding them needs an admin, or root in a container build.`, ...(r.fix ? { fix: r.fix } : {}), missing: r.missing, ...(r.packages ? { packages: r.packages } : {}) });
+    return out;
+  }
+  const skipped = r.attempts.filter((a) => !a.ok);
+  const out: Check[] = [{ name: 'browser', ok: true, required: false, detail: `${browser.describe(r.candidate)} version ${r.version} started and closed.${skipped.length ? ` Used instead of: ${skipped.map((a) => a.error).join(' ')}` : ''}`, executable: r.candidate.executable, source: r.candidate.source }];
+  if (browser.deps.platform === 'linux') out.push({ name: 'libraries', ok: true, required: false, detail: 'Everything the browser links is installed.' });
+  if (browser.fontsMissing()) out.push({ name: 'fonts', ok: false, required: false, detail: browser.FONTS_MISSING, fix: browser.fontsFix() });
+  const sandbox = sandboxCheck(dataDir, { sandbox: r.sandbox, reason: r.reason });
+  if (sandbox) out.push(sandbox);
+  return out;
+}
+
 /** Every check, in the order doctor prints them; dataDir is radial serve's, where a running one notes its browser's sandbox. */
 export async function checks(dataDir: string = dataDirs.headlessDataDir()): Promise<Check[]> {
   const out: Check[] = [];
@@ -198,20 +227,7 @@ export async function checks(dataDir: string = dataDirs.headlessDataDir()): Prom
   out.push({ name: 'lsof', ok: !!lsof, required: false, detail: lsof || 'Not found. A dev server you started yourself isn\'t picked up as the preview.', ...(lsof ? {} : { fix: installHint('lsof', 'lsof') }) });
   if (browser.deps.platform === 'linux') { const inotify = inotifyCheck(); if (inotify) out.push(inotify); }
   out.push(...agentChecks());
-  const info = browser.browserInfo();
-  if (!info.playwright) out.push({ name: 'browser', ok: false, required: false, detail: browser.noPlaywright() });
-  else if (!info.installed) out.push({ name: 'browser', ok: false, required: false, detail: `Not installed. Screenshots, page fields and migration compares need ${info.name} ${info.version}.`, fix: 'radial browser install' });
-  else {
-    out.push({ name: 'browser', ok: true, required: false, detail: `${info.name} ${info.version}: ${info.executable}` });
-    if (browser.deps.platform === 'linux') {
-      const missing = await browser.missingLibraries();
-      if (!missing) out.push({ name: 'libraries', ok: true, required: false, detail: `Couldn't check the system libraries the browser needs (apt can't simulate here). If it doesn't start: ${browser.depsCommand()}` });
-      else if (missing.length) out.push({ name: 'libraries', ok: false, required: false, detail: `The browser needs ${missing.length} system ${missing.length === 1 ? 'package' : 'packages'} (libraries and fonts) this machine doesn't have.`, fix: browser.aptLine(missing) });
-      else out.push({ name: 'libraries', ok: true, required: false, detail: 'Everything the browser needs is installed.' });
-    }
-    const sandbox = await sandboxCheck(dataDir);
-    if (sandbox) out.push(sandbox);
-  }
+  out.push(...await browserChecks(dataDir));
   return out;
 }
 
@@ -232,4 +248,4 @@ export async function command(_positional: string[], flags: Flags, io: Pick<CliI
   return ok ? 0 : 1;
 }
 /** How the summary line names a check. */
-const NAMES: Partial<Record<string, string>> = { node: `Node ${MIN_NODE.join('.')} or newer`, inotify: 'more file watches', claude: 'a signed-in Claude Code', codex: 'a signed-in Codex', browser: 'the browser', libraries: 'the browser\'s libraries', sandbox: 'the browser\'s sandbox' };
+const NAMES: Partial<Record<string, string>> = { node: `Node ${MIN_NODE.join('.')} or newer`, inotify: 'more file watches', claude: 'a signed-in Claude Code', codex: 'a signed-in Codex', browser: 'the browser', libraries: 'the browser\'s libraries', fonts: 'a font', sandbox: 'the browser\'s sandbox' };

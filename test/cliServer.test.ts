@@ -382,6 +382,37 @@ test('reload and restart resolve the project and pass the api result through', a
   });
 });
 
+test('a route that answers with an HTTP error lists its fields as the error page’s: the status and route said, ids that edit nothing, and the listing replaces the last good one', async () => {
+  const calls: string[] = [];
+  const page = (route: string) => ({ kind: 'text' as const, selector: 'h1', tag: 'h1', role: 'Heading', text: route === '/missing' ? 'Page not found' : 'Welcome home', path: [{ tag: 'h1', nth: 0, cnt: 1 }] });
+  await withServer({
+    fields: async (dir, route) => ({ ok: true, route: route || '/', fields: [page(route || '/')], ...(route === '/missing' ? { status: 404 } : route === '/boom' ? { status: 500 } : {}) }),
+    editText: async (dir, a) => { calls.push(`${a.route}:${a.find}`); return { ok: true, relFile: 'index.html', line: 3 }; },
+  }, async ({ c }) => {
+    c.send({ op: 'fields', reqId: 'g', target: '/open/site', route: '/' }); const good = await c.reply('g');
+    assert.deepEqual([good.ok, good.fields!.map((f) => f.id), 'status' in good, 'missing' in good], [true, ['f1'], false, false], 'a normal page’s reply carries nothing new');
+    c.send({ op: 'fields', reqId: 'm', target: '/open/site', route: '/missing' }); const gone = await c.reply('m');
+    assert.deepEqual([gone.ok, gone.route, gone.status, gone.missing], [true, '/missing', 404, true]);
+    assert.deepEqual(gone.fields!.map((f) => [f.id, f.errorPage]), [['e1', 404]], 'labeled as the error page’s, with an id no edit takes');
+    // The older listing's f1 must not answer for this page, and the error page's own id is refused.
+    c.send({ op: 'editText', reqId: 'x1', target: '/open/site', field: 'f1', to: 'Hi' }); const stale = await c.reply('x1');
+    assert.equal(stale.code, 'bad-request'); assert.match(stale.error!, /^The last listing, \/missing, was HTTP 404: a page that doesn't exist on the site\. Its fields are the error page's, so no edit goes by f1\./);
+    c.send({ op: 'editText', reqId: 'x2', target: '/open/site', field: 'e1', to: 'Hi' }); assert.match((await c.reply('x2')).error!, /no edit goes by e1/);
+    c.send({ op: 'editImage', reqId: 'x3', target: '/open/site', field: 'e1', file: '/tmp/new.png' }); assert.equal((await c.reply('x3')).code, 'bad-request');
+    assert.deepEqual(calls, [], 'nothing was edited');
+    // Another HTTP error is an error page, not a missing route.
+    c.send({ op: 'fields', reqId: 'b', target: '/open/site', route: '/boom' }); const boom = await c.reply('b');
+    assert.deepEqual([boom.status, boom.missing, boom.fields![0].id], [500, undefined, 'e1']);
+    c.send({ op: 'editText', reqId: 'x4', target: '/open/site', field: 'e1', to: 'Hi' }); assert.match((await c.reply('x4')).error!, /an error page\. Its fields/);
+    // A good route afterwards is a normal listing again, and edits through it as before; --find edits are not touched by any of this.
+    c.send({ op: 'fields', reqId: 'g2', target: '/open/site', route: '/' }); assert.deepEqual((await c.reply('g2')).fields!.map((f) => f.id), ['f1']);
+    c.send({ op: 'editText', reqId: 'x5', target: '/open/site', field: 'f1', to: 'Hi' }); assert.equal((await c.reply('x5')).ok, true);
+    c.send({ op: 'fields', reqId: 'm2', target: '/open/site', route: '/missing' }); await c.reply('m2');
+    c.send({ op: 'editText', reqId: 'x6', target: '/open/site', find: 'Welcome home', route: '/', to: 'Hello' }); assert.equal((await c.reply('x6')).ok, true, 'by wording and route, with no field, as ever');
+    assert.deepEqual(calls, ['/:Welcome home', '/:Welcome home']);
+  });
+});
+
 test('fields lists the page with ids and caches it; edit text --field and edit image --field resolve through the cache', async () => {
   type ImageCall = ['editImage', ArgsOf<'editImage'>];
   const calls: (['editText', TextEditRequest] | ImageCall)[] = [];

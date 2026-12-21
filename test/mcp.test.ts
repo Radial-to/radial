@@ -377,6 +377,13 @@ test('list_fields renders ids and values as lines a model can act on', () => {
   assert.match(text, /^Route \/: 2 fields/); assert.match(text, /f1  \[Heading\] h1: "Welcome"/); assert.match(text, /f2  \[Image\] img: \/a\.png \(10×5\)/);
 });
 
+test('list_fields says when the route answered with an HTTP error: the route, the status, and that the fields are the error page’s', () => {
+  const missing = mcp.renderResult('fields', { ok: true, route: '/nope', status: 404, missing: true, fields: [{ id: 'e1', errorPage: 404, kind: 'text', role: 'Heading', tag: 'h1', text: 'Page not found' }] });
+  assert.match(missing, /^Route \/nope answered HTTP 404: no such route on this site\. The 1 fields below are the error page's own \(ids start with e\), not the site's content, and no edit_text or swap_image takes them\. Call list_fields on a route that exists\.\ne1  \[Heading\] h1: "Page not found"$/);
+  assert.match(mcp.renderResult('fields', { ok: true, route: '/boom', status: 500, fields: [] }), /^Route \/boom answered HTTP 500: an error page\./);
+  assert.doesNotMatch(mcp.renderResult('fields', { ok: true, route: '/', fields: [] }), /HTTP/, 'a page that loaded reads as it did');
+});
+
 test('list_tokens renders lines with type, modes and uses; set_token reaches the server', async () => {
   const text = mcp.renderResult('tokens', { ok: true, count: 2, files: ['styles.css'], tokens: [{ name: '--brand', value: '#8665f6', type: 'color', modes: [], uses: 3, file: 'styles.css', line: 3 }, { name: '--panel', value: '#1d1d1d', type: 'color', modes: ['default', 'dark'], uses: 0, file: 'styles.css', line: 9 }] });
   assert.match(text, /^2 tokens in 1 files/); assert.match(text, /--brand: #8665f6  \[color; 3 uses; styles\.css:3\]/); assert.match(text, /--panel: #1d1d1d  \[color; modes: default, dark; unused; styles\.css:9\]/);
