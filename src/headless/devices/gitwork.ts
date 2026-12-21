@@ -10,19 +10,33 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export interface GitRun { code: number | null; stdout: Buffer; stderr: string; tooBig?: boolean }
 export interface GitOpts { cwd?: string; env: NodeJS.ProcessEnv; input?: Buffer; timeoutMs?: number; maxOut?: number }
+/** The running job's cancel/deadline signal: every git command it starts is killed (whole process group) when it fires. */
+export const jobSignal = new AsyncLocalStorage<AbortSignal>();
+/** Git commands running now, so a forced exit can kill them without waiting. */
+export const liveGit = new Set<number>();
+export function killGitNow(): void { for (const pid of liveGit) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } liveGit.clear(); }
+
 /** What the job runner calls git through; tests look at what it was given. */
 export const gitDeps = {
   run(args: string[], o: GitOpts): Promise<GitRun> {
     return new Promise((resolve) => {
       const chunks: Buffer[] = []; let size = 0, err = '', tooBig = false, done = false;
       const max = o.maxOut ?? 64 * 1024 * 1024;
-      const child = spawn('git', args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'] });
-      const finish = (r: GitRun) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
-      const timer = setTimeout(() => { child.kill('SIGKILL'); finish({ code: null, stdout: Buffer.concat(chunks), stderr: err || 'git took too long' }); }, o.timeoutMs ?? 10 * 60 * 1000);
-      child.stdout.on('data', (d: Buffer) => { size += d.length; if (size > max) { tooBig = true; child.kill('SIGKILL'); } else chunks.push(d); });
+      const signal = jobSignal.getStore();
+      if (signal && signal.aborted) return resolve({ code: null, stdout: Buffer.alloc(0), stderr: 'stopped' });
+      const child = spawn('git', args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      const pid = child.pid;
+      if (pid) liveGit.add(pid);
+      const killGroup = () => { try { process.kill(-child.pid!, 'SIGKILL'); } catch { child.kill('SIGKILL'); } };
+      const onAbort = () => { killGroup(); finish({ code: null, stdout: Buffer.concat(chunks), stderr: 'stopped' }); };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      const finish = (r: GitRun) => { if (!done) { done = true; clearTimeout(timer); if (pid) liveGit.delete(pid); if (signal) signal.removeEventListener('abort', onAbort); resolve(r); } };
+      const timer = setTimeout(() => { killGroup(); finish({ code: null, stdout: Buffer.concat(chunks), stderr: err || 'git took too long' }); }, o.timeoutMs ?? 10 * 60 * 1000);
+      child.stdout.on('data', (d: Buffer) => { size += d.length; if (size > max) { tooBig = true; killGroup(); } else chunks.push(d); });
       child.stderr.on('data', (d: Buffer) => { if (err.length < 4000) err += d.toString(); });
       child.on('error', (e) => finish({ code: null, stdout: Buffer.alloc(0), stderr: e.message }));
       child.on('close', (code) => finish({ code, stdout: Buffer.concat(chunks), stderr: err, tooBig }));

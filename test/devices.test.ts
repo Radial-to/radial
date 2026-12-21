@@ -10,7 +10,7 @@ import * as devices from '../src/headless/devices';
 import * as agents from '../src/headless/devices/agents';
 import * as gitwork from '../src/headless/devices/gitwork';
 import { backoffMs, STOP_MESSAGES } from '../src/headless/devices/client';
-import { CLI_RULES } from '../src/headless/devices/runner';
+import { CLI_RULES, killAllNow } from '../src/headless/devices/runner';
 import { configDir, cacheDir, deviceFile, readDevice, sameHost } from '../src/headless/devices/store';
 import { makeOrigin, startFakeServer, writeFakeAgents } from './support/fakeDevices';
 import type { FakeServer, Msg } from './support/fakeDevices';
@@ -301,7 +301,7 @@ test('a job with Codex: its flags, the instructions in front of the prompt, and 
     { kind: 'text', text: 'Changed the heading.' }]);
   const l = agentLog().find((x) => x.argv.includes('exec'))!;
   const a = l.argv as string[];
-  assert.deepEqual(a.slice(0, 8), ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '--ephemeral', '--skip-git-repo-check']);
+  assert.deepEqual(a.slice(0, 12), ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', '--ephemeral', '--skip-git-repo-check']);
   assert.ok(a.includes('--ignore-rules') && a[a.indexOf('-C') + 1] === l.cwd && a[a.indexOf('-m') + 1] === 'gpt-x' && a[a.length - 1] === '-');
   assert.ok(l.prompt.startsWith(`Be brief.\n\n${CLI_RULES}\n\n`) && l.prompt.includes('Change the heading.'), 'instructions come before the prompt');
   assert.match(rig.server.patches[0].body.toString(), /deleted file mode/);
@@ -739,4 +739,122 @@ test('limits: a server that closes every connection at once does not make the CL
   const t = rig.server.connectTimes;
   assert.ok(t.length >= 3 && t.length <= 8, `${t.length} connects in 1.5 s`);
   for (let i = 2; i < t.length; i++) assert.ok(t[i] - t[i - 1] >= 90, `gap ${i}: ${t[i] - t[i - 1]} ms`); // 50, 100, 200, 400 …
+});
+
+test('RADIAL_URL gets the same check as --url: a plain-http address that is not this computer is refused before any request', async () => {
+  await setup();
+  let requests = 0;
+  devices.deps.fetch = (async () => { requests++; return new Response('{}'); }) as typeof fetch;
+  for (const bad of ['http://example.com', 'ftp://example.com', 'not a url']) {
+    rig.env.RADIAL_URL = bad;
+    assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], {}, rig.io), 2, bad);
+  }
+  assert.match(rig.err.join(''), /RADIAL_URL must be an https address/);
+  assert.equal(requests, 0, 'the code was never posted');
+  assert.equal(devices.chosenBase({}, { RADIAL_URL: 'http://127.0.0.1:8123/' }), 'http://127.0.0.1:8123');
+  assert.equal(devices.chosenBase({}, { RADIAL_URL: 'https://staging.example.com/' }), 'https://staging.example.com');
+  assert.throws(() => devices.chosenBase({}, { RADIAL_URL: 'http://example.com' }), /RADIAL_URL must be an https address/);
+});
+
+test('closing the terminal (SIGHUP) stops like SIGTERM, and a forced exit kills the agent’s whole group and removes the job folder at once', async () => {
+  const seen: string[] = [];
+  const handlers = new Map<string, number>();
+  for (const sig of ['SIGHUP', 'SIGTERM', 'SIGINT']) handlers.set(sig, process.listenerCount(sig as NodeJS.Signals));
+  let hits = 0; const off = realDeps.onInterrupt(() => { hits++; seen.push('x'); });
+  process.emit('SIGHUP' as never); assert.equal(hits, 1);
+  process.emit('SIGTERM' as never); assert.equal(hits, 2);
+  off();
+  for (const [sig, n] of handlers) assert.equal(process.listenerCount(sig as NodeJS.Signals), n, `${sig} handler removed`);
+
+  await setup(); await paired();
+  process.env.FAKE_SCENARIO = 'hang'; process.env.FAKE_PIDFILE = path.join(rig.dir, 'forced.pid');
+  const exits: number[] = [];
+  devices.deps.exit = ((code: number) => { exits.push(code); }) as never;
+  const run = await started();
+  rig.server.send(job());
+  await rig.server.waitFor((m) => m.type === 'step');
+  await new Promise<void>((r) => { const iv = setInterval(() => { if (fs.existsSync(process.env.FAKE_PIDFILE!)) { clearInterval(iv); r(); } }, 20); });
+  const pid = Number(fs.readFileSync(process.env.FAKE_PIDFILE!, 'utf8'));
+  assert.equal(jobsLeft().length, 1);
+  rig.interrupt(); rig.interrupt(); // the second one is forced
+  assert.deepEqual(exits, [130]);
+  // Nothing waited: by the time the call returned the group was gone and the folder removed.
+  assert.deepEqual(jobsLeft(), []);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.throws(() => process.kill(pid, 0), /ESRCH/);
+  await run.done;
+  killAllNow();
+});
+
+test('the Claude Code version floor: an older Claude Code ends the job with one plain sentence, runs nothing and starts no checkout', async () => {
+  await setup(); await paired();
+  process.env.FAKE_CLAUDE_VERSION = rig.env.FAKE_CLAUDE_VERSION = '2.1.200 (Claude Code)';
+  const run = await started();
+  rig.server.send(job());
+  const r = await result();
+  assert.equal(r.type, 'error'); assert.equal(r.code, 'agent_failed');
+  assert.match(r.message, /Claude Code 2\.1\.257 or newer is needed/);
+  assert.deepEqual(agentLog().filter((l) => l.argv && l.argv.includes('-p')), []);
+  assert.equal(rig.gitCalls.length, 0, 'no repository was fetched');
+  assert.deepEqual(jobsLeft(), []);
+  await run.stop();
+});
+
+test('the job deadline is at most 900 s whatever Radial asks, and it covers the git fetch: a hung fetch ends the job with timeout', async () => {
+  await setup(); await paired();
+  const delays: number[] = [];
+  const realSet = globalThis.setTimeout;
+  (globalThis as any).setTimeout = ((fn: any, ms?: number, ...rest: any[]) => { if (typeof ms === 'number' && ms >= 800_000) delays.push(ms); return realSet(fn, ms, ...rest); }) as typeof setTimeout;
+  const run = await started();
+  try {
+    gitwork.gitDeps.run = (args, o) => args.includes('fetch') ? new Promise((resolve) => { const sig = gitwork.jobSignal.getStore()!; const stop = () => resolve({ code: null, stdout: Buffer.alloc(0), stderr: 'stopped' }); if (sig.aborted) stop(); else sig.addEventListener('abort', stop); }) : realGit(args, o);
+    rig.server.send(job({ limits: { maxTurns: 40, timeoutSec: 99999 } }));
+    await rig.server.waitFor((m) => m.type === 'ack');
+    assert.ok(delays.includes(900_000) && !delays.some((d) => d > 900_000), JSON.stringify(delays));
+    rig.server.send({ type: 'cancel', jobId: 'job_1', reason: 'stopped' });
+    const r = await result();
+    assert.equal(r.outcome, 'stopped');
+  } finally { globalThis.setTimeout = realSet; }
+  gitwork.gitDeps.run = realGit;
+  rig.server.send(job({ jobId: 'job_2', limits: { maxTurns: 40, timeoutSec: 1 }, patchUrl: `${rig.server.url}/api/devices/jobs/job_2/patch` }));
+  gitwork.gitDeps.run = (args, o) => args.includes('fetch') ? new Promise((resolve) => { const sig = gitwork.jobSignal.getStore()!; const stop = () => resolve({ code: null, stdout: Buffer.alloc(0), stderr: 'stopped' }); if (sig.aborted) stop(); else sig.addEventListener('abort', stop); }) : realGit(args, o);
+  const t0 = Date.now();
+  const r2 = await result('job_2');
+  assert.deepEqual([r2.type, r2.code], ['error', 'timeout']);
+  assert.ok(Date.now() - t0 < 4000);
+  assert.deepEqual(jobsLeft(), []);
+  await run.stop();
+});
+
+test('cancel and the deadline kill a running git command’s whole process group instead of waiting for it', async () => {
+  const ac = new AbortController();
+  const t0 = Date.now();
+  const p = gitwork.jobSignal.run(ac.signal, () => realGit(['-c', 'alias.hang=!sleep 31337', 'hang'], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }));
+  await new Promise((r) => setTimeout(r, 300));
+  const alive = () => { try { return execFileSync('pgrep', ['-f', 'sleep 31337'], { encoding: 'utf8' }).trim().length > 0; } catch { return false; } };
+  assert.ok(alive(), 'the git command is running');
+  ac.abort();
+  const r = await p;
+  assert.equal(r.code, null);
+  assert.ok(Date.now() - t0 < 3000);
+  await new Promise((r2) => setTimeout(r2, 100));
+  assert.equal(alive(), false, 'and its child went with it');
+  // Already cancelled: nothing is started at all.
+  assert.equal((await gitwork.jobSignal.run(ac.signal, () => realGit(['--version'], { env: process.env }))).code, null);
+});
+
+test('a job that already ran is not run again once its result went out; the repeat gets one plain line and no ack', async () => {
+  await setup(); await paired();
+  const run = await started();
+  rig.server.send(job());
+  await result();
+  await new Promise((r) => setTimeout(r, 100));
+  const acks = () => rig.server.received.filter((m) => m.type === 'ack' && m.jobId === 'job_1').length;
+  assert.equal(acks(), 1);
+  rig.server.send(job());
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(acks(), 1, 'no second ack');
+  assert.equal(rig.server.received.filter((m) => m.type === 'result').length, 1);
+  assert.equal(lines().filter((l) => /already ran here/.test(l)).length, 1, lines().join('|'));
+  await run.stop();
 });

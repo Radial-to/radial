@@ -307,7 +307,7 @@ const COMMANDS: readonly Command[] = [
   { name: 'browser', args: '[install]', lane: 'meta',
     summary: "The browser radial serve does page work with (screenshots, page fields, migration compares): Playwright's Chrome Headless Shell. `radial browser` says which browser radial serve would use (RADIAL_BROWSER_PATH, else the download, else a Chrome or Chromium at the usual system paths); install fetches it, starts it once to prove it runs, and on Linux installs its system libraries as root, or names the missing libraries and the command an admin runs.",
     mcp: null },
-  { name: 'devices pair', op: 'devicesPair', args: '<code> [--name <name>]', lane: 'meta',
+  { name: 'devices pair', op: 'devicesPair', args: '<code> [--name <name>] [--url <address>]', lane: 'meta',
     summary: "Pair this computer with Radial, once, with the code Radial shows. Requests made in Radial can then run here, with the Claude Code or Codex you are already signed in to.",
     mcp: null },
   { name: 'devices start', op: 'devicesStart', args: '', lane: 'meta',

@@ -72,7 +72,7 @@ export class DeviceClient {
     this.t = { ...TIMING, ...(o.timing || {}) };
     this.tokens = this.t.burst;
     this.ended = new Promise((r) => { this.finish = r; });
-    this.runner = new Runner({ w: o.w, device: o.device, agents: () => this.list, send: (m) => this.send(m), log: o.log, fetch: o.fetch, graceMs: o.graceMs });
+    this.runner = new Runner({ w: o.w, device: o.device, agents: () => this.list, send: (m) => this.send(m), log: o.log, fetch: o.fetch, pending: (id) => this.unsent.has(id), graceMs: o.graceMs });
   }
 
   /** Connects and takes jobs until stopped; the exit code: 0 for a stop the person asked for, 1 when Radial ended it. */

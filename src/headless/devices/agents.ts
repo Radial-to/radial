@@ -102,7 +102,7 @@ export function claudeLaunch(j: JobSpec): Launch {
 
 /** Codex: its workspace-write sandbox with the network off, the folder as its root, no session saved, no rules files read. */
 export function codexLaunch(j: JobSpec): Launch {
-  const args = ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '--ephemeral', '--skip-git-repo-check', '--ignore-rules', '-C', j.cwd];
+  const args = ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', '--ephemeral', '--skip-git-repo-check', '--ignore-rules', '-C', j.cwd];
   if (j.model) args.push('-m', j.model);
   args.push('-');
   return { bin: 'codex', args, stdin: j.instructions ? `${j.instructions}\n\n${j.prompt}` : j.prompt };

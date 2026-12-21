@@ -8,6 +8,7 @@ import fs from 'fs';
 import os from 'os';
 import * as agents from './agents';
 import { DeviceClient } from './client';
+import { killAllNow } from './runner';
 import { baseUrl, readDevice, removeDevice, sameHost, where, writeDevice, deviceFile } from './store';
 import type { DeviceFile, Where } from './store';
 import type { CliIo, Flags } from '../../main/cli';
@@ -23,7 +24,8 @@ export const deps = {
   newSocket: undefined as undefined | ((url: string, token: string) => any),
   timing: undefined as undefined | Record<string, number>,
   /** Where Ctrl-C comes from. */
-  onInterrupt: (fn: () => void): (() => void) => { process.on('SIGINT', fn); process.on('SIGTERM', fn); return () => { process.off('SIGINT', fn); process.off('SIGTERM', fn); }; },
+  exit: (code: number): never => process.exit(code),
+  onInterrupt: (fn: () => void): (() => void) => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, fn); return () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.off(s, fn); }; },
 };
 
 export const cliVersion = (): string => { try { return (require('../../../package.json') as { version: string }).version; } catch { return 'unknown'; } };
@@ -42,11 +44,14 @@ export function formatCode(raw: string): string {
 
 /** The Radial address to pair with: --url, else RADIAL_URL, else production. An origin only, https unless it is this machine. */
 export function chosenBase(flags: Flags, env: NodeJS.ProcessEnv): string {
-  if (typeof flags.url !== 'string' || !flags.url) return baseUrl(env);
+  const fromFlag = typeof flags.url === 'string' && flags.url;
+  const raw = fromFlag ? flags.url as string : baseUrl(env);
+  const from = fromFlag ? '--url' : 'RADIAL_URL';
+  if (!fromFlag && raw === baseUrl({})) return raw; // production
   let u: URL;
-  try { u = new URL(flags.url); } catch { throw new Error(`--url takes the address Radial runs at, like https://app.radial.to, not "${flags.url}".`); }
+  try { u = new URL(raw); } catch { throw new Error(`${from} takes the address Radial runs at, like https://app.radial.to, not "${raw}".`); }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
-  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) throw new Error('--url must be an https address (http only for this computer).');
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) throw new Error(`${from} must be an https address (http only for this computer).`);
   return u.origin;
 }
 
@@ -81,23 +86,24 @@ async function start(io: DevIo): Promise<number> {
   const w = deps.where(io.env);
   const device = readDevice(w);
   if (!device) { io.stderr.write('This computer is not paired. Run `radial devices pair <code>` first.\n'); return 1; }
-  if (typeof WebSocket === 'undefined' && !deps.newSocket) { io.stderr.write('radial devices needs Node 22 or newer. Update Node, then run it again.\n'); return 1; }
+  if (typeof WebSocket === 'undefined' && !deps.newSocket) { io.stderr.write('radial devices needs Node 22.18 or newer. Update Node, then run it again.\n'); return 1; }
   const client = new DeviceClient({
     w, device, cliVersion: cliVersion(), name: device.name,
-    log: (line) => io.stdout.write(line + '\n'),
+    log: (line) => { try { io.stdout.write(line + '\n'); } catch { /* the terminal is gone */ } },
     detect: () => deps.detect(io.env),
     timing: deps.timing, newSocket: deps.newSocket, fetch: deps.fetch === undefined ? undefined : deps.fetch,
   });
   let interrupted = 0;
   const off = deps.onInterrupt(() => {
-    if (++interrupted > 1) process.exit(130); // a second Ctrl-C does not wait
+    if (++interrupted > 1) { killAllNow(); deps.exit(130); return; } // a second Ctrl-C does not wait: nothing it started outlives it
     io.stdout.write('Stopping…\n');
     void client.stop();
   });
+  process.on('exit', killAllNow);
   try {
     const code = await client.run();
     return code;
-  } finally { off(); }
+  } finally { off(); process.off('exit', killAllNow); }
 }
 
 async function status(flags: Flags, io: DevIo): Promise<number> {

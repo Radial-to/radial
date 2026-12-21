@@ -6,7 +6,7 @@ What changes in the `radial-cli` npm package, the `radial` command and `radial m
 
 ### Devices
 
-- New `radial devices pair <code>`, `start`, `status` and `remove`: pair this computer once, and requests made in Radial can run here, with the Claude Code or Codex you are already signed in to. Each request runs in a fresh checkout in the CLI's cache folder, with the agent held to that folder, and sends back only the change. Your sign-in never leaves this computer. `devices pair --url <address>` pairs with a non-production Radial. `radial devices` needs Node 22 or newer. The CLI keeps to Radial's message limits (about 100 at once, then 2 a second; close code 4429 reconnects with the usual wait) and waits after an HTTP 429 on connect. See [Run Radial requests on your own computer](devices.md).
+- New `radial devices pair <code>`, `start`, `status` and `remove`: pair this computer once, and requests made in Radial can run here, with the Claude Code or Codex you are already signed in to. Each request runs in a fresh checkout in the CLI's cache folder, with the agent held to that folder, and sends back only the change. Your sign-in never leaves this computer. `devices pair --url <address>` pairs with a non-production Radial. `radial devices` needs Node 22.18 or newer. A request is capped at 15 minutes in all, a running fetch is stopped with it, closing the terminal stops the CLI cleanly, and a forced exit leaves no agent running. The CLI keeps to Radial's message limits (about 100 at once, then 2 a second; close code 4429 reconnects with the usual wait) and waits after an HTTP 429 on connect. See [Run Radial requests on your own computer](devices.md).
 
 ## 1.0.1
 
