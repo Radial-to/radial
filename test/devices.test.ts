@@ -951,3 +951,23 @@ test('a saved or chosen computer name with a right-to-left override prints witho
   assert.equal(await devices.command('devices remove', [], {}, rig.io), 0);
   assert.ok(rig.out.join('').startsWith('Removed Desk top x.'), JSON.stringify(rig.out.join('')));
 });
+
+test('plain(): joiners stay between letters, marks and emoji and go anywhere else; the length cap never cuts a character in half', () => {
+  const { plain } = require('../src/headless/devices/text') as { plain: (v: unknown, n?: number) => string };
+  const persian = 'mi\u200cravam'.replace('mi', '\u0645\u06cc').replace('ravam', '\u0631\u0648\u0645');
+  assert.equal(plain(persian), persian, 'a Persian word keeps its zero-width non-joiner');
+  const technologist = '\u{1F469}\u200d\u{1F4BB}';
+  assert.equal(plain(technologist), technologist, 'an emoji sequence stays whole');
+  const withTone = '\u{1F469}\u{1F3FD}\u200d\u{1F4BB}';
+  assert.equal(plain(withTone), withTone);
+  assert.equal(plain('\u200cabc'), 'abc'); assert.equal(plain('abc\u200d'), 'abc'); assert.equal(plain('\u200d'), '');
+  assert.equal(plain('a \u200c b'), 'a b'); assert.equal(plain('a\u200d b'), 'a b'); assert.equal(plain('a \u200d\u200cb'), 'a b');
+  assert.equal(plain('a\u200b\u200cb'), 'a\u200cb', 'the zero-width space goes; the joiner then sits between two letters, so it stays');
+  assert.equal(plain('x\u202e\u200dy'), 'x\u200dy', 'the bidi control goes; the joiner then sits between letters');
+  assert.equal(plain('\u{1F600}'.repeat(400)).length % 2, 0);
+  const cut = plain('\u{1F600}'.repeat(400), 301);
+  assert.equal(cut, '\u{1F600}'.repeat(150), 'ends on a whole emoji, never half of a pair');
+  const family = '\u{1F469}\u200d\u{1F4BB}';
+  assert.equal(plain(family.repeat(100), 50), family.repeat(Math.floor(50 / family.length)), 'whole sequences only');
+  assert.equal(plain('x'.repeat(1000)).length, 300);
+});
