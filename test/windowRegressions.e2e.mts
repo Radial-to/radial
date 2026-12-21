@@ -53,6 +53,7 @@ declare function tpSave(): void;
 declare function mountPublishingSettings(body: HTMLElement, tab: Tab): void;
 declare const tabs: Tab[];
 declare let activeId: string | null;
+declare function switchTabNow(id: string): Promise<void>;
 declare function buildBranchesBody(): string;
 declare let ctxState: ContextFileState | null;
 declare function openContextFile(tab: Tab, rel: string, name: string, editing?: boolean): Promise<void>;
@@ -834,6 +835,34 @@ test('design panel: an element at scale 0 shows Scale 0 (and opacity 0 shows 0)'
 });
 
 // ── Messages from the preview ───────────────────────────────────────────────
+
+test('image picker: a tab switch invalidates the selection even after returning; blur alone does not', T, async (t) => {
+  const w = await openWindow(t); if (!w) return;
+  const result = await w.page.evaluate(async () => {
+    const a = window.__tab({ pages: [] }), b = window.__tab({ id: 'b', repoDir: '/b', pages: [] });
+    tabs.push(a, b); activeId = a.id; homeActive = false;
+    let finish!: () => void;
+    let reloads = 0;
+    a.webview.reload = () => { reloads++; };
+    a.webview.getURL = () => 'http://localhost:4321/';
+    window.__fake.setActive = async () => ({ ok: true });
+    window.__fake.applyImageEdit = (_dir: string, _src: string, _url: string, current: () => boolean) =>
+      new Promise(resolve => { finish = () => resolve({ ok: false, reason: current() ? 'already-applied' : 'stale-picker' }); });
+    const pick = () => handleWebviewMessage(a, { channel: 'radial:image-click', args: [{ src: '/img/logo.png' }] } as unknown as PreviewIpcMessageEvent);
+    const pending = pick();
+    await switchTabNow(b.id);
+    await switchTabNow(a.id);
+    finish(); await pending;
+    const stale = document.getElementById('toast')!.textContent;
+    const retry = pick();
+    window.dispatchEvent(new Event('blur'));
+    finish(); await retry;
+    return { stale, retry: document.getElementById('toast')!.textContent, reloads };
+  });
+  assert.match(result.stale || '', /Tab or preview changed/);
+  assert.match(result.retry || '', /already matches/);
+  assert.equal(result.reloads, 0);
+});
 
 test('image swap: an image with only a srcset says it can’t be swapped here, before any file is chosen', T, async (t) => {
   const w = await openWindow(t); if (!w) return;

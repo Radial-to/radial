@@ -9,6 +9,8 @@ import fs from 'fs';
 import path from 'path';
 import * as editEngine from '../main/editEngine';
 import * as editInsert from '../main/editInsert';
+import { astroConfigRoot, detectProject, resolveStaticFile } from '../main/devServer';
+import { parseNodes } from '../main/htmlScan';
 import * as tokens from '../main/tokens';
 import * as project from '../main/project';
 import * as projectData from '../main/projectData';
@@ -16,7 +18,8 @@ import type { MetaTag } from '../main/cliSpec';
 import type { HeadTagValue } from '../shared/radialApi';
 import type * as RadialIpc from '../shared/radialApi';
 import type { AnswerTo, ArgTo, LooseUnion } from './types';
-import { recordEdit } from './history';
+import { histories, recordEdit } from './history';
+import type { EditRecord } from '../main/editHistory';
 import { sessions } from './sessions';
 import { browserPage } from './host';
 
@@ -44,33 +47,326 @@ export function pageFileFor(dir: string, route: string | null): string | null {
 // After a write from outside the window: refresh the preview (best effort; the dev server's own reload covers framework sites). No window, no preview to refresh.
 export function nudgePreview(dir: string): void { browserPage()?.reload(dir); }
 
+function httpUrl(value: string | null | undefined): URL | null {
+  if (typeof value !== 'string' || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return /^https?:$/.test(url.protocol) ? url : null;
+}
+
+// Capture object identity before opening the dialog. A restart can reuse both
+// the project directory and the URL, but not the running server handle.
+export function beginImagePicker(repoDir: string, oldSrc: string, documentUrl?: string | null) {
+  const session = sessions.get(repoDir);
+  const handle = session?.handle;
+  const document = httpUrl(documentUrl);
+  if (!session || session.suspended || !handle || handle.stopped || !document ||
+      document.origin !== httpUrl(handle.url)?.origin) return null;
+  const nodePage = session.project.type === 'node'
+    ? nodePickerPage(repoDir, document) : undefined;
+  return (file: string) => {
+    if (sessions.get(repoDir) !== session || session.handle !== handle || session.suspended ||
+        handle.stopped || document.origin !== httpUrl(handle.url)?.origin) return null;
+    if (nodePage !== undefined) {
+      const current = nodePickerPage(repoDir, document);
+      if (!nodePage || !current || current.file !== nodePage.file || current.source !== nodePage.source ||
+          current.root !== nodePage.root) {
+        return unverifiedImage('Cannot verify the original preview page. Refresh and select the image again.');
+      }
+    }
+    return swapImageFile(repoDir, oldSrc, file, { documentUrl });
+  };
+}
+
+function nodePickerPage(repoDir: string, document: URL) {
+  try {
+    const handle = sessions.get(repoDir)?.handle;
+    const app = handle?.project;
+    if (app?.type !== 'node') return null;
+    let root = path.join(repoDir, 'public');
+    if (app.framework === 'astro') {
+      if (!handle?.child || !handle.astroAssetRoot || handle.astroAssetRoot !== astroConfigRoot(repoDir, app)) return null;
+      root = handle.astroAssetRoot;
+    }
+    if (!root || !fs.statSync(root).isDirectory() ||
+        fs.realpathSync(root) !== path.join(fs.realpathSync(repoDir), path.relative(repoDir, root))) return null;
+    const pathname = decodeURIComponent(document.pathname);
+    const rel = project.uniquePageFile(repoDir, app, pathname);
+    if (!rel) return null;
+    if (app.framework === 'astro') {
+      const route = pathname.replace(/\/$/, '');
+      const source = '/' + path.relative(path.join(repoDir, 'src/pages'), path.resolve(repoDir, rel)).split(path.sep).join('/');
+      if (source !== `${route}.astro` && source !== `${route}/index.astro`) return null;
+    }
+    const shadow = path.join(root, pathname);
+    if (fs.statSync(shadow, { throwIfNoEntry: false })?.isFile() ||
+        fs.existsSync(path.join(shadow, 'index.html'))) return null;
+    const file = path.resolve(repoDir, rel);
+    return insideProject(repoDir, file) ? { file, root, source: fs.readFileSync(file, 'utf8') } : null;
+  } catch { return null; }
+}
+
+// A local swap generates a fresh filename on each write. Keep its exact
+// destination for as long as the corresponding undo record is live.
+const localSwaps = new WeakMap<EditRecord, { src: string; copiedTo: string; newSrc: string }>();
+
 // Copy a replacement image into the repo (mirroring the old asset's location)
 // and rewrite the src that pointed at the old file. Shared by the panel's file
 // picker and `radial edit image`.
-export function swapImageFile(repoDir: string, oldSrc: string, chosen: string): RadialIpc.ImageSwapResult {
+export function swapImageFile(repoDir: string, oldSrc: string, chosen: string, picker?: { documentUrl: string | null | undefined }): RadialIpc.ImageSwapResult {
+  // Desktop always supplies the picker context, even if getURL failed. Check
+  // the live session after selection, before a direct match can copy or edit.
+  const preview = sessions.get(repoDir);
+  const handle = preview?.suspended ? null : preview?.handle;
+  const previewUrl = handle && !handle.stopped ? httpUrl(handle.url) : null;
+  const document = httpUrl(picker?.documentUrl);
+  if (picker && (!document || document.origin !== previewUrl?.origin)) {
+    return { ok: false, reason: 'image-destination-unverified', newSrc: '', copiedTo: '',
+      message: 'Cannot verify the preview origin. Reopen the project preview and choose the image again.' };
+  }
   const cleanSrc = (oldSrc || '').split('?')[0].split('#')[0];
+  const local = projectData.isLocal(repoDir);
+  const original = path.basename(cleanSrc);
+  let imageTarget: editEngine.TextEditOptions['imageTarget'];
+  let servedAsset: { absDir: string; refPrefix: string } | undefined;
+  if (local || (document && preview?.project.type === 'node')) {
+    let pageFile: string | undefined;
+    let nodeRoot: string | undefined;
+    if (document && preview?.project.type === 'node') {
+      const page = nodePickerPage(repoDir, document);
+      pageFile = page?.file;
+      nodeRoot = page?.root;
+      if (!pageFile) return unverifiedImage('Cannot identify the page that contains this image.');
+    } else if (document) {
+      const project = preview?.project;
+      const failure = 'Cannot verify the served document. Refresh the preview and select the image again.';
+      if (project?.type !== 'static') return unverifiedImage(failure);
+      try {
+        const page = resolveStaticFile(project.staticRoot, decodeURIComponent(document.pathname));
+        if (page.status !== 200 || !insideProject(repoDir, page.file)) return unverifiedImage(failure);
+        pageFile = page.file;
+      } catch { return unverifiedImage(failure); }
+    }
+    const undo = histories.get(repoDir)?.undo ?? [];
+    for (let i = undo.length - 1; i >= 0; i--) {
+      const edit = undo[i];
+      const prior = localSwaps.get(edit);
+      if (!prior || prior.src !== cleanSrc || (pageFile && edit.file !== pageFile)) continue;
+      if (!pageFile && undo.some(other => other.file !== edit.file && localSwaps.get(other)?.src === cleanSrc)) {
+        return unverifiedImage('Multiple pages used this image. Retry from the intended preview.');
+      }
+      return verifyImageRetry(repoDir, cleanSrc, chosen, prior.newSrc, prior.copiedTo, document, previewUrl, edit);
+    }
+    if (pageFile) {
+      const ref = imageReference(repoDir, cleanSrc, original, document, previewUrl, undefined, pageFile, nodeRoot);
+      if (typeof ref === 'string') return unverifiedImage(ref);
+      if (!ref.target || ref.asset.status !== 200 || path.basename(ref.asset.file) !== original ||
+          !insideProject(repoDir, ref.asset.file)) return unverifiedImage('Cannot verify the original image in the served project.');
+      imageTarget = ref.target;
+      servedAsset = { absDir: path.dirname(ref.asset.file), refPrefix: path.posix.dirname(ref.url.pathname) };
+    }
+  }
   const ext = path.extname(chosen);
   const baseName = path.basename(cleanSrc, path.extname(cleanSrc)) || 'image';
   // The rewrite below changes only the src's file name, so the new file goes where the
   // old one is; only an image that isn't in the site (a CDN's) goes to an asset folder.
-  const assetDirGuess = besideOldAsset(repoDir, cleanSrc) || pickAssetDir(repoDir, cleanSrc);
-  fs.mkdirSync(assetDirGuess.absDir, { recursive: true });
-  const destName = `${baseName}-${projectData.isLocal(repoDir) ? 'edited-' + Date.now() : 'radial'}${ext}`;
+  const assetDirGuess = servedAsset || besideOldAsset(repoDir, cleanSrc) || pickAssetDir(repoDir, cleanSrc);
+  let stamp = Date.now();
+  let destName = `${baseName}-${local ? 'edited-' + stamp : 'radial'}${ext}`;
+  while (local && fs.existsSync(path.join(assetDirGuess.absDir, destName))) destName = `${baseName}-edited-${++stamp}${ext}`;
   const destAbs = path.join(assetDirGuess.absDir, destName);
-  fs.copyFileSync(chosen, destAbs);
-
+  const copiedTo = path.relative(repoDir, destAbs);
   const newSrc = path.posix.join(assetDirGuess.refPrefix, destName);
 
   // Rewrite the src reference in source via the same content-locating engine.
-  const original = path.basename(cleanSrc); // match the filename token, robust across quoting
   const result: LooseUnion<import('../main/editEngine').TextEditOutcome> = editEngine.applyTextEdit(repoDir, {
     originalText: original,
     newText: destName,
     context: { tagName: 'img', attribute: 'src' },
+  }, {
+    imageTarget,
+    beforeWrite() {
+      fs.mkdirSync(assetDirGuess.absDir, { recursive: true });
+      fs.copyFileSync(chosen, destAbs, local ? fs.constants.COPYFILE_EXCL : 0);
+    },
   });
+  if (!result.ok && local && (result.reason === 'already-applied' || result.reason === 'not-found')) {
+    return unverifiedImage('Cannot verify the previous local image swap. Refresh the preview and select the current image.');
+  }
+  if (!result.ok && result.reason === 'already-applied') {
+    return verifyImageRetry(repoDir, cleanSrc, chosen, newSrc, copiedTo, document, previewUrl);
+  }
   recordEdit(repoDir, result);
+  if (local && result.ok) {
+    const edit = histories.get(repoDir)?.undo.at(-1);
+    if (edit && edit.file === result.file && edit.next === result.newContent) {
+      localSwaps.set(edit, { src: cleanSrc, copiedTo, newSrc });
+    }
+  }
 
-  return { ok: result.ok, reason: result.ok ? undefined : result.reason, relFile: result.relFile, line: result.line, candidates: result.candidates, newSrc, copiedTo: path.relative(repoDir, destAbs) };
+  return { ok: result.ok, reason: result.ok ? undefined : result.reason, relFile: result.relFile, line: result.line, candidates: result.candidates, newSrc, copiedTo };
+}
+
+function insideProject(repoDir: string, file: string): boolean {
+  try {
+    const rel = path.relative(repoDir, file);
+    return !rel.startsWith('..' + path.sep) && fs.statSync(file).isFile() &&
+      fs.realpathSync(file) === path.join(fs.realpathSync(repoDir), rel);
+  } catch { return false; }
+}
+
+function unverifiedImage(message: string): RadialIpc.ImageSwapResult {
+  return { ok: false, reason: 'image-destination-unverified', message, newSrc: '', copiedTo: '' };
+}
+
+function verifyImageRetry(repoDir: string, src: string, chosen: string, newSrc: string, copiedTo: string,
+  document: URL | null, previewUrl: URL | null, edit?: EditRecord): RadialIpc.ImageSwapResult {
+  const destName = path.basename(copiedTo);
+  const replacementSrc = src.slice(0, src.lastIndexOf('/') + 1) + destName;
+  const reference = imageReference(repoDir, replacementSrc, destName, document, previewUrl, edit);
+  if (typeof reference === 'string') return unverifiedImage(reference);
+  const { url, relFile, line, asset } = reference;
+  if (edit && asset.status === 200) {
+    try {
+      if (path.relative(repoDir, asset.file) !== copiedTo ||
+          fs.realpathSync(asset.file) !== path.join(fs.realpathSync(repoDir), copiedTo)) {
+        return unverifiedImage('The preview is not serving the original replacement file. Check the image path.');
+      }
+    } catch {
+      return unverifiedImage('Cannot verify the local image path. Check the preview’s serving root.');
+    }
+  }
+  const issue = asset.status === 200 ? replacementIssue(asset.file, chosen)
+    : asset.status === 404 ? 'is missing' : 'cannot be served from this root';
+  if (!issue) return { ok: false, reason: 'already-applied', relFile, line, newSrc, copiedTo };
+  const expectedPath = asset.file ? path.relative(repoDir, asset.file) : url.pathname;
+  return unverifiedImage(`The image references ${replacementSrc}, but ${expectedPath} ${issue}. Restore the intended file before retrying.`);
+}
+
+/** Require one literal image src resolving to the expected URL. A fresh local
+ * picker may only replace the filename inside that exact attribute. */
+function imageReference(repoDir: string, replacementSrc: string, destName: string, document: URL | null, previewUrl: URL | null, edit?: EditRecord, pageFile?: string, nodeRoot?: string): {
+  target?: editEngine.TextEditOptions['imageTarget'];
+  relFile: string; line: number; url: URL; asset: ReturnType<typeof resolveStaticFile>;
+} | string {
+  const unknown = `Cannot verify an image source for ${replacementSrc}. Check the image's current src before retrying.`;
+  const unknownRoot = `Cannot verify the serving root for ${replacementSrc}. Check which file the preview serves before retrying.`;
+  const unknownOrigin = `Cannot verify the preview origin for ${replacementSrc}. Retry with the matching project preview open.`;
+  try {
+    const preview = sessions.get(repoDir);
+    const project = preview?.project || detectProject(repoDir);
+    const anchor = document || previewUrl || new URL('http://localhost/');
+    const expected = new URL(replacementSrc, anchor);
+    if (!/^https?:$/.test(expected.protocol)) return unknown;
+    const origin = anchor.origin;
+    if (expected.origin !== origin || (!previewUrl && hasImageOrigin(replacementSrc, expected))) return unknownOrigin;
+    // A framework's public folder is a candidate for an initial literal edit,
+    // never proof of what its runtime served for an already-applied retry.
+    const directNode = project.type === 'node' && !!pageFile && !!document && !edit;
+    if (project.type !== 'static' && !directNode) return unknownRoot;
+    const root = project.type === 'static' ? project.staticRoot : nodeRoot;
+    if (!root) return unknownRoot;
+    if (directNode) {
+      const hits = editEngine.findOccurrences(repoDir, destName);
+      if (hits.length !== 1 || hits[0].file !== pageFile || !hits[0].exact) return unknown;
+    }
+    const files = pageFile ? [pageFile] : new Set(editEngine.findOccurrences(repoDir, destName).map(({ file }) => file));
+    let target: editEngine.TextEditOptions['imageTarget'];
+    let match: { relFile: string; line: number } | undefined;
+    for (const file of files) {
+      const source = fs.readFileSync(file, 'utf8');
+      const nodes = parseNodes(source).roots;
+      const html = /\.html?$/i.test(file);
+      const routes = directNode ? [document.pathname] : html ? staticDocumentPaths(root, file) : [];
+      if (!routes.length || (document && !routes.includes(document.pathname))) continue;
+      if (edit && document) {
+        const page = resolveStaticFile(root, decodeURIComponent(document.pathname));
+        if (page.status !== 200 || page.file !== file) continue;
+      }
+      // Flatten the tree once, so a <base> anywhere in the document is visible.
+      for (const node of nodes) nodes.push(...node.children);
+      const customBase = nodes.some((node) => node.tag === 'base');
+      for (const node of nodes) {
+        if (node.tag !== 'img' || !node.open.includes(destName)) continue;
+        const src = literalImageSrc(node.open);
+        if (!src || customBase) return unknown;
+        const based = /^(?:\/|https?:)/i.test(src);
+        const bases = based ? [origin] : routes.map((route) => document?.href || new URL(route, origin).href);
+        const actuals = new Set(bases.map((base) => {
+          const url = new URL(src, base);
+          return url.origin + url.pathname;
+        }));
+        if (actuals.size !== 1) return `Cannot verify an image source for ${replacementSrc} without an unambiguous document URL. Retry from the preview at the intended URL.`;
+        if (!actuals.has(expected.origin + expected.pathname)) continue;
+        if (edit && (file !== edit.file || source !== edit.next || edit.prev.includes(destName) ||
+            !src.includes(destName) || source.indexOf(destName) !== source.lastIndexOf(destName))) return unknown;
+        if (!previewUrl && hasImageOrigin(src, expected)) return unknownOrigin;
+        for (let parent = node.parent; parent; parent = parent.parent) {
+          if (/^(?:picture|template|noscript|iframe|xmp|plaintext|noembed|noframes)$/.test(parent.tag)) return unknown;
+        }
+        if (match) return `More than one image source references ${replacementSrc}. Identify the image before retrying.`;
+        if (pageFile) {
+          const literal = src.split(/[?#]/)[0];
+          if (!destName || path.posix.basename(literal) !== destName || node.open.indexOf(src) !== node.open.lastIndexOf(src)) return unknown;
+          target = { file, source, start: node.openStart + node.open.indexOf(src) + literal.length - destName.length };
+        }
+        match = { relFile: path.relative(repoDir, file), line: source.slice(0, node.openStart).split('\n').length };
+      }
+    }
+    if (!match) return unknown;
+    const assetPath = decodeURIComponent(expected.pathname);
+    if (directNode && (!assetPath.startsWith('/') || assetPath.split('/').includes('..'))) return unknownRoot;
+    const asset = resolveStaticFile(root, assetPath);
+    if (directNode && (asset.status !== 200 || asset.file !== path.join(root, assetPath))) return unknownRoot;
+    return { ...match, url: expected, asset, target };
+  } catch {
+    return unknown;
+  }
+}
+
+/** Absolute URLs parse on their own. Network-path references keep their origin under another base. */
+function hasImageOrigin(src: string, resolved: URL): boolean {
+  return URL.canParse(src) || new URL(src, 'http://radial.invalid/').origin === resolved.origin;
+}
+
+/** The built-in static server serves an index at both directory URL spellings. */
+function staticDocumentPaths(root: string, file: string): string[] {
+  const rel = path.relative(root, file);
+  if (!rel || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return [];
+  const direct = '/' + rel.split(path.sep).map(encodeURIComponent).join('/');
+  const directory = direct.slice(0, -'index.html'.length);
+  if (direct.endsWith('/index.html')) return [direct, directory, directory.replace(/\/$/, '') || '/'];
+  if (direct.endsWith('.html') && !fs.existsSync(file.slice(0, -'.html'.length))) return [direct, direct.slice(0, -'.html'.length)];
+  return [direct];
+}
+
+/** Read literal attributes in order so text inside another attribute can't count as src. */
+function literalImageSrc(open: string): string | null {
+  const attributes = open.slice(4, -1).trimEnd();
+  const attribute = /\s+([^\s=/>"'{}`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`{}]+)))?/gy;
+  let src: string | undefined;
+  while (attribute.lastIndex < attributes.length) {
+    if (attributes.slice(attribute.lastIndex).trim() === '/') break;
+    const token = attribute.exec(attributes);
+    if (!token) return null;
+    const name = token[1].toLowerCase();
+    if (/^(?:srcset|v-bind|:src)/.test(name)) return null;
+    if (name === 'src') {
+      if (src !== undefined) return null;
+      src = token[2] ?? token[3] ?? token[4] ?? '';
+    }
+  }
+  return src?.trim() || null;
+}
+
+function replacementIssue(destination: string, chosen: string): string | null {
+  try {
+    const file = fs.lstatSync(destination, { throwIfNoEntry: false });
+    if (!file) return 'is missing';
+    if (!file.isFile()) return 'is not a regular file';
+    return fs.readFileSync(destination).equals(fs.readFileSync(chosen)) ? null : 'contains different bytes from the requested image';
+  } catch {
+    return 'could not be compared with the requested image';
+  }
 }
 
 /** The folders a site's dev server serves its files from, the site's own first: where an image's URL path is found, and where a new one goes. */

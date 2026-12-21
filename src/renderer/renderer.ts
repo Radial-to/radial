@@ -226,6 +226,7 @@ function flickerLoader(): string {
 // One entry per open project (tab).
 const tabs: Tab[] = [];
 let activeId: string | null = null;
+let imagePickerEpoch = 0;
 let tabSeq = 0;
 let homeActive = false;
 
@@ -1668,6 +1669,7 @@ async function closeTab(id: string | null, { confirm = false, force = false, anc
 }
 
 function showEmpty(): void {
+  imagePickerEpoch++;
   activeId = null;
   homeActive = false;
   document.body.classList.add('home-active'); // no project → expand home, hide browser bars
@@ -1710,6 +1712,7 @@ async function switchTabNow(id: string): Promise<void> {
   refreshPreviewLoading(); // preserve any in-flight load on the tab we are leaving
   closeSettings(); closeOnboarding(); closeLinkPicker(); closeSitemapView(); closeCommentPopover(); hideQuickEdit(); hideAdjustUndo();
   if (contextMode) closeContextView(); // context surface is per-project; leave it on switch / tab click
+  if (activeId !== id) imagePickerEpoch++;
   activeId = id;
   homeActive = false;
   showAgentPaneFor(tab);
@@ -2502,6 +2505,7 @@ function reflowTabBar(): void {
 }
 
 function showHome(): void {
+  imagePickerEpoch++;
   termOpening(null);
   closeSettings(); closeOnboarding(); closeLinkPicker(); closeSitemapView();
   homeActive = true;
@@ -6450,9 +6454,7 @@ async function handleWebviewMessage(tab: Tab, e: PreviewIpcMessageEvent): Promis
     // An <img> with only a srcset has no src for the swap to replace in the source:
     // main would copy the chosen file in, then fail to find the empty original.
     if (!src) { toast('This image can’t be swapped here. Ask the agent to change it.', 'err'); return; }
-    const res = await window.radial.applyImageEdit(tab.repoDir, src);
-    if (res.ok) { toast(`Image swapped → ${res.copiedTo}`, 'ok'); tab.webview.reload(); }
-    else if (res.reason !== 'cancelled') toast('Image swap failed', 'err');
+    await swapPreviewImage(tab, src);
   } else if (e.channel === 'radial:select-enrich') {
     // The heavy half of a selection (stylesheet provenance + page scans),
     // arriving on the guest's idle beat — merge into the live selection and
@@ -10495,6 +10497,25 @@ function currentSourceFile(tab: Tab | null | undefined): string | null {
   return (p && p.file) || tab.currentFile || null;
 }
 
+async function swapPreviewImage(tab: Tab, src: string) {
+  const epoch = imagePickerEpoch;
+  const { repoDir, webview } = tab;
+  const current = () => epoch === imagePickerEpoch && inFront(tab) && activeTab() === tab &&
+    tab.repoDir === repoDir && tab.webview === webview && !tab.suspended;
+  const stale = 'Tab or preview changed. Choose the image again.';
+  if (!current()) return toast(stale, 'err');
+  let documentUrl: string | null = null;
+  try { documentUrl = webview.getURL(); } catch {}
+  const res = await window.radial.applyImageEdit(repoDir, src, documentUrl, current).catch(() => null);
+  if (res?.ok) {
+    toast(`Image swapped → ${res.copiedTo}`, 'ok');
+    tab._fields = null;
+    webview.reload();
+  } else if (res?.reason === 'already-applied') toast('Image already matches the selected file.', 'ok');
+  else if (res?.reason === 'stale-picker') toast(stale, 'err');
+  else if (res?.reason !== 'cancelled') toast(res && 'message' in res && res.message || 'Image swap failed', 'err');
+}
+
 // Bail reasons in plain language — a structural editor should say WHY it
 // couldn't, not just "nope". 'count-mismatch'/'no-anchor' mean the markup is
 // generated or has no stable handle; the agent is the honest next step.
@@ -11700,18 +11721,14 @@ function bindPanelBody(root: HTMLElement): void {
   [...root.querySelectorAll<HTMLButtonElement>('[data-ct-swap]')].forEach((b) => {
     b.onclick = async () => {
       const tab = activeTab(); if (!tab) return;
-      const res = await window.radial.applyImageEdit(tab.repoDir, b.dataset.src!).catch(() => null);
-      if (res && res.ok) { toast(`Image swapped \u2192 ${res.copiedTo}`, 'ok'); tab._fields = null; tab.webview.reload(); }
-      else if (res && res.reason !== 'cancelled') toast('Image swap failed', 'err');
+      await swapPreviewImage(tab, b.dataset.src!);
     };
   });
   const imSwap = root.querySelector<HTMLButtonElement>('[data-image-swap]');
   if (imSwap) imSwap.onclick = async () => {
     const { sel } = tpCurrent(); const tab = quickEdit && quickEdit.tab;
     if (!sel || !tab || !sel._image) return;
-    const res = await window.radial.applyImageEdit(tab.repoDir, sel._image.src).catch(() => null);
-    if (res && res.ok) { toast(`Image swapped → ${res.copiedTo}`, 'ok'); tab.webview.reload(); }
-    else if (res && res.reason !== 'cancelled') toast('Image swap failed', 'err');
+    await swapPreviewImage(tab, sel._image.src);
   };
   const imOpt = root.querySelector<HTMLButtonElement>('[data-image-optimize]');
   if (imOpt) imOpt.onclick = () => {

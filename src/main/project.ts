@@ -215,7 +215,14 @@ function discoverPages(repoDir: string, project: PageProject): DiscoveredPages {
 
 /** Returns [{ route, label, file }] sorted with Home first. */
 function listPages(repoDir: string, project: PageProject): PageEntry[] { return listPagesInner(repoDir, project, project.type !== 'static' ? detectRouter(repoDir, project) : null); }
-function listPagesInner(repoDir: string, project: PageProject, router: PageRouter | null): PageEntry[] {
+/** Editing needs all candidates before navigation folds duplicate routes. */
+export function uniquePageFile(repoDir: string, project: PageProject, pathname: string): string | null {
+  const pages = listPagesInner(repoDir, project, detectRouter(repoDir, project), true);
+  const matches = pages.filter(p => (p.route.replace(/\/$/, '') || '/') === (pathname.replace(/\/$/, '') || '/'));
+  return matches.length === 1 ? matches[0].file : null;
+}
+
+function listPagesInner(repoDir: string, project: PageProject, router: PageRouter | null, keepDuplicates = false): PageEntry[] {
   const pages: PageEntry[] = [];
   const add = (route: string | null, file: string | null) => {
     if (!route) return;
@@ -273,6 +280,7 @@ function listPagesInner(repoDir: string, project: PageProject, router: PageRoute
     }
   }
 
+  if (keepDuplicates) return pages;
   // de-dupe by route, Home first, then alphabetical
   const seen = new Map<string, PageEntry>();
   for (const p of pages) if (!seen.has(p.route)) seen.set(p.route, p);

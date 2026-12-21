@@ -1,4 +1,6 @@
 import * as projectData from './projectData';
+import { beginImagePicker } from '../core/edits';
+import { randomUUID } from 'node:crypto';
 import type { BrowserWindowConstructorOptions, MenuItemConstructorOptions } from 'electron';
 import type {
   ChatAttachmentUpload, ChatFile, ChatFileMatch, ChatFilePreview, ChatModel, ChatResourceAction, ChatResourceResult, ChatResponse,
@@ -1305,16 +1307,33 @@ ipcMain.handle('meta:addTag', (_e, { repoDir, relFile, snippet }: PackedArgs<'me
 
 ipcMain.handle('meta:setTagValue', (_e, { repoDir, args }: PackedArgs<'metaSetTagValue', ['repoDir', 'args']>): Promise<AnswerTo<'metaSetTagValue'>> => core.metaSetTagValue(repoDir, args));
 
-ipcMain.handle('edit:applyImage', async (_e, { repoDir, oldSrc }: PackedArgs<'applyImageEdit', ['repoDir', 'oldSrc']>): Promise<AnswerTo<'applyImageEdit'>> => {
-  // only the main window's preload invokes this, so the window is there
-  const res = await dialog.showOpenDialog(mainWindow!, {
+const imagePickers = new WeakMap<Electron.WebContents, { token: string; finish?: () => AnswerTo<'applyImageEdit'> | null }>();
+const stalePicker = { ok: false, reason: 'stale-picker' } as const;
+ipcMain.handle('edit:applyImage', async ({ sender }, { repoDir, oldSrc, documentUrl }: PackedArgs<'applyImageEdit', ['repoDir', 'oldSrc', 'documentUrl']>) => {
+  const owner = BrowserWindow.fromWebContents(sender);
+  const apply = beginImagePicker(repoDir, oldSrc, documentUrl);
+  if (!owner || !apply) return stalePicker;
+  const token = randomUUID();
+  imagePickers.set(sender, { token });
+  const res = await dialog.showOpenDialog(owner, {
     title: 'Choose a replacement image',
     defaultPath: imagesFolder(repoDir, folderDeps()),
     properties: ['openFile'],
     filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'avif'] }],
   });
-  if (res.canceled || !res.filePaths.length) return { ok: false, reason: 'cancelled' };
-  return core.swapImageFile(repoDir, oldSrc, res.filePaths[0]);
+  if (imagePickers.get(sender)?.token !== token) return stalePicker;
+  if (res.canceled || !res.filePaths.length) {
+    imagePickers.delete(sender);
+    return { ok: false, reason: 'cancelled' };
+  }
+  imagePickers.set(sender, { token, finish: () => apply(res.filePaths[0]) });
+  return { token };
+});
+ipcMain.handle('edit:finishImage', ({ sender }, token: string, current: boolean): AnswerTo<'applyImageEdit'> => {
+  const pending = imagePickers.get(sender);
+  if (!pending || pending.token !== token) return stalePicker;
+  imagePickers.delete(sender);
+  return current === true ? pending.finish?.() ?? stalePicker : stalePicker;
 });
 ipcMain.handle('publish', async (_e, { repoDir, opts }: PackedArgs<'publish', ['repoDir', 'opts']>): Promise<AnswerTo<'publish'>> => core.publishPlain(repoDir, opts));
 // ── Version history IPC ─────────────────────────────────────────────────────
