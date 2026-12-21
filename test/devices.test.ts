@@ -10,6 +10,7 @@ import * as devices from '../src/headless/devices';
 import * as agents from '../src/headless/devices/agents';
 import * as gitwork from '../src/headless/devices/gitwork';
 import { backoffMs, STOP_MESSAGES } from '../src/headless/devices/client';
+import { CLI_RULES } from '../src/headless/devices/runner';
 import { configDir, cacheDir, deviceFile, readDevice, sameHost } from '../src/headless/devices/store';
 import { makeOrigin, startFakeServer, writeFakeAgents } from './support/fakeDevices';
 import type { FakeServer, Msg } from './support/fakeDevices';
@@ -194,14 +195,16 @@ test('close codes: 4401 deletes the token file, 4409 and 4426 stop and say so; a
     const run = await started();
     rig.server.closeSocket(code);
     assert.equal(await run.done, 1, String(code));
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(rig.server.connects.length, 1, `${code}: it does not reconnect`);
     assert.ok(lines().includes(STOP_MESSAGES[code]), `${code}: ${lines().join('|')}`);
     assert.equal(fs.existsSync(deviceFile(devices.deps.where(rig.env))), code !== 4401, `${code}: the token file`);
     await rig.server.close();
   }
-  assert.deepEqual([STOP_MESSAGES[4401], STOP_MESSAGES[4426]], ['This device was removed. Pair it again.', 'Update radial-cli.']);
+  assert.match(STOP_MESSAGES[4401], /^This device was removed\. Pair it again/); assert.match(STOP_MESSAGES[4426], /^Update radial-cli: run `npm install -g radial-cli@latest`/); assert.match(STOP_MESSAGES[4409], /connected again from another place/);
   await setup(); await paired(); rig.server.welcomeMin = '99.0.0';
   const old = devices.command('devices start', [], {}, rig.io);
-  assert.equal(await old, 1); assert.ok(lines().includes('Update radial-cli.'));
+  assert.equal(await old, 1); assert.ok(lines().includes(STOP_MESSAGES[4426]));
 });
 
 test('a job with Claude Code: ack first, steps numbered from 1 with paths relative to the folder, a patch PUT with its sha256, then the result; the folder is deleted', async () => {
@@ -244,7 +247,7 @@ test('a job with Claude Code: ack first, steps numbered from 1 with paths relati
   assert.deepEqual(allowed.slice(0, 5), ['Read(./**)', 'Edit(./**)', 'Write(./**)', 'Glob(./**)', 'Grep(./**)']);
   const attDir = a[a.indexOf('--add-dir') + 1];
   assert.equal(allowed[5], `Read(/${attDir}/**)`, 'the attachments are readable, and no rule lets them be written');
-  assert.deepEqual([after('--max-turns')[0], after('--append-system-prompt')[0]], ['40', 'Be brief.']);
+  assert.deepEqual([after('--max-turns')[0], after('--append-system-prompt')[0]], ['40', `Be brief.\n\n${CLI_RULES}`]);
   assert.ok(!a.includes('--model'), 'null model: the agent’s own default');
   assert.equal(agentLog().find((l) => l.argv.includes('-p'))!.prompt, `Change the heading. Files are in ${attDir}.`);
   await run.stop();
@@ -300,7 +303,7 @@ test('a job with Codex: its flags, the instructions in front of the prompt, and 
   const a = l.argv as string[];
   assert.deepEqual(a.slice(0, 8), ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '--ephemeral', '--skip-git-repo-check']);
   assert.ok(a.includes('--ignore-rules') && a[a.indexOf('-C') + 1] === l.cwd && a[a.indexOf('-m') + 1] === 'gpt-x' && a[a.length - 1] === '-');
-  assert.ok(l.prompt.startsWith('Be brief.\n\nChange the heading.'), 'instructions come before the prompt');
+  assert.ok(l.prompt.startsWith(`Be brief.\n\n${CLI_RULES}\n\n`) && l.prompt.includes('Change the heading.'), 'instructions come before the prompt');
   assert.match(rig.server.patches[0].body.toString(), /deleted file mode/);
   await run.stop();
 });
@@ -537,4 +540,93 @@ test('the CLI runs radial devices: the verbs are in the help, and the commands r
   assert.deepEqual([code, out.join('')], [0, 'Paired as Desk. Run `radial devices start` to take requests.\n']);
   const bare = await cli.main(['devices'], { stdout: { write() {} }, stderr: { write: (t: string) => { out.push(t); } }, env: rig.env, cwd: rig.dir, isTTY: false } as never);
   assert.equal(bare, 2);
+});
+
+test('pings are exactly {"type":"ping"}, byte for byte, so Radial answers them without waking', async () => {
+  await setup(); await paired();
+  const run = await started();
+  await rig.server.waitFor((m) => m.type === 'ping');
+  await new Promise((r) => setTimeout(r, 200));
+  const pings = rig.server.frames.filter((f) => f.includes('ping'));
+  assert.ok(pings.length >= 2);
+  assert.ok(pings.every((f) => f === '{"type":"ping"}'), JSON.stringify(pings));
+  await run.stop();
+});
+
+test('welcome must say protocol 1: another number, or none, ends the command with the update line', async () => {
+  for (const protocol of [2, undefined]) {
+    await setup(); await paired();
+    rig.server.welcomeProtocol = protocol;
+    const code = await devices.command('devices start', [], {}, rig.io);
+    assert.equal(code, 1, String(protocol));
+    assert.ok(lines().some((l) => /Device protocol 1 and Radial answered with a different one\. Update radial-cli/.test(l)), lines().join('|'));
+    assert.equal(rig.server.received.some((m) => m.type === 'job' || m.type === 'ack'), false);
+    await rig.server.close();
+  }
+  await setup();
+});
+
+test('reconnecting mid-job: hello.running carries the jobId, and a job that finished while offline is still said to be running until its result is delivered', async () => {
+  await setup(); await paired();
+  devices.deps.timing = { ...devices.deps.timing!, backoffBaseMs: 1200, backoffMaxMs: 1200 };
+  process.env.FAKE_SCENARIO = 'slow';
+  const run = await started();
+  rig.server.send(job());
+  await rig.server.waitFor((m) => m.type === 'ack');
+  rig.server.closeSocket(1001); // the connection drops while the agent works; the next try is 1.2 s away, and the agent is done in under a second
+  await rig.server.waitConnections(2, 6000);
+  await rig.server.waitFor((m) => m.type === 'result');
+  const hellos = rig.server.received.filter((m) => m.type === 'hello');
+  assert.deepEqual(hellos.map((h) => h.running), [null, 'job_1'], 'the second hello says the job is still its own');
+  const order = rig.server.received.map((m) => m.type);
+  assert.ok(order.lastIndexOf('hello') < order.indexOf('result'), 'hello comes before the queued result');
+  assert.equal(rig.server.patches.length, 1);
+  assert.ok(rig.server.patches[0].ok, 'the patch went in between ack and result');
+  await run.stop();
+});
+
+test('pair --url: a Cloud that is not production gets its address saved and used; an address that is not an origin is a usage error', async () => {
+  await setup();
+  rig.env.RADIAL_URL = 'http://127.0.0.1:1'; // the variable loses to --url
+  assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], { url: rig.server.url }, rig.io), 0, rig.err.join(''));
+  assert.equal(readDevice(devices.deps.where(rig.env))!.base, rig.server.url);
+  fs.rmSync(deviceFile(devices.deps.where(rig.env)));
+  assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], { url: 'not a url' }, rig.io), 2);
+  assert.equal(await devices.command('devices pair', ['ABCD-EFGH'], { url: 'http://app.example.com' }, rig.io), 2);
+  assert.match(rig.err.join(''), /--url must be an https address/);
+  assert.equal(devices.chosenBase({ url: 'https://staging.example.com/some/path?x=1' }, {}), 'https://staging.example.com');
+  assert.equal(devices.chosenBase({}, {}), 'https://app.radial.to');
+  assert.equal(devices.chosenBase({}, { RADIAL_URL: 'https://x.example/' }), 'https://x.example');
+  // The exact commands the Add device modal shows, through radial itself.
+  const cli = require('../src/main/cli') as typeof import('../src/main/cli');
+  const out: string[] = [];
+  const io = { stdout: { write: (t: string) => { out.push(t); } }, stderr: { write(t: string) { out.push(t); } }, env: rig.env, cwd: rig.dir, isTTY: false } as never;
+  assert.equal(await cli.main(['devices', 'pair', 'ABCD-EFGH', '--url', rig.server.url, '--name', 'Desk'], io), 0, out.join(''));
+  assert.match(out.join(''), /^Paired as Desk\. Run `radial devices start` to take requests\.\n$/);
+  assert.equal(readDevice(devices.deps.where(rig.env))!.base, rig.server.url);
+});
+
+test('the job’s instructions carry the CLI’s own rules (no binary files, no credentials) after Radial’s, for both agents', async () => {
+  await setup(); await paired();
+  const run = await started();
+  rig.server.send(job());
+  await result();
+  const claude = agentLog().find((l) => l.argv && l.argv.includes('-p'))!;
+  const text = claude.argv[claude.argv.indexOf('--append-system-prompt') + 1] as string;
+  assert.ok(text.startsWith('Be brief.\n\n') && text.includes('Do not create or change binary files') && text.includes('Do not write passwords, API keys, tokens'), text);
+  rig.server.send(job({ jobId: 'job_cx', agent: { id: 'codex', model: null }, patchUrl: `${rig.server.url}/api/devices/jobs/job_cx/patch` }));
+  await result('job_cx');
+  const codex = agentLog().find((l) => l.argv && l.argv.includes('exec'))!;
+  assert.ok(codex.prompt.startsWith('Be brief.\n\nDo not create or change binary files') && codex.prompt.includes('Change the heading.'));
+  await run.stop();
+});
+
+test('each attachment is fetched once, with the device token, from the paired host', async () => {
+  await setup(); await paired();
+  const run = await started();
+  rig.server.files.set('job_1/0', Buffer.from('one')); rig.server.files.set('job_1/1', Buffer.from('two'));
+  rig.server.send(job({ attachments: [{ name: '1-a.png', url: `${rig.server.url}/api/devices/files/job_1/0`, bytes: 3 }, { name: '2-b.png', url: `${rig.server.url}/api/devices/files/job_1/1`, bytes: 3 }] }));
+  await result();
+  assert.deepEqual(rig.server.fileGets, [`job_1/0|Bearer ${rig.server.token}`, `job_1/1|Bearer ${rig.server.token}`]);
+  await run.stop();
 });

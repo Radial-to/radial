@@ -40,6 +40,16 @@ export function formatCode(raw: string): string {
   return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : raw.trim();
 }
 
+/** The Radial address to pair with: --url, else RADIAL_URL, else production. An origin only, https unless it is this machine. */
+export function chosenBase(flags: Flags, env: NodeJS.ProcessEnv): string {
+  if (typeof flags.url !== 'string' || !flags.url) return baseUrl(env);
+  let u: URL;
+  try { u = new URL(flags.url); } catch { throw new Error(`--url takes the address Radial runs at, like https://app.radial.to, not "${flags.url}".`); }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) throw new Error('--url must be an https address (http only for this computer).');
+  return u.origin;
+}
+
 const oneLine = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
 
 async function pair(positional: string[], flags: Flags, io: DevIo): Promise<number> {
@@ -47,8 +57,9 @@ async function pair(positional: string[], flags: Flags, io: DevIo): Promise<numb
   if (!positional[0]) { io.stderr.write('radial devices pair needs the code Radial shows: radial devices pair ABCD-EFGH [--name <name>]\n'); return 2; }
   const existing = readDevice(w);
   if (existing) { io.stderr.write(`This computer is already paired as ${existing.name}. Run \`radial devices remove\` first to pair it again.\n`); return 1; }
-  const base = baseUrl(io.env);
-  const name = (typeof flags.name === 'string' && flags.name.trim() ? flags.name.trim() : defaultName()).slice(0, 80);
+  let base: string;
+  try { base = chosenBase(flags, io.env); } catch (e) { io.stderr.write(`${(e as Error).message}\n`); return 2; }
+  const name = (typeof flags.name === 'string' && flags.name.trim() ? flags.name.trim() : defaultName()).slice(0, 60);
   let res: Response;
   try {
     res = await deps.fetch(`${base}/api/devices/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: formatCode(positional[0]), name, os: process.platform, arch: process.arch, cliVersion: cliVersion() }), redirect: 'error' });
@@ -70,6 +81,7 @@ async function start(io: DevIo): Promise<number> {
   const w = deps.where(io.env);
   const device = readDevice(w);
   if (!device) { io.stderr.write('This computer is not paired. Run `radial devices pair <code>` first.\n'); return 1; }
+  if (typeof WebSocket === 'undefined' && !deps.newSocket) { io.stderr.write('radial devices needs Node 22 or newer. Update Node, then run it again.\n'); return 1; }
   const client = new DeviceClient({
     w, device, cliVersion: cliVersion(), name: device.name,
     log: (line) => io.stdout.write(line + '\n'),
@@ -84,7 +96,6 @@ async function start(io: DevIo): Promise<number> {
   });
   try {
     const code = await client.run();
-    if (code !== 0) io.stderr.write('');
     return code;
   } finally { off(); }
 }

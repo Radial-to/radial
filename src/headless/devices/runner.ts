@@ -38,6 +38,9 @@ export interface RunnerDeps {
   graceMs?: number;
 }
 
+/** What Radial will not take back, said to the agent: it refuses added or changed binary files, and a change that looks like a password or key. */
+export const CLI_RULES = 'Do not create or change binary files (images, fonts, archives, compiled files); deleting one is fine. Do not write passwords, API keys, tokens or other credentials into any file.';
+
 const KINDS: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
 
 export class Runner {
@@ -103,7 +106,7 @@ export class Runner {
       if (typeof saved === 'string') return this.fail(jobId, 'internal', saved);
       if (state.cancelled) return this.stopped(jobId);
 
-      const spec: agents.JobSpec = { cwd: co.cwd, attachments: co.attachments, model: job.agent.model || null, instructions: job.instructions || '', prompt: (job.prompt || '').split('{attachments}').join(co.attachments), maxTurns: job.limits?.maxTurns || 40 };
+      const spec: agents.JobSpec = { cwd: co.cwd, attachments: co.attachments, model: job.agent.model || null, instructions: [job.instructions || '', CLI_RULES].filter(Boolean).join('\n\n'), prompt: (job.prompt || '').split('{attachments}').join(co.attachments), maxTurns: job.limits?.maxTurns || 40 };
       const launch = job.agent.id === 'claude-code' ? agents.claudeLaunch(spec) : agents.codexLaunch(spec);
       const outcome = await this.agent(job, launch, co.cwd, names, state);
       if (outcome.kind === 'stopped' || state.cancelled) return this.stopped(jobId);

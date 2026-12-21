@@ -19,9 +19,11 @@ Needs `radial-cli` 1.1.0 or newer, and Claude Code 2.1.257 or newer, or Codex, s
 - Mac: `~/Library/Application Support/radial/device.json`
 - Windows: `%APPDATA%\radial\device.json`
 
-The token is sent only to Radial, as an `Authorization: Bearer` header, and the CLI never prints or logs it. `radial devices remove` deletes the file and tells Radial. If you remove the computer in Radial, the next connection ends with "This device was removed. Pair it again." and the file is deleted.
+The token is sent only to Radial, as an `Authorization: Bearer` header, and the CLI never prints or logs it. `radial devices remove` deletes the file and tells Radial. If you remove the computer in Radial, the next connection ends with "This device was removed. Pair it again with a new code from Radial (Account, Devices, Add device)." and the file is deleted. If the same computer connects from a second terminal, the older one stops with "This device connected again from another place" and does not reconnect. If Radial needs a newer CLI, it says "Update radial-cli" with the command to run.
 
-The address is `https://app.radial.to`. The `RADIAL_URL` environment variable changes it.
+The address is `https://app.radial.to`. `radial devices pair <code> --url <address>` pairs with another Radial address (the Add device window shows the exact command), and the `RADIAL_URL` environment variable does the same; `--url` wins. It must be an https address, or http on this computer. `radial devices` needs Node 22 or newer.
+
+Agents are told not to create or change binary files or write credentials into files; Radial refuses a change that does either.
 
 ## What runs where
 

@@ -56,7 +56,7 @@ const TIMEOUTS: Partial<Record<string, number>> = { hello: 2000, open: 180000, n
   fields: 30000, tokens: 15000, tokenSet: 15000, contextAdd: 10000, refAdd: 10000, refRemove: 10000, ruleAdd: 10000, undo: 10000, redo: 10000,
   migrateStart: 1800000, migrateCapture: 1800000, migrateCompare: 1200000 } satisfies Partial<Record<OpName, number>>;
 const LAUNCH_TIMEOUT_MS = 20000;
-const FLAGS_WITH_VALUE = new Set(['timeout', 'template', 'dir', 'config', 'install', 'route', 'lines', 'engine', 'label', 'find', 'to', 'src', 'file', 'message', 'text', 'selector', 'since', 'field', 'tag', 'name', 'mode', 'framework', 'include', 'project', 'widths', 'width', 'only', 'dataDir', 'idle', 'listen', 'allowHost', 'allowOrigin', 'expect']);
+const FLAGS_WITH_VALUE = new Set(['timeout', 'template', 'dir', 'config', 'install', 'route', 'lines', 'engine', 'label', 'find', 'to', 'src', 'file', 'message', 'text', 'selector', 'since', 'field', 'tag', 'name', 'mode', 'framework', 'include', 'project', 'widths', 'width', 'only', 'dataDir', 'idle', 'listen', 'allowHost', 'allowOrigin', 'expect', 'url']);
 const REPEATABLE = new Set(['include', 'route', 'only', 'allowHost', 'allowOrigin']); // given more than once, these collect into a list
 const AGENT_WAIT_DEFAULT_S = 120;
 

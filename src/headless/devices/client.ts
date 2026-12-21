@@ -20,10 +20,12 @@ export function backoffMs(n: number, t: Pick<Timing, 'backoffBaseMs' | 'backoffM
 }
 
 export const STOP_MESSAGES: Record<number, string> = {
-  4401: 'This device was removed. Pair it again.',
-  4409: 'Another radial devices start with this device took over, so this one stopped.',
-  4426: 'Update radial-cli.',
+  4401: 'This device was removed. Pair it again with a new code from Radial (Account, Devices, Add device).',
+  4409: 'This device connected again from another place, so this one stopped. It will not reconnect.',
+  4426: 'Update radial-cli: run `npm install -g radial-cli@latest` (or `npx -y radial-cli@latest devices start`), then start again.',
 };
+export const PROTOCOL = 1;
+export const PROTOCOL_MESSAGE = `This radial-cli speaks Device protocol ${PROTOCOL} and Radial answered with a different one. Update radial-cli: run \`npm install -g radial-cli@latest\`.`;
 
 type Socket = { send(data: string): void; close(code?: number, reason?: string): void; onopen: any; onmessage: any; onclose: any; onerror: any; readyState: number };
 
@@ -41,6 +43,8 @@ export class DeviceClient {
   private t: Timing;
   private ws: Socket | null = null;
   private queue: string[] = [];
+  /** Jobs whose last word (a result or an error) is still waiting for a connection: hello keeps saying they are running, or Radial fails them as lost. */
+  private unsent = new Set<string>();
   private list: agents.AgentInfo[] = [];
   private stopping = false;
   private attempt = 0;
@@ -92,11 +96,12 @@ export class DeviceClient {
     const text = JSON.stringify(m);
     if (this.ws && this.ws.readyState === 1) { try { this.ws.send(text); return; } catch { /* queued below */ } }
     this.queue.push(text);
+    if ((m.type === 'result' || m.type === 'error') && typeof m.jobId === 'string' && m.code !== 'busy') this.unsent.add(m.jobId);
     if (this.queue.length > 5000) this.queue.splice(0, this.queue.length - 5000);
   }
 
   private hello(): void {
-    this.sendNow({ type: 'hello', os: process.platform, arch: process.arch, cliVersion: this.o.cliVersion, name: this.o.name, agents: this.list.map((a) => ({ id: a.id, version: a.version, signedIn: a.signedIn })), running: this.runner.running });
+    this.sendNow({ type: 'hello', os: process.platform, arch: process.arch, cliVersion: this.o.cliVersion, name: this.o.name, agents: this.list.map((a) => ({ id: a.id, version: a.version, signedIn: a.signedIn })), running: this.runner.running ?? [...this.unsent][0] ?? null });
   }
   private sendNow(m: Record<string, unknown>): void { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); }
 
@@ -116,6 +121,7 @@ export class DeviceClient {
       this.openedAt = Date.now(); this.lastSeen = Date.now();
       this.hello();
       const queued = this.queue.splice(0); for (const q of queued) ws.send(q);
+      this.unsent.clear();
       const pinger = setInterval(() => { try { ws.send('{"type":"ping"}'); } catch { /* the close handler reconnects */ } }, this.t.pingMs);
       const watch = setInterval(() => { if (Date.now() - this.lastSeen > this.t.idleMs) this.dropped(ws, 4000); }, Math.max(10, Math.min(5000, this.t.idleMs / 4)));
       this.timers.push(pinger, watch);
@@ -161,6 +167,7 @@ export class DeviceClient {
     try { m = JSON.parse(text); } catch { return; }
     switch (m && m.type) {
       case 'welcome':
+        if (m.protocol !== PROTOCOL) { this.o.log(PROTOCOL_MESSAGE); void this.runner.stop('removed').finally(() => this.end(1)); return; }
         if (typeof m.minCliVersion === 'string' && !agents.versionAtLeast(this.o.cliVersion, m.minCliVersion)) { this.o.log(STOP_MESSAGES[4426]); void this.runner.stop('removed').finally(() => this.end(1)); return; }
         this.o.log(`Connected as ${this.o.name}. Waiting for jobs.`);
         return;

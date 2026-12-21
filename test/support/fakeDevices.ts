@@ -18,7 +18,11 @@ export interface FakeServer {
   url: string; port: number; token: string;
   /** What the server saw. */
   pairs: Record<string, any>[]; unpairs: string[]; connects: { auth: string | undefined; url: string }[]; received: Msg[]; patches: { jobId: string; body: Buffer; sha: string; ok: boolean; auth: string | undefined }[]; fileGets: string[];
-  pairMode: 'ok' | 'invalid' | 'ratelimit'; code: string; welcomeMin: string; respondPongs: boolean;
+  pairMode: 'ok' | 'invalid' | 'ratelimit'; code: string; welcomeMin: string; welcomeProtocol: number | undefined; respondPongs: boolean;
+  /** Every frame the device sent, as the exact text. */
+  frames: string[];
+  /** Each job's state as Radial keeps it: a patch is taken only between its ack and its result. */
+  jobState: Map<string, 'acked' | 'result'>;
   files: Map<string, Buffer>;
   send(m: Msg): void;
   closeSocket(code: number): void;
@@ -33,7 +37,7 @@ export async function startFakeServer(): Promise<FakeServer> {
   let sock: WebSocket | null = null;
   const s: FakeServer = {
     url: '', port: 0, token: newToken(), pairs: [], unpairs: [], connects: [], received: [], patches: [], fileGets: [],
-    pairMode: 'ok', code: 'ABCD-EFGH', welcomeMin: '1.0.0', respondPongs: true, files: new Map(),
+    pairMode: 'ok', code: 'ABCD-EFGH', welcomeMin: '0.1.0', welcomeProtocol: 1, respondPongs: true, files: new Map(), frames: [], jobState: new Map(),
     send: (m) => { sock && sock.send(JSON.stringify(m)); },
     closeSocket: (code) => { sock && sock.close(code, 'test'); },
     waitFor: (pred, ms = 8000) => new Promise((resolve, reject) => {
@@ -57,14 +61,17 @@ export async function startFakeServer(): Promise<FakeServer> {
       if (s.pairMode === 'invalid' || body.code !== s.code) return void json(400, { error: 'code_invalid', message: 'That code is wrong, used or expired.' });
       return void json(200, { deviceId: 'dev_test1', token: s.token, connectUrl: `ws://127.0.0.1:${s.port}/api/devices/connect` });
     }
-    if (req.method === 'POST' && req.url === '/api/devices/unpair') { s.unpairs.push(auth || ''); return void json(auth === `Bearer ${s.token}` ? 200 : 401, {}); }
+    if (req.method === 'POST' && req.url === '/api/devices/unpair') { s.unpairs.push(auth || ''); if (auth === `Bearer ${s.token}`) { res.writeHead(204); res.end(); } else json(401, { error: 'token_invalid' }); return; }
     const put = /^\/api\/devices\/jobs\/([^/]+)\/patch$/.exec(req.url || '');
     if (req.method === 'PUT' && put) {
       let body = await readBody(req); if (req.headers['content-encoding'] === 'gzip') body = zlib.gunzipSync(body);
       const sha = String(req.headers['x-radial-sha256'] || '');
       const ok = auth === `Bearer ${s.token}` && crypto.createHash('sha256').update(body).digest('hex') === sha;
       s.patches.push({ jobId: put[1], body, sha, ok, auth });
-      return void json(ok ? 200 : 400, {});
+      if (s.jobState.get(put[1]) !== 'acked') { json(409, { error: 'not_running' }); return; } // before its ack, or after its result
+      if (!/^[0-9a-f]{64}$/.test(sha)) { json(400, { error: 'sha_missing' }); return; }
+      if (!ok) { json(400, { error: 'sha_mismatch' }); return; }
+      res.writeHead(204); res.end(); return;
     }
     const file = /^\/api\/devices\/files\/(.+)$/.exec(req.url || '');
     if (req.method === 'GET' && file) {
@@ -81,9 +88,12 @@ export async function startFakeServer(): Promise<FakeServer> {
     s.connects.push({ auth: req.headers.authorization, url: req.url! });
     wss.handleUpgrade(req, socket, head, (ws) => {
       sock = ws;
-      ws.send(JSON.stringify({ type: 'welcome', deviceId: 'dev_test1', minCliVersion: s.welcomeMin }));
+      ws.send(JSON.stringify({ type: 'welcome', deviceId: 'dev_test1', ...(s.welcomeProtocol === undefined ? {} : { protocol: s.welcomeProtocol }), minCliVersion: s.welcomeMin }));
       ws.on('message', (d) => {
+        s.frames.push(String(d));
         const m = JSON.parse(String(d)) as Msg; s.received.push(m);
+        if (m.type === 'ack') s.jobState.set(m.jobId, 'acked');
+        if (m.type === 'result') s.jobState.set(m.jobId, 'result');
         if (m.type === 'ping' && s.respondPongs) ws.send('{"type":"pong"}');
       });
     });
@@ -124,6 +134,7 @@ function scan() { // does a secret show anywhere this agent can see?
 }
 function run(prompt) {
   const sc = process.env.FAKE_SCENARIO || 'edit';
+  if (process.env.FAKE_SCENARIO === 'slow' && !global.__d) { global.__d = 1; setTimeout(() => run(prompt), 700); return; }
   log({ argv: a, cwd: process.cwd(), prompt, envKeys: Object.keys(process.env).filter((k) => /^(GIT_CONFIG|RADIAL_)/.test(k)), hits: scan() });
   const asst = (content, extra) => out({ type: 'assistant', message: { role: 'assistant', content }, ...(extra || {}) });
   const att = (a[a.indexOf('--add-dir') + 1]) || '';
