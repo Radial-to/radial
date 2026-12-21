@@ -237,7 +237,7 @@ test('local CLI chat renders streaming text, tools, approvals, and keeps chats p
     await win.locator('#nativeChatInput').fill('Show working indicator');
     await win.locator('#nativeChatSend').click();
     const working = win.locator('#nativeChatWorking');
-    await working.waitFor({ state: 'visible' });
+    await working.getByText('Working…', { exact: true }).waitFor();
     assert.equal(await working.evaluate(el => el.parentElement!.id), 'nativeChatMessages');
     assert.equal(await working.evaluate(el => el === el.parentElement!.lastElementChild), true);
     assert.doesNotMatch((await win.locator('#nativeChatForm').textContent())!, /Working/);

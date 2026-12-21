@@ -337,10 +337,10 @@ test('agent start with chats on: the task goes into the first chat the open star
   const radial = (args: string[]) => new Promise<CliRun>((resolve) => execFile('/bin/sh', [cli, ...args], { env, encoding: 'utf8', timeout: 120000 }, (err, stdout, stderr) => resolve({ code: err ? (err.code || 1) : 0, stdout: String(stdout), stderr: String(stderr) })));
   const json = async <K extends OpName>(args: string[]) => { const r = await radial([...args, '--json']); let j: OpReplies[K] | null = null; try { j = JSON.parse(r.stdout); } catch {} return { ...r, json: j! }; };
   // The project as the window has it (its folder resolved), once the chat panel has settled
-  // there (its input is disabled while it loads, its toolbar busy while a chat starts):
+  // there (its input is read-only while it loads, its toolbar busy while a chat starts):
   // anything the open starts has landed by then.
   const settled = async (name: string) => {
-    await win.waitForFunction((name) => { const input = document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!; return input.placeholder === `Ask about ${name}…` && !input.disabled && document.getElementById('nativeChatToolbar')!.getAttribute('aria-busy') === 'false'; }, name, { timeout: 20000 });
+    await win.waitForFunction((name) => { const input = document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!; return input.placeholder === `Ask about ${name}…` && !input.readOnly && document.getElementById('nativeChatToolbar')!.getAttribute('aria-busy') === 'false'; }, name, { timeout: 20000 });
     await new Promise((r) => setTimeout(r, 500));
     return win.evaluate(() => activeTab()!.repoDir);
   };

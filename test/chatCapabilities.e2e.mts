@@ -120,7 +120,7 @@ test('chat composer supports attachments, file context, queueing and choices out
     assert.equal(await page.locator('#nativeChatInput').inputValue(), 'Rich response demo'); assert.equal(await page.locator('#nativeChatEditNote').isVisible(), true);
     await page.locator('.chat-context-chip').getByRole('button', { name: /^Remove / }).first().click(); await page.locator('.chat-context-chip').getByRole('button', { name: /^Remove / }).first().click();
     await page.locator('#nativeChatInput').fill('Show working indicator'); await page.locator('#nativeChatSend').click();
-    await page.locator('#nativeChatWorking').waitFor({ state: 'visible' });
+    await page.locator('#nativeChatWorking').getByText('Working…', { exact: true }).waitFor();
     await page.locator('#nativeChatInput').fill('Rich response demo queued'); await page.getByRole('button', { name: 'Queue message', exact: true }).click();
     await page.locator('#nativeChatQueue').waitFor({ state: 'visible' });
     assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), id)).queue!.length, 1);

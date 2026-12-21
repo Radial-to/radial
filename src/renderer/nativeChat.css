@@ -10,6 +10,8 @@ body.native-chat #terminals, body.native-chat #termEmpty, body.native-chat #term
 .native-chat-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; padding: 0 8px 48px; color: var(--muted); text-align: center; }
 .native-chat-empty h2 { margin: 0 0 8px; color: var(--text); font-size: var(--fs-lg); font-weight: var(--fw-medium); }
 .native-chat-empty p { margin: 0; font-size: var(--fs-sm); line-height: 1.6; }
+.native-chat-empty[hidden] { display: none; }
+#nativeChatSending { white-space: pre-wrap; }
 .native-chat-message { margin-bottom: 28px; }
 .native-chat-message.user { padding: 12px 14px; border-radius: var(--r-xl); background: var(--bg-3); }
 .native-chat-role { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 8px; }
@@ -26,6 +28,7 @@ body.native-chat #terminals, body.native-chat #termEmpty, body.native-chat #term
 .native-chat-status:empty { padding: 0; }
 .native-chat-form { margin: 0 12px 12px; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--bg-3); }
 .native-chat-form:focus-within { border-color: var(--border-strong); }
+.native-chat-form:has(#nativeChatInput:focus-visible) { outline: 1px solid var(--focus-ring); outline-offset: 1px; }
 #nativeChatInput { width: 100%; min-height: 48px; max-height: 180px; resize: vertical; field-sizing: content; padding: 4px; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); line-height: 1.5; }
 :root #nativeChatInput:focus-visible { outline: none; }
 .native-chat-composer-foot { display: flex; align-items: center; gap: 8px; }
@@ -41,6 +44,7 @@ body.native-chat #terminals, body.native-chat #termEmpty, body.native-chat #term
 .native-chat-approval label { display: block; line-height: 1.5; }
 .native-chat-approval input { width: 100%; margin: 8px 0 12px; }
 
+.native-chat-modes button { width: auto; padding-inline: 8px; font: inherit; font-size: var(--fs-xs); }
 .native-chat-modes button:disabled { cursor: default; opacity: .55; }
 .native-chat-modes button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
