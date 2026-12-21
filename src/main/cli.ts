@@ -33,6 +33,7 @@ import { spawn } from 'child_process';
 import * as proto from './cliProto';
 import * as spec from './cliSpec';
 import * as dataDirs from './dataDirs';
+import { missingPage } from './cliProto';
 import { describeQuestion } from '../shared/cliQuestion';
 const many = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 import * as projectResolve from './projectResolve';
@@ -384,7 +385,7 @@ export type HumanReply = { ok: true } & { [K in KeyOfEach<AnySuccess>]?: FieldOf
 /** migrate compare's rows: one compared at a width, or one whose comparison failed. */
 type ComparedRow = Exclude<CompareRow, { error: string }>;
 type FailedRow = Extract<CompareRow, { error: string }>;
-function printHuman(io: Pick<CliIo, 'stdout'>, verb: string, r: HumanReply, flags: Flags): void {
+function printHuman(io: Pick<CliIo, 'stdout' | 'stderr'>, verb: string, r: HumanReply, flags: Flags): void {
   const out = (s: string) => io.stdout.write(s + '\n');
   const name = r.name || (r.repoDir ? path.basename(r.repoDir) : '');
   switch (verb) {
@@ -448,7 +449,9 @@ function printHuman(io: Pick<CliIo, 'stdout'>, verb: string, r: HumanReply, flag
       if (r.resolved) parts.push(`${r.resolved} resolved`);
       return out(parts.length ? `Pulled Vercel comments: ${parts.join(', ')} (${r.total} thread${r.total === 1 ? '' : 's'}).` : (r.total ? `Up to date: ${r.total} Vercel thread${r.total === 1 ? '' : 's'}, nothing new.` : 'No Vercel comments on this project yet.'));
     }
-    case 'shot': return out(r.path!);
+    case 'shot':
+      if (r.status) io.stderr.write(`radial: ${r.route || '/'} answered HTTP ${r.status}${missingPage(r.status) ? ': that route doesn\'t exist on the site, and this is its error page' : ''}.\n`); // stdout stays the path
+      return out(r.path!);
     case 'context': {
       out(`# ${name}${r.url ? `  (preview: ${r.url})` : ''}`);
       if (r.rules) out(`\n${r.rules.trim()}`);
@@ -467,7 +470,8 @@ function printHuman(io: Pick<CliIo, 'stdout'>, verb: string, r: HumanReply, flag
     case 'edit text': case 'meta set': return out(r.already ? `Already says that (${r.relFile}:${r.line})` : `Saved → ${r.relFile}:${r.line}`);
     case 'fields': {
       const list = r.fields || [];
-      out(`${r.route || '/'}: ${list.length} field${list.length === 1 ? '' : 's'}`);
+      if (r.status) out(`${r.route || '/'}: HTTP ${r.status}${missingPage(r.status) ? `, no such route on this site` : ', an error page'}. ${list.length} field${list.length === 1 ? '' : 's'} below ${list.length === 1 ? 'is' : 'are'} the error page's own (ids start with e): nothing here can be edited by id, and ${list.length === 1 ? 'it isn\'t' : 'they aren\'t'} the site's content.`);
+      else out(`${r.route || '/'}: ${list.length} field${list.length === 1 ? '' : 's'}`);
       const val = (f: ListedField) => f.kind === 'image' ? `${f.src || ''}${f.naturalW ? ` (${f.naturalW}×${f.naturalH})` : ''}${f.alt ? `  alt: ${f.alt}` : ''}` : f.kind === 'animated' ? `(${f.count} elements change by themselves)` : JSON.stringify(f.text.length > 90 ? f.text.slice(0, 90) + '…' : f.text);
       return list.forEach((f) => out(`${String(f.id).padEnd(5)} ${String(f.role || '').padEnd(10)} ${String(f.tag || '').padEnd(7)} ${val(f)}`));
     }

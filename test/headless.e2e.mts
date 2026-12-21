@@ -163,7 +163,10 @@ test('radial serve: open, edit, comments, status, moments, undo, publish, restar
     assert.equal(resolved.result!.isError, false, JSON.stringify(resolved));
     assert.equal((await json<'comments'>(['comments', site, '--open'])).json.comments.length, 0, 'the CLI sees it resolved');
     const noShot = await mcp.call('tools/call', { name: 'screenshot', arguments: { project: site } });
-    assert.equal(noShot.result!.isError, true); assert.match(noShot.result!.content![0].text, /^no-browser: .*\nFix: radial browser install\nInstead: radial url /);
+    // No downloaded browser here. A machine with a Chrome or Chromium at one of the usual system paths (a CI runner, a Mac) uses that instead, which is the fallback working: then the shot is not refused for want of a browser.
+    const system = (JSON.parse((await radial(['browser', '--json'])).stdout) as { selected: unknown }).selected;
+    if (system) assert.doesNotMatch(noShot.result!.content![0].text, /^no-browser: There's no browser|^no-browser: This Radial has no browser/);
+    else { assert.equal(noShot.result!.isError, true); assert.match(noShot.result!.content![0].text, /^no-browser: .*\nFix: radial browser install\nInstead: radial url /); }
 
     // 5. status shows the change.
     const st = await json<'status'>(['status', site]);

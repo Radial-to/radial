@@ -133,6 +133,7 @@ function createHandler(api: McpApi, log: (line: string) => void = () => {}): (ms
       const args = ((params && params.arguments) || {}) as ToolArgs; // an object (or none): argsProblem checked
       const r = await api.call(tool.verb, args);
       const content: ToolContent[] = [{ type: 'text', text: renderResult(tool.verb, r) }];
+      if (r.ok && tool.verb === 'shot' && (r as ShotReply).status) content.push({ type: 'text', text: `${(r as ShotReply).route || '/'} answered HTTP ${(r as ShotReply).status}${proto.missingPage((r as ShotReply).status!) ? ': that route doesn\'t exist on the site, and this is its error page' : ''}.` });
       if (r.ok && tool.verb === 'shot') await addShotImage(api, r as ShotReply, content); // the shot's own reply (OpReplies' shot), with the url an HTTP listener adds
       return { content, isError: !r.ok };
     },
@@ -254,7 +255,11 @@ function renderResult(verb: string, r: Reply): string {
   }
   if (verb === 'fields') {
     const val = (f: FieldLine) => f.kind === 'image' ? `${f.src || ''}${f.naturalW ? ` (${f.naturalW}×${f.naturalH})` : ''}${f.alt ? ` alt=${JSON.stringify(f.alt)}` : ''}` : f.kind === 'animated' ? `(${f.count} elements change by themselves)` : JSON.stringify(f.text);
-    return [`Route ${(r as FieldsReply).route || '/'}: ${((r as FieldsReply).fields || []).length} fields. Use an id with edit_text (text), swap_image (image) or duplicate_element (a literal item); a new listing replaces these ids.`, ...((r as FieldsReply).fields || []).map((f: FieldLine) => `${f.id}  [${f.role || f.kind}] ${f.tag || ''}: ${val(f)}${f.truncated ? ' (truncated: pass find with the full text)' : ''}`)].join('\n');
+    const fr = r as FieldsReply;
+    const head = fr.status
+      ? `Route ${fr.route || '/'} answered HTTP ${fr.status}${fr.missing ? ': no such route on this site' : ': an error page'}. The ${(fr.fields || []).length} fields below are the error page's own (ids start with e), not the site's content, and no edit_text, swap_image or duplicate_element takes them. Call list_fields on a route that exists.`
+      : `Route ${fr.route || '/'}: ${(fr.fields || []).length} fields. Use an id with edit_text (text), swap_image (image) or duplicate_element (a literal item); a new listing replaces these ids.`;
+    return [head, ...((r as FieldsReply).fields || []).map((f: FieldLine) => `${f.id}  [${f.role || f.kind}] ${f.tag || ''}: ${val(f)}${f.truncated ? ' (truncated: pass find with the full text)' : ''}`)].join('\n');
   }
   if (verb === 'agent wait') return `reason: ${(r as AgentWaitReply).reason}${(r as AgentWaitReply).alive === false ? ' (the session has exited)' : ''}${(r as AgentWaitReply).asking ? '\nasking: its CLI asks a question of its own (agent_question shows it)' : ''}\n\n${(r as AgentWaitReply).text || '(no output)'}`;
   if (verb === 'agent question') {

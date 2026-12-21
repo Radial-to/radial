@@ -277,11 +277,16 @@ test('without a browser, radial serve’s page work still refuses with what to r
   try {
     assert.equal((await radial(['open', site])).code, 0);
     const fields = await radial(['fields', site, '--json']);
-    assert.equal(fields.code, 6);
-    const reply = JSON.parse(fields.stdout) as ErrorReply;
-    assert.deepEqual([reply.code, reply.fix], ['no-browser', 'radial browser install']);
     const doctor = await radial(['doctor']);
-    assert.match(doctor.stdout, /missing {2}browser {4}Not installed\. Screenshots, page fields and migration compares need Chrome Headless Shell [\d.]+\.\n {22}Fix: radial browser install\n/);
+    if (fields.code === 0) {
+      // A Chrome or Chromium at one of the usual system paths (a Mac with Chrome, say) is the fallback for a missing download: that is the point of it.
+      assert.match(doctor.stdout, /\n {2}ok {7}browser {4}\S+ \(found on this machine: /);
+    } else {
+      assert.equal(fields.code, 6);
+      const reply = JSON.parse(fields.stdout) as ErrorReply;
+      assert.deepEqual([reply.code, reply.fix], ['no-browser', 'radial browser install']);
+      assert.match(doctor.stdout, /missing {2}browser {4}Not installed, and no Chrome or Chromium found at the usual system paths\. Screenshots, page fields and migration compares need Chrome Headless Shell [\d.]+ or a browser named in RADIAL_BROWSER_PATH\.\n {22}Fix: radial browser install\n/);
+    }
   } finally {
     await radial(['serve', 'stop']);
     fs.rmSync(scratch, { recursive: true, force: true });

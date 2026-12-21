@@ -1141,8 +1141,10 @@ export type CliFailureCode = 'not-open' | 'no-dev-server' | 'not-found' | 'no-en
 export interface CliFailure { ok: false; code: CliFailureCode; error: string; fix?: string; instead?: string; fixPrompt?: string; fixLabel?: string }
 /** The window's answer to each op when it worked (renderer.ts onCliRequest); `reload` reports its refusals with a reason instead. */
 export interface CliReplies {
-  shot: { ok: true; path: string; scale: 1 | 2; route: string };
-  fields: { ok: true; route: string; fields: ContentField[] };
+  /** status: the page's HTTP status when its document answered with an error (a missing route's 404); left out for a page that loaded. */
+  shot: { ok: true; path: string; scale: 1 | 2; route: string; status?: number };
+  /** status: as for shot. The fields are then the error page's own, not the site's. */
+  fields: { ok: true; route: string; fields: ContentField[]; status?: number };
   reload: { ok: true } | { ok: false; reason: 'not-open' | 'asleep' };
   close: { ok: true };
   visibleAgents: { ok: true; chatIds: string[]; termIds: string[] };

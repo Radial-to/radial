@@ -382,6 +382,85 @@ test('reload and restart resolve the project and pass the api result through', a
   });
 });
 
+test('a route that answers with an HTTP error lists its fields as the error page’s: the status and route said, stamped ids that edit nothing, and the listing replaces the last good one', async () => {
+  const calls: string[] = [];
+  const page = (route: string) => ({ kind: 'text' as const, selector: 'h1', tag: 'h1', role: 'Heading', text: route === '/missing' ? 'Page not found' : 'Welcome home', path: [{ tag: 'h1', nth: 0, cnt: 1 }] });
+  await withServer({
+    fields: async (dir, route) => ({ ok: true, route: route || '/', fields: [page(route || '/')], ...(route === '/missing' ? { status: 404 } : route === '/boom' ? { status: 500 } : {}) }),
+    editText: async (dir, a) => { calls.push(`${a.route}:${a.find}`); return { ok: true, relFile: 'index.html', line: 3 }; },
+  }, async ({ c }) => {
+    c.send({ op: 'fields', reqId: 'g', target: '/open/site', route: '/' }); const good = await c.reply('g');
+    assert.deepEqual([good.ok, 'status' in good, 'missing' in good], [true, false, false], 'a normal page’s reply carries nothing new');
+    assert.match(good.fields![0].id, /^f1-[0-9a-f]{8}$/);
+    const oldF = good.fields![0].id;
+    c.send({ op: 'fields', reqId: 'm', target: '/open/site', route: '/missing' }); const gone = await c.reply('m');
+    assert.deepEqual([gone.ok, gone.route, gone.status, gone.missing], [true, '/missing', 404, true]);
+    assert.match(gone.fields![0].id, /^e1-[0-9a-f]{8}$/); assert.equal(gone.fields![0].errorPage, 404, 'labeled as the error page’s');
+    const eId = gone.fields![0].id;
+    // The older listing's f id must not answer for this page, and the error page's own id is refused.
+    c.send({ op: 'editText', reqId: 'x1', target: '/open/site', field: oldF, to: 'Hi' }); const stale = await c.reply('x1');
+    assert.equal(stale.code, 'bad-request'); assert.match(stale.error!, /^The last listing, \/missing, was HTTP 404: a page that doesn't exist on the site\. Its fields are the error page's, so no edit goes by f1-/);
+    c.send({ op: 'editText', reqId: 'x2', target: '/open/site', field: eId, to: 'Hi' }); assert.match((await c.reply('x2')).error!, /no edit goes by e1-/);
+    c.send({ op: 'editText', reqId: 'x2b', target: '/open/site', field: 'e1', to: 'Hi' }); assert.match((await c.reply('x2b')).error!, /no edit goes by e1\./, 'and so is the short form');
+    c.send({ op: 'editImage', reqId: 'x3', target: '/open/site', field: eId, file: '/tmp/new.png' }); assert.equal((await c.reply('x3')).code, 'bad-request');
+    c.send({ op: 'duplicateElement', reqId: 'x3d', target: '/open/site', field: eId }); const dup = await c.reply('x3d');
+    assert.equal(dup.code, 'bad-request'); assert.match(dup.error!, /so no duplicate goes by e1-/);
+    assert.deepEqual(calls, [], 'nothing was edited');
+    // Another HTTP error is an error page, not a missing route.
+    c.send({ op: 'fields', reqId: 'b', target: '/open/site', route: '/boom' }); const boom = await c.reply('b');
+    assert.deepEqual([boom.status, boom.missing], [500, undefined]); assert.match(boom.fields![0].id, /^e1-/);
+    c.send({ op: 'editText', reqId: 'x4', target: '/open/site', field: boom.fields![0].id, to: 'Hi' }); assert.match((await c.reply('x4')).error!, /an error page\. Its fields/);
+    // A good route afterwards is a normal listing again, and edits through it as before; --find edits are not touched by any of this.
+    c.send({ op: 'fields', reqId: 'g2', target: '/open/site', route: '/' }); const again = await c.reply('g2'); assert.match(again.fields![0].id, /^f1-/);
+    c.send({ op: 'editText', reqId: 'x5', target: '/open/site', field: again.fields![0].id, to: 'Hi' }); assert.equal((await c.reply('x5')).ok, true);
+    c.send({ op: 'fields', reqId: 'm2', target: '/open/site', route: '/missing' }); await c.reply('m2');
+    c.send({ op: 'editText', reqId: 'x6', target: '/open/site', find: 'Welcome home', route: '/', to: 'Hello' }); assert.equal((await c.reply('x6')).ok, true, 'by wording and route, with no field, as ever');
+    assert.deepEqual(calls, ['/:Welcome home', '/:Welcome home']);
+  });
+});
+
+test('error-page ids and page ids together: an old f id after a newer listing is refused, an e id is refused while the error page is the last listing and by its stamp after a normal listing, a short f3 resolves on the current listing, and edit_text, swap_image and duplicate_element take the new ids', async () => {
+  const calls: string[] = [];
+  const fields = [
+    { kind: 'text' as const, selector: 'h1', tag: 'h1', role: 'Heading', text: 'Welcome home', path: [{ tag: 'section', nth: 0, cnt: 1 }, { tag: 'h1', nth: 0, cnt: 1 }] },
+    { kind: 'image' as const, selector: 'img', tag: 'img', role: 'Image', src: '/img/hero.png' },
+    { kind: 'text' as const, selector: 'p', tag: 'p', role: 'Body', text: 'Fast links', path: [{ tag: 'li', nth: 0, cnt: 3 }, { tag: 'p', nth: 0, cnt: 1 }] },
+  ];
+  await withServer({
+    fields: async (dir, route) => ({ ok: true, route: route || '/', fields, ...(route === '/missing' ? { status: 404 } : {}) }),
+    editText: async (dir, a) => { calls.push(`text:${a.find}`); return { ok: true, relFile: 'index.html', line: 3 }; },
+    editImage: async (dir, a) => { calls.push(`image:${a.src}`); return { ok: true, relFile: 'index.html', line: 5, newSrc: '/img/hero-radial.png', copiedTo: 'public/img/hero-radial.png' }; },
+    duplicateElement: async (dir, path: unknown, route: string, at: number) => { calls.push(`duplicate:${route}:${at}`); return { ok: true, file: '/open/site/index.html', relFile: 'index.html', line: 4, start: 1, end: 2 }; },
+    fileExists: () => true,
+  } as FakeMethods, async ({ c }) => {
+    const list = async (reqId: string, route: string) => { c.send({ op: 'fields', reqId, target: '/open/site', route }); return c.reply(reqId); };
+    const first = await list('a1', '/');
+    const second = await list('a2', '/');
+    const [f1, f2, f3] = second.fields!.map((f) => f.id);
+    const old = first.fields![0].id;
+    assert.notEqual(old.split('-')[1], f1.split('-')[1], 'each listing has its own stamp');
+    // A stale f id from the older listing is refused, by every verb.
+    c.send({ op: 'editText', reqId: 's1', target: '/open/site', field: old, to: 'x' }); assert.equal((await c.reply('s1')).code, 'not-found');
+    c.send({ op: 'duplicateElement', reqId: 's2', target: '/open/site', field: old }); assert.equal((await c.reply('s2')).code, 'refused');
+    // A short f3 still names the current listing's third field.
+    c.send({ op: 'editText', reqId: 's3', target: '/open/site', field: 'f3', to: 'Faster links' }); assert.equal((await c.reply('s3')).ok, true);
+    // The new ids work for text, image and duplicate.
+    c.send({ op: 'editText', reqId: 't1', target: '/open/site', field: f1, to: 'Hello' }); assert.equal((await c.reply('t1')).ok, true);
+    c.send({ op: 'editImage', reqId: 'i1', target: '/open/site', field: f2, file: '/tmp/new.png' }); assert.equal((await c.reply('i1')).ok, true);
+    c.send({ op: 'duplicateElement', reqId: 'd1', target: '/open/site', field: f3, tag: 'li' }); const dup = await c.reply('d1');
+    assert.equal(dup.ok, true, JSON.stringify(dup));
+    assert.deepEqual(calls, ['text:Fast links', 'text:Welcome home', 'image:/img/hero.png', 'duplicate:/:0']);
+    // An error page, then a normal listing: the e id is refused in the first case by the status, in the second by its stamp.
+    const gone = await list('a3', '/missing'); const e1 = gone.fields![0].id;
+    c.send({ op: 'editText', reqId: 'e1', target: '/open/site', field: e1, to: 'x' }); assert.match((await c.reply('e1')).error!, /was HTTP 404/);
+    await list('a4', '/');
+    c.send({ op: 'editText', reqId: 'e2', target: '/open/site', field: e1, to: 'x' }); assert.equal((await c.reply('e2')).code, 'not-found', 'an old e id is refused by its stamp');
+    c.send({ op: 'editImage', reqId: 'e3', target: '/open/site', field: e1, file: '/tmp/new.png' }); assert.equal((await c.reply('e3')).code, 'not-found');
+    c.send({ op: 'duplicateElement', reqId: 'e4', target: '/open/site', field: e1 }); assert.equal((await c.reply('e4')).code, 'refused');
+    assert.equal(calls.length, 4, 'none of the refused ones changed anything');
+  });
+});
+
 test('fields lists the page with ids and caches it; edit text --field and edit image --field resolve through the cache', async () => {
   type ImageCall = ['editImage', ArgsOf<'editImage'>];
   const calls: (['editText', TextEditRequest] | ImageCall)[] = [];
