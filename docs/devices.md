@@ -1,0 +1,47 @@
+# Run Radial requests on your own computer
+
+`radial devices` lets a request you make in Radial run on your own computer, with the Claude Code or Codex you are already signed in to, so your own plan pays for it. You pair a computer once.
+
+```
+radial devices pair ABCD-EFGH     # the code Radial shows you; --name "Work Mac" to choose a name
+radial devices start              # takes requests until you press Ctrl-C
+radial devices status             # name, host, whether Radial can be reached, the agents found
+radial devices remove             # unpairs this computer and deletes its token file
+```
+
+Needs `radial-cli` 1.1.0 or newer, and Claude Code 2.1.257 or newer, or Codex, signed in on this computer.
+
+## What pairing does
+
+`radial devices pair` sends the code, this computer's name, its operating system and the CLI's version to Radial. Radial answers with a device token. The CLI keeps it in `device.json`, readable by you alone (mode 0600, in a folder only you can open):
+
+- Linux: `$XDG_CONFIG_HOME/radial/device.json`, or `~/.config/radial/device.json`
+- Mac: `~/Library/Application Support/radial/device.json`
+- Windows: `%APPDATA%\radial\device.json`
+
+The token is sent only to Radial, as an `Authorization: Bearer` header, and the CLI never prints or logs it. `radial devices remove` deletes the file and tells Radial. If you remove the computer in Radial, the next connection ends with "This device was removed. Pair it again." and the file is deleted.
+
+The address is `https://app.radial.to`. The `RADIAL_URL` environment variable changes it.
+
+## What runs where
+
+While `radial devices start` is running, this computer keeps one connection open to Radial. It says which agents it has and whether you are signed in to them. Each one is read from the agent's own status command (`claude auth status`, `codex login status`); Radial never opens an agent's files.
+
+For each request, on your computer:
+
+1. It fetches the repository into a cache folder (`~/.cache/radial` on Linux, `~/Library/Caches/radial` on a Mac), at the exact commit the request starts from. It uses a short-lived read-only GitHub token that Radial sends with the request. The token is held in memory, handed to git for that one fetch, and never written to a file, a URL or the agent's environment. Your own clone of the repository is never used or touched.
+2. It makes a fresh checkout for the request and runs the agent in the folder the request names, with attachments in a separate folder beside it.
+3. It prints one line for the request when it starts, finishes, is stopped or fails. Pressing Ctrl-C stops a running request first, then exits.
+4. It deletes the request's folder when it is done, whatever happened.
+
+One request runs at a time. Another one that arrives meanwhile is turned away.
+
+**Claude Code** gets only its file tools (read, edit, write, find, search), limited to the request's checkout, plus read-only access to the attachments. It runs with your own Claude Code settings and nothing a repository adds, with no shell, because Claude Code's shell sandbox limits writes but not reads, so a shell could read your other files. **Codex** runs in its `workspace-write` sandbox with the network off: it can only write in the request's folder, but like any Codex run it can read other files your user can read. Both run with your environment, minus `GIT_CONFIG_*` and `RADIAL_*` variables.
+
+## Your sign-in stays on your computer
+
+The agents use their own sign-in, on your computer, as they do when you run them yourself. Radial never receives, copies or moves a credential or an agent's configuration, and the CLI never reads those files.
+
+## What Radial receives
+
+Only the change. When the agent finishes, the CLI turns what changed in the checkout into a patch and sends that, with a short list of the steps the agent took (what it read and edited, in paths inside the repository) and the agent's final message. Radial never gets your files, the rest of the repository from your computer, your environment, or your sign-in. The CLI refuses to send a patch that is larger than 10 MiB, has more than 500 files or a file over 5 MiB, or contains a symbolic link, a submodule, a `.git` folder or a path outside the repository.

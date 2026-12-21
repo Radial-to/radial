@@ -648,6 +648,7 @@ async function main(argv: string[], io: CliIo = defaultIo()): Promise<ExitCode> 
     const running = positional[0] === 'create' && !flags.json ? await headless.hello(dataDirs.cliSocket(dataDirs.headlessDataDir(io.env), io.env), 1000) : null;
     return (await headless.tokenCommand(positional, flags, io, (running && running.listen) || null)) as ExitCode; // 0, 2, 3 or 6, as the CLI's
   }
+  if (verb.startsWith('devices ')) return (await (require('../headless/devices') as typeof import('../headless/devices')).command(verb, positional, flags, io)) as ExitCode; // 0, 1 or 2, as the CLI's
   if (verb === 'browser' || verb === 'doctor') {
     // About radial serve's machine; Radial for Mac shows pages in its own window.
     if (cliFlavor(io.env) === 'packaged') { io.stdout.write(`Radial for Mac shows pages in its own window, so it needs no browser install. \`radial ${verb}\` is for radial serve (a VM, a container, a Linux server).\n`); return 0; }

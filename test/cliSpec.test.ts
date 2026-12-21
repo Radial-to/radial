@@ -24,7 +24,7 @@ test('every verb has a name, a summary, and a lane', () => {
   }
   assert.ok(names.has('open') && names.has('ls') && names.has('context') && names.has('url'));
   for (const v of ['edit text', 'edit image', 'meta set', 'comments add', 'comments resolve', 'sync', 'publish', 'moments', 'moments record', 'moments restore', 'agent start', 'agent send', 'agent output', 'agent wait', 'agent question', 'agent answer', 'agent list', 'agent kill', 'agent keep', 'reload', 'restart', 'fields', 'context add', 'refs add', 'refs remove', 'rules add', 'undo', 'redo', 'home', 'tokens', 'tokens set']) assert.ok(names.has(v), `verb ${v}`);
-  assert.deepEqual(spec.groups().sort(), ['agent', 'comments', 'context', 'edit', 'meta', 'migrate', 'moments', 'refs', 'rules', 'tokens']);
+  assert.deepEqual(spec.groups().sort(), ['agent', 'comments', 'context', 'devices', 'edit', 'meta', 'migrate', 'moments', 'refs', 'rules', 'tokens']);
   assert.equal(spec.byOp('agentStart')!.name, 'agent start');
   assert.equal(spec.byName('agent start')!.lane, 'agent'); assert.equal(spec.byName('publish')!.lane, 'write');
 });
