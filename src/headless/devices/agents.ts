@@ -52,7 +52,7 @@ export function runShort(bin: string, args: string[], env: NodeJS.ProcessEnv, ti
 export function signedInFrom(id: AgentId, r: Ran): boolean | null {
   if (r.missing || r.timedOut) return null;
   const text = r.stdout.trim();
-  if (id === 'antigravity') return r.code === 0 && /signed in as .+\(Google OAuth\)/i.test(text);
+  if (id === 'antigravity') return r.code === 0 && /^Signed in(?: as [^\r\n]+)? \(Google OAuth(?:,[^\r\n)]*)?\)\.?$/im.test(text);
   if (id === 'claude-code') {
     try { const j = JSON.parse(text) as { loggedIn?: unknown }; if (typeof j.loggedIn === 'boolean') return j.loggedIn; } catch { /* not JSON: the exit code and words below */ }
   }
@@ -122,11 +122,11 @@ export function codexLaunch(j: JobSpec): Launch {
 export function antigravityLaunch(j: JobSpec): Launch {
   const permissions = {
     allow: [`read_file(${j.cwd})`, `write_file(${j.cwd})`, `read_file(${j.attachments})`],
-    deny: ['command(*)', 'mcp(*)', 'read_url(*)', 'execute_url(*)', `write_file(${j.attachments})`,
+    deny: ['command(*)', 'mcp(*)', 'read_url(*)', 'download_url(*)', 'execute_url(*)', `write_file(${j.attachments})`,
       `write_file(${path.join(j.cwd, '.git')})`, `read_file(${path.join(j.cwd, '.git')})`],
   };
   const args = ['--no-server', '--disable-slash-commands', '--sandbox', '--mode', 'accept-edits',
-    '--settings', JSON.stringify({ permissions }), '--input-format', 'stream-json', '--output-format', 'stream-json', '-p', ''];
+    '--settings', JSON.stringify({ allowNonWorkspaceAccess: false, permissions }), '--input-format', 'stream-json', '--output-format', 'stream-json', '-p', ''];
   const content = [`Work only in ${j.cwd}. Use absolute paths and built-in file tools. Do not run commands. Attachments in ${j.attachments} are read-only.`, j.instructions, j.prompt].join('\n\n');
   return { bin: 'agy', args, stdin: JSON.stringify({ event: 'user', message: { content } }) + '\n' };
 }

@@ -317,7 +317,13 @@ test('Antigravity uses its own sign-in, reads a single turn from stdin and retur
 
 test('Antigravity requires Google sign-in and keeps provider errors and progress private', () => {
   const n = { cwd: '/site', root: '/job', attachments: '/files', secrets: [] };
-  assert.equal(agents.signedInFrom('antigravity', { code: 0, stdout: 'Unknown', timedOut: false, missing: false }), false);
+  const signedIn = (stdout: string, code = 0) => agents.signedInFrom('antigravity', { code, stdout, timedOut: false, missing: false });
+  assert.equal(signedIn('Signed in as test@example.invalid (Google OAuth).'), true);
+  assert.equal(signedIn('Signed in (Google OAuth, tier: premium).'), true);
+  assert.equal(signedIn('Signed in (Google OAuth).', 1), false);
+  assert.equal(signedIn('Not signed in (Google OAuth).'), false);
+  assert.equal(signedIn('Signed in (Google Cloud / Enterprise).'), false);
+  assert.equal(signedIn('Unknown'), false);
   assert.deepEqual(agents.googleEnv({ PATH: 'bin', GOOGLE_API_KEY: 'unused', GEMINI_API_KEY: 'unused', RADIAL_URL: 'unused' }), { PATH: 'bin' });
   assert.equal(agents.parseAntigravity('{"event":"step_update"}', n), null);
   const failure = agents.parseAntigravity('{"event":"result","result":{"status":"ERROR","error":"private quota error"}}', n);

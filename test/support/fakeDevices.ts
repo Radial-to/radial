@@ -218,12 +218,14 @@ const AGY = String.raw`#!/usr/bin/env node
 const fs = require('fs'), path = require('path');
 const a = process.argv.slice(2);
 if (a[0] === '--version') { console.log('1.6.4'); process.exit(0); }
-if (a[0] === 'login' && a[1] === '--status') { console.log('Signed in as test@example.invalid (Google OAuth).'); process.exit(0); }
+if (a[0] === 'login' && a[1] === '--status') { console.log('Signed in as test@example.invalid (Google OAuth, project: example, tier: premium).'); process.exit(0); }
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
-const perms = JSON.parse(a[a.indexOf('--settings') + 1]).permissions;
+const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
+const perms = settings.permissions;
 const site = perms.allow[1].slice('write_file('.length, -1);
 const ok = input.event === 'user' && input.message.content.includes('Change the heading.') && input.message.content.includes('Be brief.')
   && a.includes('--disable-slash-commands') && a.includes('--no-server') && !a.join(' ').includes('Change the heading.')
+  && settings.allowNonWorkspaceAccess === false && perms.deny.includes('download_url(*)')
   && perms.deny.includes('command(*)') && perms.deny.includes('mcp(*)') && process.cwd() !== site && !process.env.RADIAL_URL;
 if (!ok) process.exit(2);
 fs.writeFileSync(path.join(site, 'index.html'), '<h1>Hello again</h1>\n');
