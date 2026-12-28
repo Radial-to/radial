@@ -59,7 +59,7 @@ export function killAllNow(): void {
 
 type JobState = { cancelled: string | null; timedOut: boolean; ac: AbortController; kill: null | (() => Promise<void>) };
 
-const KINDS: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+const KINDS: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor' };
 
 export class Runner {
   private current: { jobId: string; cancel(reason: string): Promise<void> } | null = null;
@@ -122,10 +122,12 @@ export class Runner {
       if (bad) return this.fail(jobId, 'internal', bad);
       const found = this.d.agents().find((a) => a.id === job.agent.id);
       const label = KINDS[job.agent.id] || plain(job.agent.id, 40);
-      if (job.agent.id !== 'claude-code' && job.agent.id !== 'codex') return this.fail(jobId, 'agent_failed', `${label} is not supported for jobs yet.`);
+      if (job.agent.id !== 'claude-code' && job.agent.id !== 'codex' && job.agent.id !== 'antigravity') return this.fail(jobId, 'agent_failed', `${label} is not supported for jobs yet.`);
       if (!found) return this.fail(jobId, 'agent_missing', `${label} is not installed on this computer.`);
       if (found.signedIn === false) return this.fail(jobId, 'agent_signed_out', `${label} is signed out on this computer. Sign in to it, then try again.`);
       if (job.agent.id === 'claude-code' && !agents.versionAtLeast(found.version, agents.CLAUDE_MIN)) return this.fail(jobId, 'agent_failed', `Claude Code ${agents.CLAUDE_MIN} or newer is needed to keep jobs inside their folder. Update it, then try again.`);
+      const google = job.agent.id === 'antigravity';
+      if (google && (found.signedIn !== true || !agents.versionAtLeast(found.version, agents.ANTIGRAVITY_MIN))) return this.fail(jobId, 'agent_signed_out', 'Update Antigravity and sign in with Google on this computer.');
       this.d.log(`Started ${jobId}: ${label} on ${job.repo.cloneUrl.replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '')}.`);
 
       // The repository: the read token is used for this fetch and then dropped.
@@ -145,8 +147,16 @@ export class Runner {
 
       const spec: agents.JobSpec = { cwd: co.cwd, attachments: co.attachments, model: job.agent.model || null, instructions: [job.instructions || '', CLI_RULES].filter(Boolean).join('\n\n'), prompt: (job.prompt || '').split('{attachments}').join(co.attachments), maxTurns: job.limits?.maxTurns || 40 };
       if (job.agent.id === 'codex') { spec.tmp = path.join(co.root, 'tmp'); fs.mkdirSync(spec.tmp, { mode: 0o700 }); }
-      const launch = job.agent.id === 'claude-code' ? agents.claudeLaunch(spec) : agents.codexLaunch(spec);
-      const outcome = await this.agent(job, launch, co.cwd, names, state);
+      const working = google ? path.join(co.root, 'session') : co.cwd;
+      if (google) {
+        if (fs.realpathSync(co.cwd) !== path.resolve(fs.realpathSync(co.checkout), path.relative(co.checkout, co.cwd)) || fs.readdirSync(co.cwd, { recursive: true, withFileTypes: true }).some((entry) => entry.isSymbolicLink())) {
+          return this.fail(jobId, 'agent_failed', 'Antigravity needs a site folder without symbolic links.');
+        }
+        if (/[()*\r\n]/.test(co.cwd + co.attachments)) return this.fail(jobId, 'agent_failed', 'Antigravity cannot scope file access to this folder.');
+        fs.mkdirSync(working, { mode: 0o700 });
+      }
+      const launch = google ? agents.antigravityLaunch(spec) : job.agent.id === 'claude-code' ? agents.claudeLaunch(spec) : agents.codexLaunch(spec);
+      const outcome = await this.agent(job, launch, working, names, state);
       if (outcome.kind === 'stopped' || state.cancelled) return this.stopped(jobId);
       if (outcome.kind === 'timeout') return this.fail(jobId, 'timeout', 'The job ran past its time limit.');
       if (outcome.kind === 'error') return this.fail(jobId, outcome.code, outcome.message);
@@ -231,7 +241,7 @@ export class Runner {
     { kind: 'done'; final: string } | { kind: 'stopped' } | { kind: 'timeout' } | { kind: 'error'; code: agents.ErrorCode; message: string }> {
     return new Promise((resolve) => {
       let child: ReturnType<typeof spawn>;
-      try { child = spawn(launch.bin, launch.args, { cwd, env: { ...agents.agentEnv(process.env), ...(launch.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], detached: true }); }
+      try { child = spawn(launch.bin, launch.args, { cwd, env: job.agent.id === 'antigravity' ? agents.googleEnv(process.env) : { ...agents.agentEnv(process.env), ...(launch.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], detached: true }); }
       catch { return resolve({ kind: 'error', code: 'agent_missing', message: `${KINDS[job.agent.id]} could not be started.` }); }
       let seq = 0, buf = '', lastText = '', final = '', ended = false, settled = false, err = '';
       let failure: { code: agents.ErrorCode; message: string } | null = null;
@@ -245,7 +255,7 @@ export class Runner {
       const claude = job.agent.id === 'claude-code';
       const onLine = (line: string) => {
         if (!line.trim()) return;
-        const p = claude ? agents.parseClaude(line, names) : agents.parseCodex(line, names, seen);
+        const p = job.agent.id === 'antigravity' ? agents.parseAntigravity(line, names) : claude ? agents.parseClaude(line, names) : agents.parseCodex(line, names, seen);
         if (!p) return;
         for (const s of p.steps) { this.d.send({ type: 'step', jobId: job.jobId, seq: ++seq, step: s }); if (s.kind === 'text') lastText = s.text; }
         if (p.final) final = p.final;
@@ -264,7 +274,7 @@ export class Runner {
         if (state.cancelled) return finish({ kind: 'stopped' });
         if (state.timedOut) return finish({ kind: 'timeout' });
         if (failure) return finish({ kind: 'error', code: failure.code, message: failure.message });
-        if (code !== 0 && !ended) {
+        if (job.agent.id === 'antigravity' ? code !== 0 || !ended : code !== 0 && !ended) {
           const m = /not logged in|log ?in|authentication|unauthori[sz]ed/i.test(err) ? { code: 'agent_signed_out' as const, message: `${KINDS[job.agent.id]} is signed out on this computer. Sign in to it, then try again.` }
             : /usage limit|rate.?limit|quota/i.test(err) ? { code: 'agent_limit' as const, message: `Your ${KINDS[job.agent.id]} plan has reached its limit for now.` }
             : { code: 'agent_failed' as const, message: `${KINDS[job.agent.id]} stopped with an error.` };

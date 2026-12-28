@@ -214,6 +214,22 @@ function run(prompt) {
 }
 `;
 
+const AGY = String.raw`#!/usr/bin/env node
+const fs = require('fs'), path = require('path');
+const a = process.argv.slice(2);
+if (a[0] === '--version') { console.log('1.6.4'); process.exit(0); }
+if (a[0] === 'login' && a[1] === '--status') { console.log('Signed in as test@example.invalid (Google OAuth).'); process.exit(0); }
+const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+const perms = JSON.parse(a[a.indexOf('--settings') + 1]).permissions;
+const site = perms.allow[1].slice('write_file('.length, -1);
+const ok = input.event === 'user' && input.message.content.includes('Change the heading.') && input.message.content.includes('Be brief.')
+  && a.includes('--disable-slash-commands') && a.includes('--no-server') && !a.join(' ').includes('Change the heading.')
+  && perms.deny.includes('command(*)') && perms.deny.includes('mcp(*)') && process.cwd() !== site && !process.env.RADIAL_URL;
+if (!ok) process.exit(2);
+fs.writeFileSync(path.join(site, 'index.html'), '<h1>Hello again</h1>\n');
+console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',response:'Changed the heading.'}}));
+`;
+
 const CURSOR = String.raw`#!/usr/bin/env node
 const a = process.argv.slice(2);
 if (a[0] === '--version') { console.log('2026.12.15-99da7c2'); process.exit(0); }
@@ -221,8 +237,8 @@ if (a[0] === 'status') { console.log('Not logged in'); process.exit(1); }
 `;
 
 /** A folder of `claude`, `codex` and `cursor-agent` commands that speak the agents' own command lines and event formats. */
-export function writeFakeAgents(dir: string, which: ('claude' | 'codex' | 'cursor-agent')[] = ['claude', 'codex', 'cursor-agent']): void {
+export function writeFakeAgents(dir: string, which: ('claude' | 'codex' | 'cursor-agent' | 'agy')[] = ['claude', 'codex', 'cursor-agent', 'agy']): void {
   fs.mkdirSync(dir, { recursive: true });
-  const src: Record<string, string> = { claude: CLAUDE, codex: CODEX, 'cursor-agent': CURSOR };
+  const src: Record<string, string> = { agy: AGY, claude: CLAUDE, codex: CODEX, 'cursor-agent': CURSOR };
   for (const n of which) { fs.writeFileSync(path.join(dir, n), src[n], { mode: 0o755 }); }
 }

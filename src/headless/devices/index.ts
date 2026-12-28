@@ -31,7 +31,7 @@ export const deps = {
 
 export const cliVersion = (): string => { try { return (require('../../../package.json') as { version: string }).version; } catch { return 'unknown'; } };
 
-const LABEL: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+const LABEL: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor' };
 const TOKEN = /^rdt_[A-Za-z0-9_-]{43}$/;
 
 /** The computer's name, as a person would call it: no `.local` or domain. */

@@ -7,10 +7,12 @@
 import { spawn } from 'child_process';
 import path from 'path';
 
-export type AgentId = 'claude-code' | 'codex' | 'cursor';
+export type AgentId = 'claude-code' | 'codex' | 'cursor' | 'antigravity';
 export interface AgentInfo { id: AgentId; version: string; signedIn: boolean | null }
 export type Step = { kind: 'text'; text: string } | { kind: 'tool'; verb: string; detail: string };
 export type ErrorCode = 'agent_missing' | 'agent_signed_out' | 'agent_limit' | 'agent_failed' | 'git_failed' | 'patch_too_big' | 'busy' | 'timeout' | 'internal';
+
+export const ANTIGRAVITY_MIN = '1.6.4';
 
 /** Claude Code's `blockReadsOutsideWorkingDirectories` (what keeps Read, Grep and Glob inside the job) arrived in this version. */
 export const CLAUDE_MIN = '2.1.257';
@@ -19,6 +21,7 @@ interface Tool { id: AgentId; bin: string; version: string[]; status: string[] }
 const TOOLS: Tool[] = [
   { id: 'claude-code', bin: 'claude', version: ['--version'], status: ['auth', 'status'] },
   { id: 'codex', bin: 'codex', version: ['--version'], status: ['login', 'status'] },
+  { id: 'antigravity', bin: 'agy', version: ['--version'], status: ['login', '--status'] },
   { id: 'cursor', bin: 'cursor-agent', version: ['--version'], status: ['status'] },
 ];
 
@@ -49,6 +52,7 @@ export function runShort(bin: string, args: string[], env: NodeJS.ProcessEnv, ti
 export function signedInFrom(id: AgentId, r: Ran): boolean | null {
   if (r.missing || r.timedOut) return null;
   const text = r.stdout.trim();
+  if (id === 'antigravity') return r.code === 0 && /signed in as .+\(Google OAuth\)/i.test(text);
   if (id === 'claude-code') {
     try { const j = JSON.parse(text) as { loggedIn?: unknown }; if (typeof j.loggedIn === 'boolean') return j.loggedIn; } catch { /* not JSON: the exit code and words below */ }
   }
@@ -61,10 +65,12 @@ export function signedInFrom(id: AgentId, r: Ran): boolean | null {
 export async function detectAgents(env: NodeJS.ProcessEnv): Promise<AgentInfo[]> {
   const e = agentEnv(env);
   const found = await Promise.all(TOOLS.map(async (t): Promise<AgentInfo | null> => {
-    const v = await runShort(t.bin, t.version, e);
+    const env = t.id === 'antigravity' ? googleEnv(e) : e;
+    const v = await runShort(t.bin, t.version, env);
     const version = /\d+\.\d+\.\d+/.exec(v.stdout)?.[0];
     if (v.missing || v.code !== 0 || !version) return null;
-    return { id: t.id, version, signedIn: signedInFrom(t.id, await runShort(t.bin, t.status, e)) };
+    if (t.id === 'antigravity' && !versionAtLeast(version, ANTIGRAVITY_MIN)) return null;
+    return { id: t.id, version, signedIn: signedInFrom(t.id, await runShort(t.bin, t.status, env)) };
   }));
   return found.filter((a): a is AgentInfo => !!a);
 }
@@ -108,6 +114,41 @@ export function codexLaunch(j: JobSpec): Launch {
   if (j.model) args.push('-m', j.model);
   args.push('-');
   return { bin: 'codex', args, stdin: j.instructions ? `${j.instructions}\n\n${j.prompt}` : j.prompt, ...(j.tmp ? { env: { TMPDIR: j.tmp } } : {}) };
+}
+
+/** Start outside the checkout so a site's own agent settings, hooks and plugins
+ * do not become the user's workspace configuration. Only the checkout can be
+ * edited. Never put the request or its instructions on the command line. */
+export function antigravityLaunch(j: JobSpec): Launch {
+  const permissions = {
+    allow: [`read_file(${j.cwd})`, `write_file(${j.cwd})`, `read_file(${j.attachments})`],
+    deny: ['command(*)', 'mcp(*)', 'read_url(*)', 'execute_url(*)', `write_file(${j.attachments})`,
+      `write_file(${path.join(j.cwd, '.git')})`, `read_file(${path.join(j.cwd, '.git')})`],
+  };
+  const args = ['--no-server', '--disable-slash-commands', '--sandbox', '--mode', 'accept-edits',
+    '--settings', JSON.stringify({ permissions }), '--input-format', 'stream-json', '--output-format', 'stream-json', '-p', ''];
+  const content = [`Work only in ${j.cwd}. Use absolute paths and built-in file tools. Do not run commands. Attachments in ${j.attachments} are read-only.`, j.instructions, j.prompt].join('\n\n');
+  return { bin: 'agy', args, stdin: JSON.stringify({ event: 'user', message: { content } }) + '\n' };
+}
+
+/** No API key or alternate provider when a device was chosen for its Google sign-in. */
+export function googleEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TMPDIR|XDG_\w+|DBUS_SESSION_BUS_ADDRESS|SYSTEMROOT|APPDATA|LOCALAPPDATA|USERPROFILE|TEMP|TMP)$/i.test(k)));
+}
+
+/** Only the terminal result is the answer. Never relay tool arguments, reasoning or raw provider errors. */
+export function parseAntigravity(line: string, n: Names): Parsed | null {
+  let event;
+  try { event = JSON.parse(line); } catch { return null; }
+  if (event?.event !== 'result') return null;
+  const result = event.result;
+  if (result?.status === 'SUCCESS' && typeof result.response === 'string') {
+    return { steps: [], final: clean(result.response, n), end: true };
+  }
+  const error = typeof result?.error === 'string' ? result.error : '';
+  if (LIMIT.test(error)) return { steps: [], error: { code: 'agent_limit', message: 'Antigravity has reached its usage limit for now.' } };
+  if (/sign[ -]?in|login|unauthenticated|authentication/i.test(error)) return { steps: [], error: { code: 'agent_signed_out', message: 'Sign in to Antigravity on this computer, then try again.' } };
+  return { steps: [], error: { code: 'agent_failed', message: 'Antigravity did not finish this request.' } };
 }
 
 /** What a line of an agent's output means for the job. */

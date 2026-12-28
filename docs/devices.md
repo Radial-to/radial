@@ -1,6 +1,6 @@
 # Run Radial requests on your own computer
 
-`radial devices` lets a request you make in Radial run on your own computer, with the Claude Code or Codex you are already signed in to, so your own plan pays for it. You pair a computer once.
+`radial devices` lets a request you make in Radial run on your own computer, with Claude Code, Codex or Antigravity signed in there, so your own plan pays for it. You pair a computer once.
 
 ```
 radial devices pair ABCD-EFGH     # the code Radial shows you; --name "Work Mac" to choose a name
@@ -9,7 +9,7 @@ radial devices status             # name, host, whether Radial can be reached, t
 radial devices remove             # unpairs this computer and deletes its token file
 ```
 
-Needs `radial-cli` 1.1.0 or newer, and Claude Code 2.1.257 or newer, or Codex, signed in on this computer.
+Needs `radial-cli` 1.1.0 or newer, and Claude Code 2.1.257 or newer, Codex or Antigravity CLI 1.6.4 or newer, signed in on this computer.
 
 ## What pairing does
 
@@ -27,7 +27,7 @@ Agents are told not to create or change binary files or write credentials into f
 
 ## What runs where
 
-While `radial devices start` is running, this computer keeps one connection open to Radial. It says which agents it has and whether you are signed in to them. Each one is read from the agent's own status command (`claude auth status`, `codex login status`); Radial never opens an agent's files.
+While `radial devices start` is running, this computer keeps one connection open to Radial. It says which agents it has and whether you are signed in to them. Each one is read from the agent's own status command (`claude auth status`, `codex login status`, `agy login --status`); Radial never opens an agent's files.
 
 For each request, on your computer:
 
@@ -38,7 +38,9 @@ For each request, on your computer:
 
 One request runs at a time. Another one that arrives meanwhile is turned away.
 
-**Claude Code** gets only its file tools (read, edit, write, find, search), limited to the request's checkout, plus read-only access to the attachments. It runs with your own Claude Code settings and nothing a repository adds, with no shell, because Claude Code's shell sandbox limits writes but not reads, so a shell could read your other files. **Codex** runs in its `workspace-write` sandbox with the network off, and with Codex's own options that leave out `/tmp` and the `$TMPDIR` folder (`exclude_slash_tmp` and `exclude_tmpdir_env_var`; Codex 0.178 accepts them and starts). Each Codex request gets its own private temporary folder, beside the checkout in the request's cache folder (not inside it, so nothing from it can end up in the change), with `TMPDIR` pointing at it and Codex allowed to write there; it is deleted with the request. Besides the request's folder and that one, Codex can write only the small system folders it keeps itself, such as its own state under your Codex home. It can read any file your user can read, because Codex's sandbox limits writes and the network, not reads. Claude Code's file tools, by contrast, cannot read outside the request's folder. Both run with your environment, minus `GIT_CONFIG_*` and `RADIAL_*` variables.
+**Claude Code** gets only its file tools (read, edit, write, find, search), limited to the request's checkout, plus read-only access to the attachments. It runs with your own Claude Code settings and nothing a repository adds, with no shell, because Claude Code's shell sandbox limits writes but not reads, so a shell could read your other files. **Antigravity** runs with the model selected in the official Google CLI. Sign in with `agy login` first. The CLI starts in a fresh folder and receives permission to edit the site and read the attachments. It disables shell commands, MCP and web tools for the request. Sites containing symbolic links are unsupported. Google may retain the conversation under your account settings.
+
+**Codex** runs in its `workspace-write` sandbox with the network off, and with Codex's own options that leave out `/tmp` and the `$TMPDIR` folder (`exclude_slash_tmp` and `exclude_tmpdir_env_var`; Codex 0.178 accepts them and starts). Each Codex request gets its own private temporary folder, beside the checkout in the request's cache folder (not inside it, so nothing from it can end up in the change), with `TMPDIR` pointing at it and Codex allowed to write there; it is deleted with the request. Besides the request's folder and that one, Codex can write only the small system folders it keeps itself, such as its own state under your Codex home. It can read any file your user can read, because Codex's sandbox limits writes and the network, not reads. Claude Code's file tools, by contrast, cannot read outside the request's folder. Both run with your environment, minus `GIT_CONFIG_*` and `RADIAL_*` variables.
 
 ## Your sign-in stays on your computer
 

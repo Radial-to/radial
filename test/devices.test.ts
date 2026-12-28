@@ -160,7 +160,7 @@ test('connect: the token goes as a Bearer header and never in the URL; hello say
   assert.ok(!rig.server.connects[0].url.includes('rdt_') && !rig.server.connects[0].url.includes('?'), 'the token is not in the URL');
   const hello = rig.server.received.find((m) => m.type === 'hello')!;
   assert.deepEqual([hello.os, hello.arch, hello.name, hello.running], [process.platform, process.arch, devices.defaultName(), null]);
-  assert.deepEqual(hello.agents, [{ id: 'claude-code', version: '2.1.353', signedIn: true }, { id: 'codex', version: '0.178.0', signedIn: true }, { id: 'cursor', version: '2026.12.15', signedIn: false }]);
+  assert.deepEqual(hello.agents, [{ id: 'claude-code', version: '2.1.353', signedIn: true }, { id: 'codex', version: '0.178.0', signedIn: true }, { id: 'antigravity', version: '1.6.4', signedIn: true }, { id: 'cursor', version: '2026.12.15', signedIn: false }]);
   await rig.server.waitFor((m) => m.type === 'ping');
   assert.match(lines().join('\n'), /Connected as .*\. Waiting for jobs\./);
   assert.equal(await run.stop(), 0);
@@ -171,7 +171,7 @@ test('sign-in comes only from the agentâ€™s own status command: signed out reads
   await setup(); await paired();
   process.env.FAKE_SIGNED_OUT = '1'; process.env.FAKE_CODEX_OUT = '1';
   const found = await agents.detectAgents(process.env);
-  assert.deepEqual(found.map((a) => [a.id, a.signedIn]), [['claude-code', false], ['codex', false], ['cursor', false]]);
+  assert.deepEqual(found.map((a) => [a.id, a.signedIn]), [['claude-code', false], ['codex', false], ['antigravity', true], ['cursor', false]]);
   assert.equal(agents.signedInFrom('codex', { code: 0, stdout: 'Logged in using ChatGPT', timedOut: false, missing: false }), true);
   assert.equal(agents.signedInFrom('codex', { code: null, stdout: '', timedOut: true, missing: false }), null);
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'headless', 'devices', 'agents.ts'), 'utf8');
@@ -301,6 +301,28 @@ test('no change is "unchanged" with no patch; a repository folder is the agentâ€
   assert.match(rig.server.patches[0].body.toString(), /^diff --git a\/web\/index\.html b\/web\/index\.html/m);
   assert.deepEqual(forJob('job_b').filter((m) => m.type === 'step').slice(1, 2).map((m) => m.step), [{ kind: 'tool', verb: 'Read', detail: 'index.html' }]);
   await run.stop();
+});
+
+test('Antigravity uses its own sign-in, reads a single turn from stdin and returns the checkout patch', async () => {
+  await setup(); await paired();
+  const run = await started();
+  try {
+    rig.server.send(job({ agent: { id: 'antigravity', model: null } }));
+    const res = await result();
+    assert.equal(res.outcome, 'changed');
+    assert.equal(res.final, 'Changed the heading.');
+    assert.equal(res.patch.files, 1);
+  } finally { await run.stop(); }
+});
+
+test('Antigravity requires Google sign-in and keeps provider errors and progress private', () => {
+  const n = { cwd: '/site', root: '/job', attachments: '/files', secrets: [] };
+  assert.equal(agents.signedInFrom('antigravity', { code: 0, stdout: 'Unknown', timedOut: false, missing: false }), false);
+  assert.deepEqual(agents.googleEnv({ PATH: 'bin', GOOGLE_API_KEY: 'unused', GEMINI_API_KEY: 'unused', RADIAL_URL: 'unused' }), { PATH: 'bin' });
+  assert.equal(agents.parseAntigravity('{"event":"step_update"}', n), null);
+  const failure = agents.parseAntigravity('{"event":"result","result":{"status":"ERROR","error":"private quota error"}}', n);
+  assert.equal(failure?.error?.code, 'agent_limit');
+  assert.ok(!JSON.stringify(failure).includes('private'));
 });
 
 test('a job with Codex: its flags, the instructions in front of the prompt, and its events as steps (Ran, Wrote, Edited, Deleted, Searched, text)', async () => {
@@ -533,11 +555,11 @@ test('status shows the name, the host, whether it can be reached and each agent 
   assert.match(rig.err.join(''), /This computer is not paired/);
   await paired(); rig.out.length = 0;
   assert.equal(await devices.command('devices status', [], {}, rig.io), 0);
-  assert.equal(rig.out.join(''), `Name:   ${devices.defaultName()}\nHost:   127.0.0.1:${rig.server.port}\nReach:  can reach it\nAgents:\n  Claude Code 2.1.353, signed in\n  Codex 0.178.0, signed in\n  Cursor 2026.12.15, signed out (not used for jobs yet)\n`);
+  assert.equal(rig.out.join(''), `Name:   ${devices.defaultName()}\nHost:   127.0.0.1:${rig.server.port}\nReach:  can reach it\nAgents:\n  Claude Code 2.1.353, signed in\n  Codex 0.178.0, signed in\n  Antigravity 1.6.4, signed in\n  Cursor 2026.12.15, signed out (not used for jobs yet)\n`);
   assert.equal(rig.server.connects.length, 0, 'status does not connect, so it cannot take over a running start');
   rig.out.length = 0;
   assert.equal(await devices.command('devices status', [], { json: true }, rig.io), 0);
-  assert.deepEqual(JSON.parse(rig.out.join('')).agents.map((a: { id: string }) => a.id), ['claude-code', 'codex', 'cursor']);
+  assert.deepEqual(JSON.parse(rig.out.join('')).agents.map((a: { id: string }) => a.id), ['claude-code', 'codex', 'antigravity', 'cursor']);
   assert.ok(!rig.out.join('').includes(rig.server.token));
   rig.out.length = 0;
   assert.equal(await devices.command('devices remove', [], {}, rig.io), 0);
