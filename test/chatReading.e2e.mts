@@ -10,7 +10,7 @@ declare function openProjectPath(dir: string): Promise<unknown>;
 declare function agentTab(): { repoDir: string };
 declare const window: Window & typeof globalThis & {
   radial: RadialApi;
-  RadialNativeChat: { createFor(tab: { repoDir: string }, engine: 'codex'): Promise<unknown>; select(id: string): Promise<void> };
+  RadialNativeChat: { send(text: string): Promise<boolean>; stage(text: string): boolean; createFor(tab: { repoDir: string }, engine: 'codex'): Promise<unknown>; select(id: string): Promise<void> };
 };
 
 test('local changes are reviewable in the answer and a reader can leave and return mid-stream', { timeout: 45000 }, async () => {
@@ -83,6 +83,24 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     await log.getByText('Preview ready', { exact: true }).waitFor();
     assert.equal(await log.locator('.native-chat-message.user').count(), 3);
     assert.equal(await input.inputValue(), 'This draft stays here');
+    // Pasting in the composer must bypass the dock's terminal paste handler.
+    await input.evaluate(el => {
+      const data = new DataTransfer();
+      const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+      data.items.add(new File([png], 'paste.png', { type: 'image/png' }));
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    const chip = page.locator('#nativeChatForm').getByRole('button', { name: /^Remove / });
+    await chip.waitFor();
+    assert.equal(await input.inputValue(), 'This draft stays here');
+    assert.equal(await page.evaluate(() => window.RadialNativeChat.send('Rich response demo from another control')), true);
+    const message = await page.evaluate(async id => (await window.radial.nativeChatGet(id!)).messages.filter(m => m.role === 'user').at(-1), id);
+    assert.equal(message?.text, 'Rich response demo from another control');
+    assert.equal(message?.attachments?.length || 0, 0);
+    assert.equal(await chip.count(), 1);
+    assert.equal(await input.inputValue(), 'This draft stays here');
+    assert.equal(await page.evaluate(() => window.RadialNativeChat.stage('Additional context')), true);
+    assert.equal(await input.inputValue(), 'This draft stays here\n\nAdditional context');
     assert.deepEqual(errors, []);
   } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

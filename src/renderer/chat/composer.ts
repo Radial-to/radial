@@ -30,6 +30,7 @@
     }
     function add(item: ChatAttachment, targetKey: string): void { const list = drafts.get(targetKey) || []; if (!list.some(file => file.path === item.path)) { if (list.length >= 10) throw new Error('Attach up to 10 files per message.'); drafts.set(targetKey, [...list, item]); } }
     async function importFiles(list: File[]): Promise<void> {
+      if (input.readOnly) return;
       const targetKey = key(); loading++; refresh(); changed();
       try {
         for (const file of list) {
@@ -81,7 +82,7 @@
     });
     input.addEventListener('keydown', event => { if (!picker) return; if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); closePicker(); } else if (['ArrowDown', 'Enter'].includes(event.key) && !event.shiftKey) { event.preventDefault(); event.stopImmediatePropagation(); const first = picker.querySelector('button'); if (event.key === 'Enter') first?.click(); else first?.focus(); } }, true);
     document.addEventListener('pointerdown', event => { if (picker && !picker.contains(event.target as Node | null) && event.target !== input && event.target !== attach) closePicker(); });
-    return { files, refresh, closePicker, clear: target => { drafts.delete(target); refresh(); }, busy: () => loading > 0, take: () => { const list = files(); drafts.delete(key()); refresh(); return list; }, restore: (list, target = key()) => { drafts.set(target, list); refresh(); } };
+    return { files, refresh, closePicker, clear: target => { drafts.delete(target); refresh(); }, busy: () => loading > 0, restore: (list, target = key()) => { drafts.set(target, list); refresh(); } };
   }
   window.RadialChatComposer = { create };
 })();

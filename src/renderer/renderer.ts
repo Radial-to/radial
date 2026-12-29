@@ -4678,6 +4678,8 @@ function wireRightDockDrops(): void {
 document.addEventListener('paste', async (e) => {
   const dock = $('rightDock');
   if (!dock || !dock.contains(e.target as Node | null)) return;
+  // Chat imports clipboard files as attachments and keeps the typed draft.
+  if (e.target instanceof Element && e.target.closest('#nativeChatForm')) return;
   const tab = activeTab(); if (!tab) return;
   const imgs = clipboardImages(e);
   if (!imgs.length) return; // text pastes into the PTY as usual

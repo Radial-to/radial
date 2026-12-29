@@ -1142,7 +1142,7 @@ interface RadialNativeChatApi {
   quickEdit(id: string, text: string, refs: ChatVisualRef[], submit: boolean): Promise<boolean>;
   configure(hooks: NativeChatHooks): Promise<void>;
   refresh(): Promise<void> | undefined;
-  /** Sends the composer's text (or `text`); false when it couldn't. */
+  /** With no text, submit the draft. An explicit prompt leaves the draft and files alone. */
   send(text?: string, displayText?: string, allowQueue?: boolean): Promise<boolean>;
   /** Every chat with its rail stand-in, for Recent. */
   history(): { session: NativeChatRecord; term: TermSession }[];
@@ -1537,7 +1537,6 @@ interface ChatComposer {
   closePicker(): void;
   clear(target: string): void;
   busy(): boolean;
-  take(): ChatAttachment[];
   restore(list: ChatAttachment[], target?: string): void;
 }
 interface RadialChatComposerApi { create(options: ChatComposerOptions): ChatComposer }
