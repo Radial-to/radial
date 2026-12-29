@@ -8,7 +8,8 @@ import { launchApp } from './support/app.ts';
 
 declare const window: Window & { radial: RadialApi };
 declare function openProjectPath(dir: string): Promise<{ ok: boolean; error?: string }>;
-declare function activeTab(): { repoDir: string; webview: { executeJavaScript(s: string): Promise<string> } } | null;
+declare function closeTab(id: string, opts: { force: boolean }): Promise<void>;
+declare function activeTab(): { id: string; repoDir: string; webview: { executeJavaScript(s: string): Promise<string> } } | null;
 
 test('Node project in a spaced path opens with a working local terminal', { timeout: 90000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-platform-'));
@@ -28,6 +29,7 @@ test('Node project in a spaced path opens with a working local terminal', { time
   try {
     const page = await app.firstWindow();
     await page.waitForFunction(() => typeof openProjectPath === 'function');
+    console.log('Opening the Node project');
     const opened = await page.evaluate(dir => openProjectPath(dir), project);
     assert.ok(opened.ok, opened.error);
     const deadline = Date.now() + 40000;
@@ -39,6 +41,7 @@ test('Node project in a spaced path opens with a working local terminal', { time
       if (!rendered) await page.waitForTimeout(150);
     }
     assert.ok(rendered, 'preview rendered the local npm project');
+    console.log('Preview loaded, starting the terminal');
     const result = await page.evaluate(async () => {
       const { id } = await window.radial.termStart(activeTab()!.repoDir, 100, 32);
       if (!id) throw new Error('Terminal did not start');
@@ -57,8 +60,12 @@ test('Node project in a spaced path opens with a working local terminal', { time
       } finally { await window.radial.termKill(id); }
     });
     assert.equal(result, true, 'terminal executed Node and returned output');
+    console.log('Terminal returned output, closing the project');
+    await page.evaluate(() => closeTab(activeTab()!.id, { force: true }));
   } finally {
+    console.log('Closing Radial');
     await app.close();
+    console.log('Radial closed');
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
