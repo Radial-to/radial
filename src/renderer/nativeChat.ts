@@ -115,8 +115,20 @@
     try {
       const list = (await window.radial.nativeChatList(context.repoDir)).filter(s => s.home === context.home);
       if (!sameContext(context)) { contextKey = ''; return; }
-      const id = list.find(s => s.id === selected.get(key))?.id || list[0]?.id;
-      const chosen = id ? await window.radial.nativeChatGet(id) : null;
+      const summary = list.find(s => s.id === selected.get(key)) || list[0];
+      const id = summary?.id;
+      // Use fresh metadata (including the saved preview), but don't copy a
+      // whole idle transcript across IPC again if the window already has it.
+      // Offscreen events replace the cache entry with a summary, so an agent
+      // that kept working while we were away still gets a fresh snapshot.
+      let chosen: ChatSession | null = null;
+      if (summary) {
+        const cached = cache.get(summary.id);
+        if (summary.state === 'idle' && summary.revision && cached?.revision === summary.revision
+          && 'messages' in cached && cached.messages.length === summary.messageCount) {
+          chosen = { ...summary, messages: cached.messages };
+        } else chosen = await window.radial.nativeChatGet(summary.id);
+      }
       if (!sameContext(context)) { contextKey = ''; return; }
       // A chat picked or created meanwhile can be missing from the list, and its
       // own refresh follows (select): leave the panel to that one.

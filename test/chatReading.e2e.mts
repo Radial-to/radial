@@ -75,6 +75,14 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     await latest.waitFor({ state: 'hidden' });
     assert.ok(await log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 4));
     assert.equal(await input.inputValue(), 'This draft stays here');
+    // An idle transcript can be reused only until something changes offscreen.
+    await page.evaluate(() => window.RadialNativeChat.createFor(agentTab(), 'codex'));
+    await page.evaluate(id => window.radial.nativeChatSend(id!, 'Rich response demo while away'), id);
+    await page.waitForFunction(async id => (await window.radial.nativeChatGet(id!)).state === 'idle', id);
+    await page.evaluate(id => window.RadialNativeChat.select(id!), id);
+    await log.getByText('Preview ready', { exact: true }).waitFor();
+    assert.equal(await log.locator('.native-chat-message.user').count(), 3);
+    assert.equal(await input.inputValue(), 'This draft stays here');
     assert.deepEqual(errors, []);
   } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
