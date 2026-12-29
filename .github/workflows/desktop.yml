@@ -79,7 +79,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Package the unpacked Windows app
-        run: node_modules/.bin/electron-builder.cmd --win dir --x64 --publish never -c.win.signAndEditExecutable=false -c.electronDist=node_modules/electron/dist -c.npmRebuild=false
+        shell: cmd
+        run: node_modules\.bin\electron-builder.cmd --win dir --x64 --publish never -c.win.signAndEditExecutable=false -c.electronDist=node_modules/electron/dist -c.npmRebuild=false
       - name: Open the app and check chat rendering
         run: |
           $env:RADIAL_E2E_FOREGROUND = '1'
