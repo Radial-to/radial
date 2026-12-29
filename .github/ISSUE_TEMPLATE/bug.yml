@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Radial for Mac doesn't work the way it should.
+description: Something in Radial Desktop doesn't work the way it should.
 labels: [bug]
 body:
   - type: markdown
@@ -14,10 +14,10 @@ body:
     validations:
       required: true
   - type: input
-    id: macos
+    id: platform
     attributes:
-      label: macOS version
-      placeholder: "macOS 26.1"
+      label: Operating system, version and architecture
+      placeholder: "macOS 26.1 arm64, Windows 11 x64, or Ubuntu 24.04 x64 (X11 or Wayland)"
     validations:
       required: true
   - type: dropdown
@@ -37,6 +37,7 @@ body:
       label: Which app
       options:
         - The official app from radial.to
+        - A Windows or Linux test build from GitHub Actions
         - A build from source (Radial Dev)
     validations:
       required: true

@@ -1538,11 +1538,31 @@ function createTab(res: import('../shared/radialApi').OpenedProject, openSeq: nu
   // (SDK chat transcripts used to be restored here — removed 2026-07-27; old
   // per-project chat state in projectState is simply ignored.)
 
+  mountPreview(tab);
+  tabs.push(tab);
+  // Keep request order: a tab whose open was asked for earlier goes before one asked for later.
+  tab._openSeq = openSeq || ++_openSeq;
+  const later = tabs.findIndex((t) => t !== tab && t._openSeq! > tab._openSeq!);
+  if (later !== -1) { tabs.splice(tabs.indexOf(tab), 1); tabs.splice(later, 0, tab); }
+  $('emptyState').style.display = 'none';
+  renderTabBar();
+  // During a session restore, don't focus each tab as it loads (switching to a
+  // sleeping tab would WAKE it — defeating the cold restore); the restore
+  // handler focuses the active project once, at the end.
+  if (restoringSession) renderProjectsRail();
+  else switchTab(id);
+  // A sleeping tab has no server to load from — its first loadRoute happens on
+  // wake (session:setActive → resumed → loadRoute).
+  if (!tab.suspended) loadRoute(tab.currentRoute || (tab.pages[0] ? tab.pages[0].route : '/'), null, tab);
+}
+
+function mountPreview(tab: Tab): void {
   const wv = document.createElement('webview');
   wv.className = 'tab-webview';
   wv.setAttribute('allowpopups', '');
   wv.setAttribute('preload', window.radial.overlayPreloadUrl);
   wv.setAttribute('webpreferences', 'sandbox=no,contextIsolation=no');
+  wv.classList.toggle('active', tab.id === activeId);
   $('previews').appendChild(wv);
   tab.webview = wv;
 
@@ -1573,6 +1593,7 @@ function createTab(res: import('../shared/radialApi').OpenedProject, openSeq: nu
   wv.addEventListener('ipc-message', (e) => handleWebviewMessage(tab, e));
   // Main reports the crash, with its reason and exit code (processWatch.ts); the window only recovers from it.
   wv.addEventListener('render-process-gone', () => {
+    if (!wv.isConnected || tab.webview !== wv) return;
     // Recover at actual size so the reloaded page is easy to orient in.
     tab.vz = 1; tab.vtx = 0; tab.vty = 0;
     applyWidth(tab);
@@ -1595,6 +1616,7 @@ function createTab(res: import('../shared/radialApi').OpenedProject, openSeq: nu
     if (tab._loadRetries > 15) { toast('Dev server isn’t responding. Check the Log (⌘⇧L).', 'err'); return; }
     const nav = tab._nav;
     setTimeout(() => {
+      if (tab.webview !== wv || !wv.isConnected || tab.suspended) return;
       if (nav && tab._nav === nav) loadDocumentForNavigation(tab, nav);
       else { try { wv.loadURL(joinUrl(tab.baseUrl!, tab.currentRoute || '/')); } catch {} }
     }, 600);
@@ -1602,22 +1624,67 @@ function createTab(res: import('../shared/radialApi').OpenedProject, openSeq: nu
   wv.addEventListener('did-finish-load', () => { tab._loadRetries = 0; if (tab.id === activeId) applyWidth(tab); if (tab.animPaused) { try { wv.send('radial:set-animations-paused', true); } catch {} } if (!window.__firstPreviewMarked) { window.__firstPreviewMarked = true; try { window.radial.perfMark('first-preview'); } catch {} } setTimeout(() => captureTabThumb(tab), 600); });
   wv.addEventListener('did-start-loading', () => setPreviewLoading(true, tab));
   wv.addEventListener('did-stop-loading', () => { tab._documentUrl = null; setPreviewLoading(false, tab); });
+}
 
-  tabs.push(tab);
-  // Keep request order: a tab whose open was asked for earlier goes before one asked for later.
-  tab._openSeq = openSeq || ++_openSeq;
-  const later = tabs.findIndex((t) => t !== tab && t._openSeq! > tab._openSeq!);
-  if (later !== -1) { tabs.splice(tabs.indexOf(tab), 1); tabs.splice(later, 0, tab); }
-  $('emptyState').style.display = 'none';
-  renderTabBar();
-  // During a session restore, don't focus each tab as it loads (switching to a
-  // sleeping tab would WAKE it — defeating the cold restore); the restore
-  // handler focuses the active project once, at the end.
-  if (restoringSession) renderProjectsRail();
-  else switchTab(id);
-  // A sleeping tab has no server to load from — its first loadRoute happens on
-  // wake (session:setActive → resumed → loadRoute).
-  if (!tab.suspended) loadRoute(tab.currentRoute || (tab.pages[0] ? tab.pages[0].route : '/'), null, tab);
+// The server already sleeps after five idle minutes. Drop its browser process
+// too, unless the page holds input or is playing media. Never disturb a live tab.
+async function releaseSleepingPreview(tab: Tab): Promise<void> {
+  const wv = tab.webview;
+  if (!tab.suspended || inFront(tab) || !wv.isConnected || tab._nav || tab._documentLoading) return;
+  try {
+    const pos = await wv.executeJavaScript(`(() => {
+      if (document.querySelector('[contenteditable]:not([contenteditable="false"])')) return 'draft';
+      for (const field of document.querySelectorAll('input, textarea, option')) {
+        if (field.tagName === 'OPTION' ? field.selected !== field.defaultSelected && (field.defaultSelected || field.index > 0)
+          : field.value !== field.defaultValue || field.checked !== field.defaultChecked) return 'draft';
+      }
+      if (document.querySelector('iframe') || [...document.querySelectorAll('video,audio')].some(el => !el.paused)) return null;
+      return [scrollX, scrollY];
+    })()`) as number[] | 'draft' | null;
+    if (!tab.suspended || inFront(tab) || tab._closed || tab.webview !== wv || tab._nav || tab._documentLoading) return;
+    tab._previewHasDraft = pos === 'draft';
+    if (!Array.isArray(pos) || pos.length !== 2 || !pos.every(Number.isFinite)) return;
+    tab._previewScroll = { x: pos[0], y: pos[1] };
+    tab._previewReady = false;
+    tab._documentUrl = null; tab._committedUrl = null;
+    wv.remove();
+  } catch { /* If the page cannot be checked, leave it intact. */ }
+}
+
+// Never copy field values into the host or across origins. Let the user
+// finish with the original document before reconnecting to a new port.
+function renderSavedPreview(): void {
+  document.getElementById('savedPreviewNotice')?.remove();
+  const tab = activeTab();
+  if (!tab || !inFront(tab) || !tab._previewOffline || tab.suspended) return;
+  const notice = document.createElement('div');
+  notice.className = 'bottom-pill';
+  notice.id = 'savedPreviewNotice';
+  notice.setAttribute('role', 'status');
+  notice.textContent = 'Preview paused. Copy any unfinished work before reloading.';
+  const reload = document.createElement('button');
+  reload.className = 'bb-act';
+  reload.textContent = 'Reload preview';
+  reload.onclick = () => loadRoute(tab._previewLocation || tab.currentRoute, null, tab);
+  notice.append(reload);
+  document.body.append(notice);
+}
+
+function wakePreview(tab: Tab): void {
+  if (tab.webview.isConnected && tab._previewHasDraft) {
+    tab._previewOffline = true;
+    setPreviewLoading(false, tab);
+    renderSavedPreview();
+    return;
+  }
+  const route = tab._previewLocation || tab.currentRoute;
+  if (tab.webview.isConnected) { loadRoute(route, null, tab); return; }
+  const scroll = tab._previewScroll;
+  mountPreview(tab);
+  const request = tab._threadScrollRequest = (tab._threadScrollRequest || 0) + 1;
+  loadRoute(route, null, tab, () => {
+    if (scroll && request === tab._threadScrollRequest && (scroll.x || scroll.y)) void restorePreviewScroll(tab, scroll.x, scroll.y, request);
+  });
 }
 
 async function closeTab(id: string | null, { confirm = false, force = false, anchor = null }: { confirm?: boolean; force?: boolean; anchor?: HTMLElement | null } = {}): Promise<void> { // force: the CLI already required --yes for live terminals
@@ -1720,7 +1787,11 @@ async function switchTabNow(id: string): Promise<void> {
   setSidebarHomeMode(false);
   $('rightDock').style.display = 'flex';
 
-  tabs.forEach((t) => t.webview && t.webview.classList.toggle('active', t.id === id));
+  tabs.forEach((t) => {
+    const leaving = t.webview.classList.contains('active') && t.id !== id;
+    t.webview.classList.toggle('active', t.id === id);
+    if (leaving && t.suspended) void releaseSleepingPreview(t);
+  });
   shownAgain(tab); // a session's view that waited behind another project (whenShown) comes back now
   // A sleeping project's preview shows the spinner for the seconds its wake takes:
   // a cold tab's webview is otherwise blank.
@@ -1767,9 +1838,10 @@ async function switchTabNow(id: string): Promise<void> {
 
   const r = await waking;
   if (r && r.resumed && r.url && inFront(tab)) {
+    const needsLoad = tab.suspended || tab.baseUrl !== r.url || !tab.webview.isConnected;
     tab.suspended = false;
     tab.baseUrl = r.url;
-    loadRoute(tab.currentRoute, null, tab);
+    if (needsLoad) wakePreview(tab);
     renderTabBar();
   } else if (wasAsleep && (!r || !r.ok)) {
     setPreviewLoading(false, tab);
@@ -1811,6 +1883,7 @@ function wakeOver(tab: Tab): void {
 }
 
 function renderTabBar(): void {
+  renderSavedPreview();
   // Single source of truth for the no-project state (home/empty): drives the
   // Cursor-layout home treatment (hide browser bars, expand the home content).
   document.body.classList.toggle('home-active', homeActive || !activeId);
@@ -4235,6 +4308,10 @@ function handleNavigationAttempt(tab: Tab | null | undefined, result: import('..
 function loadRoute(route: string, li?: HTMLElement | null, tab?: Tab | null, onComplete?: () => void): void {
   tab = tab || activeTab();
   if (!tab || !tab.baseUrl) return;
+  if (tab._previewOffline) {
+    tab._previewOffline = tab._previewHasDraft = false;
+    renderSavedPreview();
+  }
   // Navigating to a page leaves any canvas-area view (context/settings/etc.) —
   // they're peer "windows", so opening a page replaces them. They are the project
   // in front's: a page that loads behind it (a wake's, an agent's) leaves them be.
@@ -8570,7 +8647,9 @@ function sidebarHidden(side: ToolPanelDockSide): boolean {
 }
 function setSidebarHidden(side: ToolPanelDockSide, hide: boolean): void {
   document.body.classList.toggle(side === 'right' ? 'sb-right-hidden' : 'sb-left-hidden', hide);
-  try { localStorage.setItem(side === 'right' ? 'radial.sbRightHidden' : 'radial.sbLeftHidden', hide ? '1' : '0'); } catch {}
+  if (side === 'right') updateInspectorToggle();
+  const key = side === 'left' ? 'radial.sbLeftHidden' : compactWorkspace.matches ? 'radial.compactInspectorHidden' : 'radial.sbRightHidden';
+  try { localStorage.setItem(key, hide ? '1' : '0'); } catch {}
   const tab = activeTab(); if (tab) applyWidth(tab); // the canvas reclaims/returns the column
 }
 function toggleSidebarHidden(side: ToolPanelDockSide): void { setSidebarHidden(side, !sidebarHidden(side)); }
@@ -14240,7 +14319,7 @@ function maybeContinueBuildFix(tab: Tab | null | undefined): void {
 // so we refresh it after the agent edits files (dev servers HMR anyway, but a
 // reload is harmless and guarantees the change shows).
 function reloadPreview(tab: Tab | null | undefined): void {
-  if (tab && tab.webview) { try { tab.webview.reload(); } catch { /* webview may be suspended */ } }
+  if (tab && tab.webview && !tab._previewOffline) { try { tab.webview.reload(); } catch { /* webview may be suspended */ } }
 }
 
 
@@ -17409,6 +17488,51 @@ window.RadialNativeChat.configure({
   icon, providerLogo, radialLogo: () => brandLogo('radial', 48), moreIcon: RAIL_DOTS, markdown: renderMarkdown, confirm: confirmAction,
   canPreview: url => { const tab = activeTab(); try { return !homeActive && !!tab?.baseUrl && new URL(url).origin === new URL(tab.baseUrl).origin; } catch { return false; } },
   openPreview: url => { const tab = activeTab(); if (tab && !homeActive) { if (url && new URL(url).origin === new URL(tab.baseUrl!).origin) navigateWebview(tab, url); tab.webview?.focus(); } },
+  capturePreview: async repoDir => {
+    const tab = activeTab();
+    if (!tab || tab.repoDir !== repoDir || !inFront(tab) || !tab._previewReady || tab._documentLoading || tab.suspended || !tab.baseUrl) return null;
+    try {
+      const wv = tab.webview, url = new URL(wv.getURL());
+      if (url.origin !== new URL(tab.baseUrl).origin) return null;
+      const image = await wv.capturePage();
+      if (!inFront(tab) || tab.webview !== wv || wv.getURL() !== url.href || image.isEmpty()) return null;
+      const { width, height } = image.getSize();
+      const frame = Math.max(width, height) <= 1100 ? image : image.resize(width >= height ? { width: 1100 } : { height: 1100 });
+      return { route: url.pathname + url.search + url.hash, src: frame.toDataURL() };
+    } catch { return null; }
+  },
+  showEdit: async (repoDir, patch) => {
+    const tab = activeTab();
+    if (!tab || !inFront(tab) || tab.repoDir !== repoDir || !tab.baseUrl || tab.suspended) return false;
+    try {
+      if (new URL(tab.webview.getURL()).origin !== new URL(tab.baseUrl).origin) return false;
+      const lines = patch.slice(0, 32000).split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1).trim());
+      // Send only literal text or simple selectors to the existing review overlay.
+      // A repeated match could point to the wrong element, so leave it alone.
+      const hints: { selector?: string; text?: string }[] = [];
+      for (const line of lines) {
+        const id = line.match(/\bid=["']([\w-]+)["']/);
+        const selector = line.match(/^([.#]?[a-zA-Z][\w-]*)\s*\{/);
+        const text = line.match(/>([^<>{}]{2,200})<\//);
+        if (id) hints.push({ selector: '#' + CSS.escape(id[1]) });
+        if (text && text[1].trim().length >= 3) hints.push({ text: text[1].trim() });
+        if (selector) hints.push({ selector: selector[1] });
+        if (hints.length >= 8) break;
+      }
+      if (!hints.length) return false;
+      const match = await tab.webview.executeJavaScript(`(() => {
+        for (const hint of ${JSON.stringify(hints)}) {
+          const nodes = hint.selector ? document.querySelectorAll(hint.selector) :
+            [...document.body.querySelectorAll('*')].filter(n => n.childElementCount === 0 && n.textContent.trim() === hint.text);
+          if (nodes.length === 1 && nodes[0].getClientRects().length) return hint;
+        }
+        return null;
+      })()`) as { selector?: string; text?: string } | null;
+      if (!match || !inFront(tab)) return false;
+      tab.webview.send('radial:highlight', { ...match, selector: match.selector || '' });
+      return true;
+    } catch { return false; }
+  },
   reviewChanges: () => openCollaboration('changes'),
   openTerminal: async (session, wanted) => {
     const tab = agentTab();
@@ -17429,7 +17553,7 @@ window.RadialNativeChat.configure({
   defaultEngine: async () => { const avail = await engineAvailability(); return avail.claude ? 'claude' : avail.codex ? 'codex' : avail.cursor ? 'cursor' : null; },
   renderRail: () => renderProjectsRail(), menu: openHomeMenu,
   selectPreview: (session): Promise<void> | void => { const tab = tabByRepo(session.repoDir); if (!tab || session.home) return; const term = window.RadialNativeChat.terms(tab).find(t => t._nativeChatId === session.id); if (term) return threadPreviewFor(tab).select(term); },
-  notify: message => toast(message, 'err'),
+  notify: (message, kind = 'err') => toast(message, kind),
   openContext: async session => {
     if (session.home) { showHome(); await initHomeTab(); showHomeDock(); return true; }
     // The conversation owns its preview. Reopening its active project here
@@ -18000,7 +18124,33 @@ $('railReopen').onclick = () => setRailCollapsed(false);
 // Restore the collapsed state from last launch.
 try { if (localStorage.getItem('railCollapsed') === '1') document.body.classList.add('rail-collapsed'); } catch {}
 try { if (localStorage.getItem('radial.sbLeftHidden') === '1') document.body.classList.add('sb-left-hidden'); } catch {}
-try { if (localStorage.getItem('radial.sbRightHidden') === '1') document.body.classList.add('sb-right-hidden'); } catch {}
+// A temporary resize must never overwrite the person's wide layout.
+const compactWorkspace = matchMedia('(max-width: 1180px)');
+const inspectorToggle = document.createElement('button');
+inspectorToggle.id = 'inspectorToggle';
+inspectorToggle.className = 'bn-btn';
+inspectorToggle.setAttribute('aria-controls', 'panelDock');
+inspectorToggle.innerHTML = sidebarIcon(15);
+inspectorToggle.onclick = () => toggleSidebarHidden('right');
+$('canvasHeader').append(inspectorToggle);
+function updateInspectorToggle(): void {
+  const open = !sidebarHidden('right');
+  inspectorToggle.setAttribute('aria-expanded', String(open));
+  inspectorToggle.setAttribute('aria-label', open ? 'Hide inspector' : 'Show inspector');
+  inspectorToggle.title = inspectorToggle.getAttribute('aria-label')!;
+}
+function fitInspector(): void {
+  let hidden = compactWorkspace.matches;
+  try {
+    const saved = localStorage.getItem(hidden ? 'radial.compactInspectorHidden' : 'radial.sbRightHidden');
+    if (saved !== null) hidden = saved === '1';
+  } catch {}
+  document.body.classList.toggle('sb-right-hidden', hidden);
+  updateInspectorToggle();
+  applyDockLayout();
+}
+compactWorkspace.addEventListener('change', fitInspector);
+fitInspector();
 // Right-click on either sidebar's chrome → hide it (interactive spots — heads,
 // tabs, layer rows, the terminal — keep their own menus via stopPropagation).
 $('panelDock').addEventListener('contextmenu', (e) => {
@@ -18267,7 +18417,7 @@ window.radial.onWatcherDegraded(() => {
 
 window.radial.onSessionSuspended(({ repoDir }) => {
   const tab = tabByRepo(repoDir);
-  if (tab) { tab.suspended = true; renderTabBar(); }
+  if (tab) { tab.suspended = true; renderTabBar(); void releaseSleepingPreview(tab); }
 });
 
 // The first time a server goes over the memory limit Radial restarts it: say so
@@ -18316,7 +18466,7 @@ window.radial.onSessionResumed(({ repoDir, url }) => {
   // The server came back on a NEW port (ports are per-run), so the webview's
   // current document — loaded from the dead one — can never hot-reload again.
   // Repoint it, or the preview silently shows the pre-crash render forever.
-  if (moved && tab.webview) loadRoute(tab.currentRoute, null, tab);
+  if (moved || !tab.webview.isConnected) wakePreview(tab);
   // The project is awake again — bring back the agents that slept with it.
   relaunchSleptForTab(tab);
   window.radial.nativeChatRestore(repoDir).catch(() => {});
@@ -18372,6 +18522,7 @@ window.radial.onAgentsKeepAwake(({ id, on }) => {
 window.radial.onDevStaticChanged(({ repoDir }) => {
   const tab = tabByRepo(repoDir);
   if (!tab || !tab.webview) return;
+  if (tab._previewOffline) return;
   // Mid inline text edit: the reload waits until the edit finishes.
   if (tab._inlineEditing) { tab._pendingStaticReload = true; return; }
   // Our own just-written structural edit: the optimistic DOM already shows it,

@@ -27,11 +27,22 @@ After `npm ci`, run `npm run test:chat` on macOS or Linux. The tests use tempora
 
 The Desktop workflow runs the same checks on Apple silicon and Linux when you push changes to the app or its tests. It also builds an unsigned app and opens a temporary site in it. It does not publish a build.
 
-## Try the experimental Linux build
+## Try Windows or Linux
 
-On x64 Linux, use Node 24 and Git. Run `npm ci` and `npm run pack:linux` on the machine you’re building for. Open `dist/linux-unpacked/radial-desktop` from a desktop session. Keep the folder together. The CLI at `dist/linux-unpacked/resources/bin/radial` talks to this app. The checkout’s `bin/radial` still runs headless.
+The x64 beta candidates run from a folder. They are unsigned and have no installer or automatic updates. Use a temporary copy of a project for your first test. Local editing and preview need no Radial Cloud account. For agent chat, install your chosen CLI and sign in to it separately.
 
-Run `xvfb-run -a node scripts/smoke.mts` to test the packaged app with a temporary site. This build has no installer and leaves your PATH alone.
+In [Desktop workflow runs](https://github.com/Radial-to/radial/actions/workflows/desktop.yml), choose a successful run for the commit you want. Sign in to GitHub to download an artifact. Builds expire after seven days. Extract the entire archive into a fresh folder and keep the files together.
+
+- **Windows x64** — Extract `radial-windows-x64` and start `Radial.exe`. The bundled command is `resources\bin\radial.cmd`. Codex chats run in chat view. A separate terminal can run Codex independently.
+- **Linux x64** — Extract `radial-linux-x64`, then unpack the tarball with `tar -xzf radial-linux-x64.tar.gz` in an empty directory. Start `./radial-desktop` from a graphical session. The bundled command is `resources/bin/radial`.
+
+To build locally, install Node 24 and Git, then run `npm ci` in the checkout on the target system. Use `npm run pack:windows` for `dist/win-unpacked` or `npm run pack:linux` for `dist/linux-unpacked`. Run `node scripts/smoke.mts` to check the packaged app with a temporary project. Linux also supports `xvfb-run -a node scripts/smoke.mts` for this check.
+
+### What the beta checks cover
+
+The automated targets are Windows Server 2025 and Ubuntu 24.04 with Xvfb. The packaged checks exercise a local site, the bundled CLI, a Node project in a folder with spaces and an interactive terminal. Chat tests use a local agent double. Before recommending a build for everyday use, check Windows 11 and a Linux desktop under both X11 and Wayland. On each, open and reopen a project, sign in to a real agent, request and undo an edit, paste an image, switch projects, check keyboard shortcuts and quit with a server running. Confirm that the server exits.
+
+[Report a problem](https://github.com/Radial-to/radial/issues/new/choose) with the commit, operating system, agent version and steps to reproduce it. Leave private site content and credentials out of reports.
 
 ## Where things are
 

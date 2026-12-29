@@ -91,7 +91,10 @@ jobs:
       - run: npm ci
       - run: npm run pack:windows
       - name: Check a packaged site and the bundled CLI
-        run: node scripts/smoke.mts
+        run: |
+          & '.\dist\win-unpacked\resources\bin\radial.cmd' --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/smoke.mts
       - name: Exercise a packaged Node project and terminal
         timeout-minutes: 3
         run: |
@@ -103,9 +106,10 @@ jobs:
         run: |
           $env:RADIAL_E2E_FOREGROUND = '1'
           $env:RADIAL_APP_PATH = (Resolve-Path 'dist/win-unpacked/Radial.exe').Path
-          node --test test/chatReading.e2e.mts
+          node --test --test-concurrency=1 test/chatReading.e2e.mts test/desktopWorkspace.e2e.mts
       - uses: actions/upload-artifact@v4
         with:
           name: radial-windows-x64
           path: dist/win-unpacked/
+          include-hidden-files: true
           retention-days: 7

@@ -8,9 +8,11 @@ This repository is Radial for Mac, the editor that runs on your Mac. It's free a
 
 ## Download
 
-Get the official app at [radial.to/download](https://radial.to/download). It's signed, it updates itself, and it's the quickest way to start.
+Get the official Mac app at [radial.to/download](https://radial.to/download). It's signed, it updates itself, and it's the quickest way to start.
 
-## What you need
+Windows and Linux users can [try the x64 beta candidates](CONTRIBUTING.md#try-windows-or-linux). These are unsigned test builds. The local editor works without a Radial Cloud account.
+
+## What you need on Mac
 
 - A Mac with Apple silicon.
 - An agent you're signed in to on the command line: Claude Code, Codex or Cursor.

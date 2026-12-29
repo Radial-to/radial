@@ -7,6 +7,7 @@ import type { RadialApi } from '../src/shared/radialApi.ts';
 import { launchApp } from './support/app.ts';
 
 declare function openProjectPath(dir: string): Promise<unknown>;
+declare function activeTab(): { _previewReady: boolean; _documentLoading: boolean; webview: { executeJavaScript(code: string): Promise<boolean> } };
 declare function agentTab(): { repoDir: string };
 declare const window: Window & typeof globalThis & {
   radial: RadialApi;
@@ -17,7 +18,7 @@ test('local changes are reviewable in the answer and a reader can leave and retu
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-chat-reading-'));
   const repo = path.join(root, 'site'), resume = path.join(root, 'continue');
   fs.mkdirSync(repo);
-  fs.writeFileSync(path.join(repo, 'index.html'), '<h1>Our studio</h1>');
+  fs.writeFileSync(path.join(repo, 'index.html'), '<h1>Our design studio</h1>');
   fs.writeFileSync(path.join(repo, 'styles.css'), 'h1 { margin: 24px; }');
   fs.writeFileSync(path.join(repo, 'unrelated.txt'), 'Separate local work');
   const app = await launchApp({
@@ -36,6 +37,7 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     await page.evaluate(dir => openProjectPath(dir), repo);
     await page.evaluate(() => window.RadialNativeChat.createFor(agentTab(), 'codex'));
     const input = page.locator('#nativeChatInput');
+    await page.waitForFunction(() => activeTab()?._previewReady && !activeTab()._documentLoading);
     await input.fill('Shorten the headline and tighten the spacing');
     await input.press('Enter');
     const review = page.locator('.chat-turn-review');
@@ -44,6 +46,33 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     assert.equal(await review.locator('.radial-diff-view').count(), 0, 'no diffs built before opening a file');
     await review.locator('summary').filter({ hasText: 'styles.css' }).click();
     await review.getByRole('region', { name: 'Changes in styles.css' }).waitFor();
+    // The provider double reports edits. Change the live page too so the
+    // comparison must display two different images of the same route.
+    await page.evaluate(() => activeTab().webview.executeJavaScript(`
+      document.querySelector('h1').textContent = 'Our studio';
+      document.body.style.backgroundColor = 'tan';
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))
+    `));
+    await review.getByRole('button', { name: 'Compare' }).click();
+    const compare = page.getByRole('dialog', { name: 'Compare page previews' });
+    const currentImage = await compare.locator('img').getAttribute('src');
+    await compare.getByText('Before request').click();
+    assert.ok(currentImage && currentImage !== await compare.locator('img').getAttribute('src'));
+    assert.match((await compare.locator('img').getAttribute('alt'))!, /Before this request/);
+    await page.keyboard.press('ArrowRight');
+    assert.match((await compare.locator('img').getAttribute('alt'))!, /Current preview/);
+    await page.keyboard.press('Escape');
+    await review.getByText('Show on page').click();
+    await page.waitForFunction(() => activeTab().webview.executeJavaScript("!!document.querySelector('h1.radial-review-flash')"));
+    fs.appendFileSync(path.join(repo, 'styles.css'), '\nbody { color: tan; }\n');
+    await review.getByText('Undo edit').click();
+    await page.locator('#confirmCancel').click();
+    assert.match(fs.readFileSync(path.join(repo, 'styles.css'), 'utf8'), /24px/);
+    await review.getByText('Undo edit').click();
+    await page.locator('#confirmOk').click();
+    await review.getByText('Undone').waitFor();
+    assert.equal(fs.readFileSync(path.join(repo, 'styles.css'), 'utf8'), 'h1 { margin: 40px; }\nbody { color: tan; }\n');
+    assert.equal(fs.readFileSync(path.join(repo, 'unrelated.txt'), 'utf8'), 'Separate local work');
     const diff = await review.locator('.radial-diff-content').elementHandle();
     await review.locator('summary').filter({ hasText: 'styles.css' }).click();
     const original = await page.locator('.native-chat-message.assistant strong').elementHandle();
@@ -102,7 +131,7 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     assert.equal(await page.evaluate(() => window.RadialNativeChat.stage('Additional context')), true);
     assert.equal(await input.inputValue(), 'This draft stays here\n\nAdditional context');
     assert.deepEqual(errors, []);
-  } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }); }
 });
 
 test('the composer keeps focus and queues a second request before the CLI is ready', { timeout: 30000 }, async () => {
@@ -147,5 +176,5 @@ test('the composer keeps focus and queues a second request before the CLI is rea
     assert.deepEqual(after.messages.filter(item => item.role === 'user').map(item => item.text),
       ['Tighten the headline', 'Check it at phone width']);
     assert.equal(await input.inputValue(), 'Next draft');
-  } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }); }
 });

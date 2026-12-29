@@ -686,6 +686,8 @@ interface Tab extends AgentHost {
   _thumbAt?: number;
   // The preview.
   _previewReady?: boolean;
+  _previewHasDraft?: boolean;
+  _previewOffline?: boolean;
   _documentLoading?: boolean;
   _documentLoadingAt?: number;
   /** The page a document load started by loadDocumentForNavigation is for, until that load stops or fails. */
@@ -1106,7 +1108,10 @@ type NativeChatRecord = ChatSummary | ChatSession;
 type PendingChatSettings = ChatSettings & { engine?: ChatEngine };
 
 /** What the native chat (nativeChat.ts) asks of the renderer (RadialNativeChat.configure). */
+interface ChatReviewFrame { route: string; src: string }
 interface NativeChatHooks {
+  capturePreview(repoDir: string): Promise<ChatReviewFrame | null>;
+  showEdit(repoDir: string, patch: string): Promise<boolean>;
   icon: IconFn;
   providerLogo: (provider: string | null | undefined, size?: number) => string;
   radialLogo: () => string;
@@ -1129,7 +1134,7 @@ interface NativeChatHooks {
   renderRail: () => void;
   menu: OpenMenuFn;
   selectPreview: (session: ChatSession) => Promise<void> | void;
-  notify?: (message: string) => void;
+  notify?: (message: string, kind?: 'ok' | 'err') => void;
   /** Bring a chat's project (or Home) forward; false: the person declined to reopen it. */
   openContext: (session: NativeChatRecord) => Promise<boolean>;
   /** The project (or Home) the chat panel is for. */

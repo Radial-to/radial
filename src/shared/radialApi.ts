@@ -1603,6 +1603,7 @@ export interface RadialApi {
   nativeChatList(dir?: string | null, includeClosed?: boolean): Promise<ChatSummary[]>;
   nativeChatModels(dir: string, engine?: ChatEngine): Promise<ChatModel[]>;
   nativeChatConfigure(id: string, model: string, effort?: string | null): Promise<ChatSession>;
+  nativeChatUndoEdit(id: string, toolId: string, file: string): Promise<{ ok: true }>;
   nativeChatGet(id: string): Promise<ChatSession>;
   nativeChatCreate(dir: string, home?: boolean, engine?: ChatEngine): Promise<ChatSession>;
   nativeChatSend(id: string, text: string, displayText?: string, attachments?: { path: string }[], delivery?: 'composer' | 'queueIfBusy', visuals?: ChatVisualMark[]): Promise<ChatSession>;

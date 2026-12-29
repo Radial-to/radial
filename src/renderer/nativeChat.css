@@ -171,3 +171,8 @@ body.home-active .chat-import-status { width: calc(100% - 48px); max-width: 760p
 .chat-review-content { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .chat-review-content pre { white-space: pre-wrap; margin: 0; max-height: 240px; overflow-y: auto; }
 .chat-turn-review .radial-diff-content { max-height: 42vh; }
+.chat-change-actions button:enabled:hover { color: var(--text); background: var(--btn-hover); }
+.chat-compare .chat-review-head { justify-content: flex-start; margin-bottom: 12px; }
+.chat-compare .chat-review-head button:last-child { margin-left: auto; }
+.chat-compare button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.chat-compare img { width: 78vw; height: 70vh; object-fit: contain; background: var(--bg); border-radius: var(--r-sm); }

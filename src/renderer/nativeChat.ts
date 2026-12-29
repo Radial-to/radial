@@ -307,7 +307,9 @@
       return true;
     }
     const display = text || 'Visual reference';
+    const frame = current.state === 'idle' && !current.queue?.length ? hooks.capturePreview(current.repoDir) : undefined;
     const result = await window.radial.nativeChatSend(id, sourceFor(display, refs), display, [], 'queueIfBusy', marksFor(refs));
+    if (!result.queue?.length) rememberFrame(result, frame);
     if (result.state === 'error') throw new Error(result.error || 'Could not send. Your quick input is kept.');
     return true;
   }
@@ -332,13 +334,59 @@
     // Repair display of earlier failed sends that copied Radial's context into the composer.
     return index > 0 && text.includes("\n\nYou are helping with the user's local website workspace.") ? text.slice(0, index) : text;
   }
+  // A few recent, local-only frames. Never persist page pixels in chat history
+  // or attach them to a prompt. A queued message has no reliable start frame.
+  const frames = new Map<string, { capture: Promise<ChatReviewFrame | null>; onEvict?: () => void }>();
+  const frameKey = (id: string, message: ChatMessage) => JSON.stringify([id, message.id]);
+  function rememberFrame(result: ChatSession, frame: Promise<ChatReviewFrame | null> | undefined) {
+    if (!frame || result.state === 'error') return;
+    for (let i = result.messages.length - 1; i >= 0; i--) {
+      const message = result.messages[i];
+      if (message.role !== 'user') continue;
+      const key = frameKey(result.id, message);
+      frames.set(key, { capture: frame });
+      if (frames.size > 4) {
+        const oldest = frames.keys().next().value!;
+        frames.get(oldest)?.onEvict?.();
+        frames.delete(oldest);
+      }
+      return;
+    }
+  }
+  async function compareFrame(key: string, repoDir: string) {
+    const before = await frames.get(key)?.capture;
+    if (!before) return hooks.notify?.('The earlier preview is no longer available.');
+    const now = await hooks.capturePreview(repoDir);
+    if (!now || before.route !== now.route) return hooks.notify?.('Return to ' + before.route + ' to compare this page.');
+    const dialog = document.createElement('dialog');
+    dialog.className = 'chat-image-dialog chat-compare';
+    dialog.setAttribute('aria-label', 'Compare page previews');
+    const controls = document.createElement('div');
+    controls.className = 'chat-review-head';
+    const image = document.createElement('img');
+    const select = (old: boolean) => {
+      image.src = old ? before.src : now.src;
+      image.alt = (old ? 'Before this request' : 'Current preview') + ' · ' + before.route;
+      previous.setAttribute('aria-pressed', String(old));
+      latest.setAttribute('aria-pressed', String(!old));
+    };
+    const previous = window.RadialChatResponses.button('Before request', () => select(true));
+    const latest = window.RadialChatResponses.button('Current page', () => select(false));
+    const close = window.RadialChatResponses.button('Done', () => dialog.close());
+    controls.append(previous, latest, close);
+    select(false);
+    dialog.append(controls, image);
+    dialog.onclose = () => dialog.remove();
+    dialog.onkeydown = event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); select(event.key === 'ArrowLeft'); } };
+    document.body.append(dialog); dialog.showModal(); previous.focus();
+  }
   /** A transcript row (a message, or a run of tool steps), with what it last rendered. */
   interface TranscriptNode extends HTMLElement { _edits?: ChatMessage[]; _messageText?: string; _streaming?: boolean; _tools?: Map<string, ToolStepNode> }
   /** One tool step's <details>, with the output it shows. */
   interface ToolStepNode extends HTMLDetailsElement { _detail?: string }
   /** Only completed edits reported by the agent belong to this response. The
    * project-wide changes panel can include work by the user or another chat. */
-  function renderReview(node: TranscriptNode, edits: ChatMessage[]) {
+  function renderReview(node: TranscriptNode, edits: ChatMessage[], user?: ChatMessage) {
     // IPC replies can contain a fresh copy of the same completed tool events.
     // Keep an expanded diff mounted while the next turn starts.
     if (node._edits?.length === edits.length && edits.every((edit, i) => {
@@ -364,7 +412,17 @@
     const preview = window.RadialChatResponses.button('Preview', () => hooks.openPreview());
     preview.prepend(visualIcon('IconWindowApp'));
     preview.title = 'Open current preview';
+    const repo = current!.repoDir;
+    const key = user && frameKey(id, user);
     head.append(title, preview);
+    const entry = key && frames.get(key);
+    if (key && entry) void entry.capture.then(frame => {
+      if (!frame || frames.get(key) !== entry) return;
+      const compare = window.RadialChatResponses.button('Compare', () => compareFrame(key, repo));
+      compare.prepend(visualIcon('IconDifferenceModified'));
+      preview.replaceWith(compare);
+      entry.onEvict = () => compare.replaceWith(preview);
+    });
     node.append(head);
     for (const [path, patches] of files) {
       const file = document.createElement('details');
@@ -391,6 +449,25 @@
         }
         const actions = document.createElement('div');
         actions.className = 'chat-change-actions';
+        if (patches.length) {
+          const show = window.RadialChatResponses.button('Show on page', async () => {
+            if (!await hooks.showEdit(repo, patches[patches.length - 1])) hooks.notify?.('No unique match on this page. Open the file to see the edit.');
+          });
+          actions.append(show);
+        }
+        const steps = edits.filter(edit => edit.changes?.some(change => change.path === path));
+        if (steps.length === 1 && patches.length === 1 && patches[0].includes('@@')) {
+          const undo = window.RadialChatResponses.button('Undo edit', async () => {
+            if (current?.id !== id || !await hooks.confirm('Undo the changes shown for ' + name.textContent + '? Other files will stay as they are.', { title: 'Undo this edit?', okLabel: 'Undo edit' }) || current?.id !== id) return;
+            undo.disabled = true;
+            try {
+              await window.radial.nativeChatUndoEdit(id, steps[0].id, path);
+              undo.textContent = 'Undone';
+              hooks.notify?.('Edit undone. Use Undo to bring it back.', 'ok');
+            } catch (error) { undo.disabled = false; hooks.notify?.(errorText(error)); }
+          });
+          actions.append(undo);
+        }
         actions.append(window.RadialChatResponses.button('Open file', () => fileAction(path, 'open', id)),
           window.RadialChatResponses.button('All project changes', () => hooks.reviewChanges()));
         content.append(actions);
@@ -426,7 +503,7 @@
   type TranscriptGroup =
     | { key: string; message: ChatMessage; tools?: undefined; edits?: undefined }
     | { key: string; tools: ChatMessage[]; message?: undefined; edits?: undefined }
-    | { key: string; edits: ChatMessage[]; message?: undefined; tools?: undefined };
+    | { key: string; edits: ChatMessage[]; user?: ChatMessage; message?: undefined; tools?: undefined };
   function renderTranscript(log: HTMLElement): void {
     const messages = current?.messages || [];
     if (log.dataset.chat !== (current?.id || contextKey)) { window.RadialDiffs?.clear(log); window.RadialFluidChat?.clear(log); log.replaceChildren(); log.dataset.chat = current?.id || contextKey; windowSize = PAGE; }
@@ -439,13 +516,13 @@
     for (const node of [...log.children] as TranscriptNode[]) if (!node.dataset.messageKey && node.id !== 'nativeChatWorking' && node.id !== 'nativeChatEarlier') node.remove();
     const previous = new Map(([...log.children] as TranscriptNode[]).filter(node => node.dataset.messageKey).map(node => [node.dataset.messageKey!, node] as const));
     const groups: TranscriptGroup[] = [];
-    let edits: ChatMessage[] = [];
+    let edits: ChatMessage[] = [], user: ChatMessage | undefined;
     function finishTurn() {
-      if (edits.length) groups.push({ key: 'review:' + edits[0].id, edits });
+      if (edits.length) groups.push({ key: 'review:' + edits[0].id, edits, user });
       edits = [];
     }
     for (const message of messages) {
-      if (message.role === 'user') finishTurn();
+      if (message.role === 'user') { finishTurn(); user = message; }
       if (!current?.home && message.role === 'tool' && message.status === 'completed' && message.changes?.length) edits.push(message);
       if (message.role === 'tool' && groups.at(-1)?.tools) groups.at(-1)!.tools!.push(message);
       else groups.push(message.role === 'tool' ? { key: 'tools:' + message.id, tools: [message] } : { key: message.id, message });
@@ -486,7 +563,7 @@
       previous.delete(group.key);
       if (node !== cursor) log.insertBefore(node, cursor);
       cursor = node.nextElementSibling;
-      if (group.edits) { renderReview(node, group.edits); continue; }
+      if (group.edits) { renderReview(node, group.edits, group.user); continue; }
       if (!group.tools) {
         const message = group.message;
         const text = displayMessageText(message);
@@ -976,7 +1053,9 @@
       // 'sending' already signals progress. Until the new user message arrives,
       // the final answer and review still belong to the completed turn.
       render();
+      const frame = current.home ? undefined : hooks.capturePreview(current.repoDir);
       const result = await window.radial.nativeChatSend(id, text, displayText, attached, allowQueue ? 'composer' : undefined, visuals);
+      rememberFrame(result, frame);
       if (refs && result.state !== 'error') visualDrafts.delete(id);
       if (fromComposer && result.state !== 'error') {
         composer.clear(id);

@@ -3874,3 +3874,14 @@ body.rail-collapsed:not(.home-active).sb-left-hidden.is-fullscreen #canvasHeader
 #projectsRail .rail-section-toggle:disabled { cursor: default; color: var(--muted); }
 
 .rail-projects-empty { padding: 8px; color: var(--faint); font-size: var(--fs-sm); line-height: 1.6; }
+
+#canvasHeader #inspectorToggle { flex: none; order: 10; width: 28px; height: 28px; }
+#inspectorToggle .ic { transform: scaleX(-1); }
+#inspectorToggle[aria-expanded="true"] { color: var(--text); }
+@container (max-width: 510px) {
+  body:not(.layout-legacy) #canvasHeader .bn-url { min-width: 0; }
+  #canvasHeader #deviceSwitch { display: none; }
+}
+@container (max-width: 400px) {
+  body:not(.layout-legacy) #canvasHeader .bn-tools { display: none; }
+}

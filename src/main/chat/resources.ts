@@ -48,7 +48,7 @@ class ChatResources {
     let value; try { value = decodeURIComponent(reference); } catch { throw new Error('Invalid file reference.'); }
     const location = value.match(/(?::(\d+)(?::\d+)?|#L(\d+)(?:C\d+)?)$/);
     if (location) value = value.slice(0, location.index);
-    if (/^[a-z][a-z\d+.-]*:/i.test(value)) throw new Error('Use a local project file.');
+    if (!path.isAbsolute(value) && /^[a-z][a-z\d+.-]*:/i.test(value)) throw new Error('Use a local project file.');
     const file = fs.realpathSync(path.resolve(session.repoDir, value));
     const roots = [fs.realpathSync(session.repoDir)];
     if (fs.existsSync(this.root)) roots.push(fs.realpathSync(this.root));

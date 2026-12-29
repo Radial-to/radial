@@ -162,6 +162,7 @@ contextBridge.exposeInMainWorld('radial', {
   nativeChatList: (dir, includeClosed = false) => ipcRenderer.invoke('nativeChat:list', dir, includeClosed),
   nativeChatModels: (dir, engine) => ipcRenderer.invoke('nativeChat:models', dir, engine),
   nativeChatConfigure: (id, model, effort) => ipcRenderer.invoke('nativeChat:configure', id, model, effort),
+  nativeChatUndoEdit: (id, toolId, file) => ipcRenderer.invoke('nativeChat:undoEdit', id, toolId, file),
   nativeChatGet: id => ipcRenderer.invoke('nativeChat:get', id),
   nativeChatCreate: (dir, home, engine) => ipcRenderer.invoke('nativeChat:create', dir, home, engine),
   nativeChatSend: (...args) => ipcRenderer.invoke('nativeChat:send', ...args),

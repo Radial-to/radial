@@ -101,7 +101,9 @@ refreshPublishSurface(true);
 
 ## Confirmations and composers
 
-Keep page selections and image references separate from the words in a chat draft. Restore them on edit. Follow a streaming answer only while the reader is at the end. Show completed file edits with the response that produced them, and keep the project-wide changes panel separate. Preview opens the current site.
+Keep page selections and image references separate from the words in a chat draft. Restore them on edit. Follow a streaming answer only while the reader is at the end. Show completed file edits with the response that produced them, and keep the project-wide changes panel separate. Compare shows the page before the request and its current appearance on the same route. Keep up to four recent captures in memory. Never send them with a prompt. When there’s no capture, Preview opens the current site. Show on page highlights a unique match. Undo edit asks for confirmation and leaves the file alone if the edited lines have changed.
+
+At window widths of 1180 px or less, start with the inspector closed. Remember the inspector choice separately for each layout. When an inactive project sleeps, release its preview if the page can be restored. Keep unfinished form entries in the original page and offer a reload when its server address changes.
 
 In Chat, keep the command and permission choices together. Only “Allow once” uses the primary button. The narrow composer uses icons for effort and permissions, with the current choice in the tooltip. Full access keeps its visible label. Show “Up next” above the draft. Quick Edit and the composer share the conversation’s queue, but keep their drafts separate. Stopping a turn leaves queued work paused until the user resumes it.
 

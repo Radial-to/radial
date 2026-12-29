@@ -373,6 +373,15 @@ ipcMain.handle('nativeChat:setClaudeDefault', (_event, mode: ClaudePermissionMod
 ipcMain.handle('nativeChat:list', (_event, dir?: string | null, includeClosed?: boolean): ChatSummary[] => chatExperiment().list(dir, includeClosed === true));
 ipcMain.handle('nativeChat:models', (_event, dir: string, engine?: ChatEngine): Promise<ChatModel[]> => chatExperiment().models(dir, engine));
 ipcMain.handle('nativeChat:configure', (_event, id: string, model: string, effort?: string | null): Promise<ChatSession> => chatExperiment().configure(id, model, effort));
+ipcMain.handle('nativeChat:undoEdit', (_event, id: string, toolId: string, file: string) => {
+  const chat = chatExperiment().get(id);
+  if (chat.home || chat.archived || !core.isOpen(chat.repoDir) || !['idle', 'error'].includes(chat.state)) throw new Error('Open the project and wait for the chat to finish.');
+  const edits = chat.messages.filter(m => m.id === toolId && m.role === 'tool');
+  if (edits.length !== 1) throw new Error('This change could not be identified.');
+  const { undoChatEdit } = require('./chat/review') as typeof import('./chat/review');
+  core.recordEdit(chat.repoDir, undoChatEdit(chat.repoDir, edits[0], file));
+  return { ok: true };
+});
 ipcMain.handle('nativeChat:get', (_event, id: string): ChatSession => chatExperiment().get(id));
 ipcMain.handle('nativeChat:create', (_event, dir: string, home?: boolean, engine?: ChatEngine): ChatSession => chatExperiment().create(dir, !!home, engine));
 ipcMain.handle('nativeChat:send', (_event, ...args: Parameters<RadialApi['nativeChatSend']>): Promise<ChatSession> => {
