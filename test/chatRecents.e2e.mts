@@ -63,7 +63,10 @@ test('Recents preserves closed chats and projects across restarts and restores t
     await page.evaluate(dir => closeTab(tabByRepo(dir)!.id, { force: true }), projects[0]);
     await row(page, first).waitFor({ state: 'visible' });
     assert.equal(await page.evaluate(dir => !!tabByRepo(dir), projects[0]), false);
-    await row(page, first).click(); await page.locator('#confirmCancel').click();
+    // Use keyboard activation for Cancel and a pointer for reopening below.
+    // A late preview title can replace the row between mouse down and up.
+    await row(page, first).press('Space');
+    await page.locator('#confirmCancel').click();
     assert.equal(await page.evaluate(dir => !!tabByRepo(dir), projects[0]), false);
     await row(page, first).click(); await page.locator('#confirmOk').click(); await selected(page, first);
     assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), first)).threadId, before.threadId);
@@ -86,5 +89,5 @@ test('Recents preserves closed chats and projects across restarts and restores t
     const reopened = await page.evaluate(id => window.radial.nativeChatGet(id), first);
     assert.equal(reopened.threadId, before.threadId); assert.deepEqual(reopened.messages, before.messages);
     assert.deepEqual(errors, []);
-  } finally { await app.close(); fs.rmSync(scratch, { recursive: true, force: true }); }
+  } finally { await app.close(); fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });
