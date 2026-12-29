@@ -1,0 +1,58 @@
+name: Desktop
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/desktop.yml'
+      - 'bin/**'
+      - 'build/**'
+      - 'package*.json'
+      - '.nvmrc'
+      - 'scripts/**'
+      - 'src/**'
+      - 'test/**'
+      - 'tsconfig*.json'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Test local chat under Xvfb
+        if: runner.os == 'Linux'
+        run: npm run test:chat
+      - name: Test local chat on Apple silicon
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" npm run test:chat
+      - name: Build the unsigned app
+        if: runner.os == 'macOS'
+        run: npm run pack -- --publish never
+      - name: Open the packaged app and exercise a temporary site
+        if: runner.os == 'macOS'
+        run: node scripts/smoke.mts

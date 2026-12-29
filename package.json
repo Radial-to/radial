@@ -16,6 +16,7 @@
     "ui:audit": "node scripts/ui-audit.mts",
     "test": "node scripts/build.mts && node --import tsx --test test/*.test.*",
     "test:e2e": "node scripts/build.mts && node --test test/*.e2e.mts",
+    "test:chat": "node scripts/build.mts && sh scripts/test-chat.sh",
     "test:headless": "node scripts/build.mts && node --test test/headless.e2e.mts",
     "test:headless:browser": "node scripts/build.mts && RADIAL_BROWSER_REQUIRED=1 node --test test/headlessBrowser.e2e.mts",
     "test:headless:remote": "node scripts/build.mts && RADIAL_BROWSER_REQUIRED=1 node --test test/headlessRemote.e2e.mts",
