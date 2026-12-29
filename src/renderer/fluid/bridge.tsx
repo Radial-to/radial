@@ -47,15 +47,15 @@ export function clear(container: HTMLElement) {
     root.unmount(); islands.delete(host); renderKeys.delete(host); host.classList.remove('fluid-chat');
   }
 }
-export function activity(host: HTMLElement, tools: { id: string; name: string; status: string; node: HTMLElement }[]) {
-  const key = JSON.stringify(tools.map(({ id, name, status }) => [id, name, status]));
+export function activity(host: HTMLElement, tools: { id: string; name: string; status: string; node: HTMLElement }[], label: string) {
+  const key = label + JSON.stringify(tools.map(({ id, name, status }) => [id, name, status]));
   if (renderKeys.get(host) === key) return;
   renderKeys.set(host, key);
   const failed = tools.filter(tool => tool.status === 'failed').length;
   const running = tools.some(tool => tool.status === 'inProgress');
   renderIsland(host, <ThinkingSteps defaultOpen={false} className="w-full">
-    <ThinkingStepsHeader aria-label={`${tools.length} ${tools.length === 1 ? 'step' : 'steps'}${failed ? `, ${failed} failed` : ''}`}>
-      <span className={running ? 'shimmer-text' : undefined}>{tools.length} {tools.length === 1 ? 'step' : 'steps'}</span>
+    <ThinkingStepsHeader aria-label={`${tools.length} ${tools.length === 1 ? 'step' : 'steps'}, ${label}${failed ? `, ${failed} failed` : ''}`}>
+      <span className={running ? 'shimmer-text' : undefined}>{label}</span>
       {failed > 0 && <span className="fluid-activity-failure"> · {failed} failed</span>}
     </ThinkingStepsHeader>
     <ThinkingStepsContent>{tools.map((tool, index) => <ThinkingStep key={tool.id}

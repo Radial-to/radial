@@ -101,6 +101,8 @@ refreshPublishSurface(true);
 
 ## Confirmations and composers
 
+Keep page selections and image references separate from the words in a chat draft. Restore them on edit. Follow a streaming answer only while the reader is at the end. Show completed file edits with the response that produced them, and keep the project-wide changes panel separate. Preview opens the current site.
+
 In Chat, keep the command and permission choices together. Only “Allow once” uses the primary button. The narrow composer uses icons for effort and permissions, with the current choice in the tooltip. Full access keeps its visible label. Show “Up next” above the draft. Quick Edit and the composer share the conversation’s queue, but keep their drafts separate. Stopping a turn leaves queued work paused until the user resumes it.
 
 Use `confirmAction` for destructive confirmation and `promptText` for a short input request. Focus the safe action, trap focus, support Escape, and return focus. Do not bind Enter at document level to approve deletion regardless of which button is focused.

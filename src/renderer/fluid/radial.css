@@ -29,7 +29,8 @@
 }
 
 /* Real tool events remain inspectable inside Fluid's compact activity rows. */
-.native-chat-activity.fluid-chat { min-width: 0; margin-bottom: 20px; }
+.native-chat-activity.fluid-chat { min-width: 0; margin: 0 0 12px -10px; }
+.native-chat-activity.fluid-chat button[aria-expanded] { max-width: 100%; }
 .fluid-chat .native-chat-tool { margin: 2px 0 4px; }
 .fluid-chat .native-chat-tool summary { padding: 6px 8px; min-width: 0; }
 .fluid-chat .native-chat-tool summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

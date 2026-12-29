@@ -1596,7 +1596,7 @@ interface FluidAttachmentsProps {
   preview: (item: ChatImagePreview) => void;
 }
 interface FluidQueueProps {
-  items: { id: string; text: string; displayText?: string; attachments?: unknown[] }[];
+  items: { id: string; text: string; displayText?: string; attachments?: unknown[]; visuals?: { label: string }[] }[];
   paused: boolean;
   reorder: (ids: string[]) => Promise<boolean>;
   edit: (id: string) => Promise<boolean>;
@@ -1609,7 +1609,7 @@ interface FluidQueueProps {
  */
 interface RadialFluidChatApi {
   clear(container: HTMLElement): void;
-  activity(host: HTMLElement, tools: FluidActivityTool[]): void;
+  activity(host: HTMLElement, tools: FluidActivityTool[], label: string): void;
   actions(host: HTMLElement, items: FluidMessageAction[]): void;
   attachments(host: HTMLElement, props: FluidAttachmentsProps): void;
   queue(host: HTMLElement, props: FluidQueueProps): void;

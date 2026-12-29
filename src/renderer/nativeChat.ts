@@ -61,7 +61,20 @@
   // Newest revision seen in an event, per chat: a reply older than that is refetched.
   const seen = new Map<string, number>(); let resyncing: string | null = null;
   // A long conversation renders its latest stretch; earlier messages load on scroll-up.
-  const PAGE = 40; let windowSize = PAGE;
+  const PAGE = 40;
+  let windowSize = PAGE, following = true, renderFrame = 0;
+  const reading = new Map<string, { key: string; offset: number }>();
+  function atLatest(log: HTMLElement) {
+    return log.scrollHeight - log.scrollTop - log.clientHeight <= 4;
+  }
+  function rememberReading(log: HTMLElement) {
+    const id = log.dataset.chat;
+    if (!id || !log.clientHeight) return;
+    if (following) { reading.delete(id); return; }
+    const top = log.getBoundingClientRect().top;
+    const anchor = [...log.querySelectorAll<HTMLElement>('[data-message-key]')].find(row => row.getBoundingClientRect().bottom > top);
+    if (anchor) reading.set(id, { key: anchor.dataset.messageKey!, offset: anchor.getBoundingClientRect().top - top });
+  }
   try {
     for (const [key, id] of JSON.parse(localStorage.getItem('radial.selectedChats') || '[]') as unknown[][]) {
       if (typeof key === 'string' && typeof id === 'string') selected.set(key, id);
@@ -75,7 +88,7 @@
     window.RadialFluidChat?.dismiss();
     const was = mode;
     mode = next; document.body.classList.toggle('native-chat', mode === 'chat');
-    if (mode === 'chat' && was !== 'chat') queueMicrotask(() => { render(); const log = $('nativeChatMessages'); log.scrollTop = log.scrollHeight; }); // the transcript was skipped while hidden
+    if (mode === 'chat' && was !== 'chat') queueMicrotask(render); // the transcript was skipped while hidden
     $('nativeChatPanel').hidden = mode !== 'chat';
     $('nativeChatToolbar').hidden = mode === 'terminal' && !terminalChatId;
     document.querySelectorAll<HTMLButtonElement>('[data-chat-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.chatView === mode)));
@@ -305,11 +318,100 @@
     return index > 0 && text.includes("\n\nYou are helping with the user's local website workspace.") ? text.slice(0, index) : text;
   }
   /** A transcript row (a message, or a run of tool steps), with what it last rendered. */
-  interface TranscriptNode extends HTMLElement { _messageText?: string; _streaming?: boolean; _tools?: Map<string, ToolStepNode> }
+  interface TranscriptNode extends HTMLElement { _edits?: ChatMessage[]; _messageText?: string; _streaming?: boolean; _tools?: Map<string, ToolStepNode> }
   /** One tool step's <details>, with the output it shows. */
   interface ToolStepNode extends HTMLDetailsElement { _detail?: string }
-  /** A message, or a run of consecutive tool messages shown as one activity row. */
-  type TranscriptGroup = { key: string; message: ChatMessage; tools?: undefined } | { key: string; tools: ChatMessage[]; message?: undefined };
+  /** Only completed edits reported by the agent belong to this response. The
+   * project-wide changes panel can include work by the user or another chat. */
+  function renderReview(node: TranscriptNode, edits: ChatMessage[]) {
+    // IPC replies can contain a fresh copy of the same completed tool events.
+    // Keep an expanded diff mounted while the next turn starts.
+    if (node._edits?.length === edits.length && edits.every((edit, i) => {
+      const old = node._edits![i];
+      return old === edit || (old.id === edit.id && old.changes?.length === edit.changes?.length &&
+        edit.changes?.every((file, j) => file.path === old.changes![j].path && file.diff === old.changes![j].diff));
+    })) return;
+    const files = new Map<string, string[]>();
+    for (const edit of edits) for (const change of edit.changes || []) {
+      const patches = files.get(change.path) || [];
+      if (change.diff) patches.push(change.diff);
+      files.set(change.path, patches);
+    }
+    node._edits = edits;
+    window.RadialDiffs?.clear(node);
+    node.className = 'chat-turn-review';
+    node.replaceChildren();
+    const id = current!.id;
+    const head = document.createElement('div');
+    head.className = 'chat-review-head';
+    const title = document.createElement('strong');
+    title.textContent = files.size === 1 ? '1 file changed' : files.size + ' files changed';
+    const preview = window.RadialChatResponses.button('Preview', () => hooks.openPreview());
+    preview.prepend(visualIcon('IconWindowApp'));
+    preview.title = 'Open current preview';
+    head.append(title, preview);
+    node.append(head);
+    for (const [path, patches] of files) {
+      const file = document.createElement('details');
+      const summary = document.createElement('summary');
+      const name = document.createElement('span');
+      name.textContent = path.startsWith(current!.repoDir + '/') ? path.slice(current!.repoDir.length + 1) : path;
+      name.title = path;
+      summary.append(visualIcon('IconChevronRight'), name);
+      const content = document.createElement('div');
+      content.className = 'chat-review-content';
+      file.append(summary, content);
+      file.ontoggle = () => {
+        if (!file.open || content.childElementCount) return;
+        if (!patches.length) content.textContent = 'The agent did not provide a diff for this file.';
+        for (const patch of patches) {
+          const host = document.createElement('div');
+          content.append(host);
+          if (patch.includes('@@')) {
+            void window.RadialDiffs.render(host, { kind: 'patch', name: path, patch, hunksOnly: !patch.startsWith('diff ') && !patch.startsWith('--- ') });
+          } else {
+            const pre = document.createElement('pre');
+            pre.textContent = patch; host.append(pre);
+          }
+        }
+        const actions = document.createElement('div');
+        actions.className = 'chat-change-actions';
+        actions.append(window.RadialChatResponses.button('Open file', () => fileAction(path, 'open', id)),
+          window.RadialChatResponses.button('All project changes', () => hooks.reviewChanges()));
+        content.append(actions);
+      };
+      node.append(file);
+    }
+  }
+  function visualIcon(name: string) {
+    const icon = document.createElement('span');
+    icon.innerHTML = hooks.icon(name, 14);
+    icon.setAttribute('aria-hidden', 'true');
+    return icon;
+  }
+  function activityLabel(tools: ChatMessage[]): string {
+    const live = tools.find(tool => tool.status === 'inProgress');
+    if (live) {
+      if (live.name === 'Terminal') return 'Running a command';
+      if (live.name === 'File changes') return 'Editing files';
+      return live.name || 'Working';
+    }
+    const commands = tools.filter(tool => tool.name === 'Terminal').length;
+    const edits = tools.filter(tool => tool.changes?.length && tool.status === 'completed');
+    if (edits.length && commands + edits.length === tools.length) {
+      const count = new Set(edits.flatMap(tool => tool.changes!.map(change => change.path))).size;
+      const files = count === 1 ? '1 file' : count + ' files';
+      if (!commands) return 'Edited ' + files;
+      return 'Ran ' + commands + (commands === 1 ? ' command' : ' commands') + ', edited ' + files;
+    }
+    if (commands === tools.length) return commands === 1 ? 'Ran a command' : 'Ran ' + commands + ' commands';
+    if (tools.length === 1) return tools[0].name || '1 step';
+    return tools.length + ' steps';
+  }
+  type TranscriptGroup =
+    | { key: string; message: ChatMessage; tools?: undefined; edits?: undefined }
+    | { key: string; tools: ChatMessage[]; message?: undefined; edits?: undefined }
+    | { key: string; edits: ChatMessage[]; message?: undefined; tools?: undefined };
   function renderTranscript(log: HTMLElement): void {
     const messages = current?.messages || [];
     if (log.dataset.chat !== (current?.id || contextKey)) { window.RadialDiffs?.clear(log); window.RadialFluidChat?.clear(log); log.replaceChildren(); log.dataset.chat = current?.id || contextKey; windowSize = PAGE; }
@@ -322,12 +424,27 @@
     for (const node of [...log.children] as TranscriptNode[]) if (!node.dataset.messageKey && node.id !== 'nativeChatWorking' && node.id !== 'nativeChatEarlier') node.remove();
     const previous = new Map(([...log.children] as TranscriptNode[]).filter(node => node.dataset.messageKey).map(node => [node.dataset.messageKey!, node] as const));
     const groups: TranscriptGroup[] = [];
+    let edits: ChatMessage[] = [];
+    function finishTurn() {
+      if (edits.length) groups.push({ key: 'review:' + edits[0].id, edits });
+      edits = [];
+    }
     for (const message of messages) {
+      if (message.role === 'user') finishTurn();
+      if (!current?.home && message.role === 'tool' && message.status === 'completed' && message.changes?.length) edits.push(message);
       if (message.role === 'tool' && groups.at(-1)?.tools) groups.at(-1)!.tools!.push(message);
       else groups.push(message.role === 'tool' ? { key: 'tools:' + message.id, tools: [message] } : { key: message.id, message });
     }
+    if (current?.state === 'idle' || current?.state === 'error') finishTurn();
     // Only the latest stretch is in the DOM: every render walks what is shown,
     // and a long chat held thousands of nodes and React roots nobody scrolled to.
+    // Streaming a new row would otherwise evict the first visible row from a
+    // long conversation. Keep the reader's page mounted until they catch up.
+    if (!following) {
+      const first = previous.keys().next().value || reading.get(log.dataset.chat!)?.key;
+      const index = first ? groups.findIndex(group => group.key === first) : -1;
+      if (index >= 0) windowSize = Math.max(windowSize, groups.length - index);
+    }
     const hidden = Math.max(0, groups.length - windowSize);
     let earlier = $('nativeChatEarlier') as HTMLButtonElement | null;
     if (hidden) {
@@ -340,7 +457,9 @@
       if (!node) {
         node = document.createElement(group.tools ? (window.RadialFluidChat ? 'div' : 'details') : 'article');
         node.dataset.messageKey = group.key;
-        if (group.tools) {
+        if (group.edits) {
+          node.setAttribute('aria-label', 'Changes in this response');
+        } else if (group.tools) {
           node.className = 'native-chat-activity';
           node.innerHTML = `<summary>${hooks.icon('IconChevronRight', 12)}<span></span><small></small></summary><div class="native-chat-steps"></div>`;
         } else {
@@ -352,6 +471,7 @@
       previous.delete(group.key);
       if (node !== cursor) log.insertBefore(node, cursor);
       cursor = node.nextElementSibling;
+      if (group.edits) { renderReview(node, group.edits); continue; }
       if (!group.tools) {
         const message = group.message;
         const text = displayMessageText(message);
@@ -408,7 +528,7 @@
       const failed = group.tools.filter(tool => tool.status === 'failed').length;
       const running = group.tools.some(tool => tool.status === 'inProgress');
       if (!window.RadialFluidChat) {
-        node.querySelector('summary > span')!.textContent = `${group.tools.length} ${group.tools.length === 1 ? 'step' : 'steps'}`;
+        node.querySelector('summary > span')!.textContent = activityLabel(group.tools);
         node.querySelector('summary > small')!.textContent = failed ? `${failed} failed` : running ? 'Running' : '';
       }
       node.classList.toggle('has-failure', !!failed);
@@ -440,7 +560,7 @@
           tool.ontoggle = () => { if (!tool.open || tool.dataset.diffReady) return; tool.dataset.diffReady = '1'; for (const change of message.changes!) { if (!change.diff?.includes('@@')) continue; const host = document.createElement('div'); tool.append(host); window.RadialDiffs.render(host, { kind: 'patch', name: change.path, patch: change.diff, hunksOnly: !change.diff.startsWith('diff ') && !change.diff.startsWith('--- ') }); } };
         }
       }
-      if (window.RadialFluidChat) window.RadialFluidChat.activity(node, group.tools.map(message => ({ ...message, node: existing.get(message.id)! })));
+      if (window.RadialFluidChat) window.RadialFluidChat.activity(node, group.tools.map(message => ({ ...message, node: existing.get(message.id)! })), activityLabel(group.tools));
     }
     for (const node of previous.values()) { window.RadialDiffs?.clear(node); window.RadialFluidChat?.clear(node); node.remove(); }
   }
@@ -687,7 +807,10 @@
     if (current && (current.revision || 0) < (seen.get(current.id) || 0)) resync(current.id);
     $('nativeChatTitle').textContent = current?.title || providerLabels[settings().engine || 'codex'];
     $('nativeChatToolbar').dataset.chatId = current?.id || '';
-    const log = $('nativeChatMessages'), nearEnd = mode === 'chat' && log.scrollHeight - log.scrollTop - log.clientHeight < 100;
+    const log = $('nativeChatMessages');
+    const switchingChat = mode === 'chat' && log.dataset.chat !== (current?.id || contextKey);
+    const restore = switchingChat && current ? reading.get(current.id) : undefined;
+    if (switchingChat) { rememberReading(log); following = !restore; }
     // Hidden behind Terminal (the default for projects), the transcript waits.
     if (mode === 'chat') renderTranscript(log);
     let working = $('nativeChatWorking');
@@ -700,7 +823,7 @@
       log.appendChild(working);
     }
     working.hidden = !(sending || current?.state === 'working') || !!(uiError || current?.error || switching || current?.approval);
-    if (nearEnd) log.scrollTop = log.scrollHeight;
+
     const busy = sending || current?.state === 'working' || current?.state === 'approval';
     const queueing = busy || hasScheduledMessage();
     renderSettings(sending || stopping || switching || loading || configuring);
@@ -722,7 +845,7 @@
     renderQueue();
     const recovery = $('nativeChatRecovery')!; recovery.hidden = !(current?.recovery || current?.error); recovery.querySelector('span')!.textContent = current?.recovery || current?.error || '';
     recovery.querySelector<HTMLButtonElement>('[data-retry]')!.disabled = busy;
-    $('nativeChatLatest')!.hidden = nearEnd || log.scrollHeight <= log.clientHeight + 100;
+
     $('nativeChatStatus').dataset.state = uiError || current?.error ? 'error' : current?.state || '';
     $('nativeChatStatus').textContent = uiError || (current?.state === 'approval' && !current.approval ? 'Waiting for your response' : '');
     if (current?.pendingSettings && (current.pendingSettings.permissionMode !== 'full' || current.pendingSettings.model) && !uiError) $('nativeChatStatus').textContent += ($('nativeChatStatus').textContent ? ' · ' : '') + 'Changes apply to next message';
@@ -731,6 +854,15 @@
     nativeNotice.hidden = !current?.nativeInputNotice; nativeNotice.querySelector('span')!.textContent = current?.nativeInputNotice || '';
     const approval = current?.approval, pane = $('nativeChatApproval');
     pane.hidden = !approval;
+    if (mode === 'chat') {
+      if (restore) {
+        const row = [...log.children].find(el => (el as HTMLElement).dataset.messageKey === restore.key);
+        if (row) log.scrollTop += row.getBoundingClientRect().top - log.getBoundingClientRect().top - restore.offset;
+        else following = true;
+      }
+      if (following) log.scrollTop = log.scrollHeight;
+      $('nativeChatLatest')!.hidden = following || atLatest(log);
+    }
     if (!approval) { pane.dataset.request = ''; window.RadialFluidChat?.clear(pane); return; }
     if (pane.dataset.request === String(approval.id) && pane.dataset.chat === current!.id) return;
     window.RadialFluidChat?.clear(pane);
@@ -813,7 +945,9 @@
       if (['working', 'approval'].includes(current.state)) throw new Error(current.state === 'approval' ? 'This chat is waiting for your approval. Respond to the pending request before sending another message.' : 'This chat is still working. Wait for it to finish or stop it before sending another message.');
       $('nativeChatInput').value = ''; drafts.set(current.id, ''); drafts.set(contextKey, '');
       const id = current.id;
-      current.state = 'working'; render();
+      // 'sending' already signals progress. Until the new user message arrives,
+      // the final answer and review still belong to the completed turn.
+      render();
       const result = await window.radial.nativeChatSend(id, text, displayText, attached, allowQueue, visuals);
       if (refs && result.state !== 'error') visualDrafts.delete(id);
       if (current?.id === id && result.state !== 'error') { composer!.clear(draftOwner); composer!.take(); editing = false; }
@@ -853,7 +987,7 @@
   // A chat main deleted: out of the cache, the rail, the selection and the panel.
   function forget(id: string): void {
     const session = cache.get(id);
-    cache.delete(id); termRecords.delete(id); seen.delete(id); visualDrafts.delete(id); drafts.delete(id); composer?.clear(id);
+    reading.delete(id); cache.delete(id); termRecords.delete(id); seen.delete(id); visualDrafts.delete(id); drafts.delete(id); composer?.clear(id);
     if (session && selected.get(keyOf(session)) === id) saveSelection(keyOf(session), null);
     for (const [key, chat] of booted) if (chat === id) booted.delete(key);
     if (current?.id === id) current = null;
@@ -951,8 +1085,23 @@
     window.RadialFluidChat?.mount(form);
     const contextHost = form.querySelector('#fluidChatContext');
     if (contextHost) contextHost.append(visualStrip); else form.prepend(visualStrip);
-    const latest = window.RadialChatResponses.button('Jump to latest', () => { const log = $('nativeChatMessages'); log.scrollTop = log.scrollHeight; latest.hidden = true; }); latest.id = 'nativeChatLatest'; latest.hidden = true; $('nativeChatMessages').after(latest);
-    $('nativeChatMessages').addEventListener('scroll', () => { const log = $('nativeChatMessages'); latest.hidden = log.scrollHeight - log.scrollTop - log.clientHeight < 100; if (log.scrollTop < 120) showEarlier(log); }, { passive: true });
+    const log = $('nativeChatMessages');
+    const latest = window.RadialChatResponses.button('Jump to latest', () => {
+      following = true; log.scrollTop = log.scrollHeight; latest.hidden = true;
+    });
+    latest.id = 'nativeChatLatest'; latest.hidden = true; log.after(latest);
+    log.addEventListener('scroll', () => {
+      if (mode !== 'chat' || !log.clientHeight) return;
+      following = atLatest(log);
+      latest.hidden = following;
+      if (!following && log.scrollTop < 120) showEarlier(log);
+    }, { passive: true });
+    // The composer, approval and queue can resize after the transcript paints.
+    new ResizeObserver(() => {
+      if (mode !== 'chat' || !log.clientHeight) return;
+      if (following) log.scrollTop = log.scrollHeight;
+      latest.hidden = following || atLatest(log);
+    }).observe(log);
     const nativeNotice = document.createElement('div'); nativeNotice.id = 'nativeChatTerminalNotice'; nativeNotice.className = 'chat-recovery'; nativeNotice.hidden = true; nativeNotice.append(document.createElement('span'), window.RadialChatResponses.button('Open Terminal', () => switchView('terminal'))); form.before(nativeNotice);
     const queue = document.createElement('div'); queue.id = 'nativeChatQueue'; queue.className = 'chat-queue'; queue.setAttribute('aria-live', 'polite'); queue.hidden = true; form.before(queue);
     const recovery = document.createElement('div'); recovery.id = 'nativeChatRecovery'; recovery.className = 'chat-recovery'; recovery.hidden = true; recovery.innerHTML = '<span></span>';
@@ -1007,7 +1156,15 @@
         else { session.messages = base || []; resync(session.id); }
       }
       remember(session);
-      if (session.id === current?.id) { current = session as ChatSession; if (terminalChatId === session.id && session.viewMode !== 'terminal' && !switching) { terminalChatId = null; setMode('chat'); } render(); }
+      if (session.id === current?.id) {
+        const streaming = current.state === 'working' && session.state === 'working';
+        current = session as ChatSession;
+        if (terminalChatId === session.id && session.viewMode !== 'terminal' && !switching) { terminalChatId = null; setMode('chat'); }
+        // Apply every patch in order, but paint a burst of deltas once per frame.
+        if (streaming) {
+          if (!renderFrame) renderFrame = requestAnimationFrame(() => { renderFrame = 0; render(); });
+        } else render();
+      }
     });
     setMode('chat'); refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 400);
   }

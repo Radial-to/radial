@@ -52,6 +52,36 @@ if (args.includes('--remote')) {
       broadcast({method:'item/completed',params:{threadId:thread,item:user}});
       const tool={id:'tool-'+turn,type:'commandExecution',command:'cat index.html',aggregatedOutput:'<h1>Hello</h1>',status:'completed'};history.push(tool);
       broadcast({method:'item/completed',params:{threadId:thread,item:tool}});
+      if (m.params.input.some(item => item.text?.endsWith('Shorten the headline and tighten the spacing'))) {
+        const edit = {id:'edit-'+turn, type:'fileChange', status:'completed', changes:[
+          {path:'index.html',diff:'@@ -1 +1 @@\n-<h1>Our design studio</h1>\n+<h1>Our studio</h1>\n'},
+          {path:'styles.css',diff:'@@ -1 +1 @@\n-h1 { margin: 40px; }\n+h1 { margin: 24px; }\n'},
+        ]};
+        const answer = {id:'answer-'+turn, type:'agentMessage', text:'I shortened the headline to **Our studio** and reduced the space around it from 40px to 24px.'};
+        for (const item of [edit, answer]) {
+          history.push(item);
+          broadcast({method:'item/completed',params:{threadId:thread,item}});
+        }
+        broadcast({method:'turn/completed',params:{threadId:thread,turn:{id:'turn-'+turn,status:'completed'}}});
+        return;
+      }
+      if (m.params.input.some(item => item.text === 'Stream a long answer')) {
+        const answer = { id:'answer-'+turn, type:'agentMessage', text:'' };
+        const id = 'turn-'+turn;
+        history.push(answer);
+        const delta = text => {
+          answer.text += text;
+          broadcast({method:'item/agentMessage/delta',params:{threadId:thread,itemId:answer.id,delta:text}});
+        };
+        delta('A long reply.\n\n' + 'One paragraph at a time.\n\n'.repeat(36));
+        const timer = setInterval(() => {
+          if (!fs.existsSync(process.env.RADIAL_CHAT_TEST_CONTINUE)) return;
+          clearInterval(timer);
+          for (let i=0; i<20; i++) delta('Another paragraph.\n\n');
+          broadcast({method:'turn/completed',params:{threadId:thread,turn:{id,status:'completed'}}});
+        }, 40);
+        return;
+      }
       const rich = m.params.input.some(item => item.text?.startsWith('Rich response demo'));
       const answer={id:'answer-'+turn,type:'agentMessage',text:rich ? '# Preview ready\n\n| File | Status |\n| --- | --- |\n| index.html | Updated |\n\n- [x] Check navigation\n  - Verify mobile\n\n```js\nconst ready = true;\n```\n\n[Open source](index.html)' : 'The website is ready. **Navigation** is clear.'};history.push(answer);
       broadcast({method:'item/agentMessage/delta',params:{threadId:thread,itemId:answer.id,delta:answer.text}});
