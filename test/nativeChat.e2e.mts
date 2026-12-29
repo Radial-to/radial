@@ -52,7 +52,12 @@ test('local CLI chat renders streaming text, tools, approvals, and keeps chats p
   const site = path.join(projectsDir, 'Example website'); fs.mkdirSync(site); fs.writeFileSync(path.join(site, 'index.html'), '<title>Example website</title><h1>Hello</h1>'); fs.writeFileSync(path.join(site, 'about.html'), '<h1>About</h1>');
   fs.writeFileSync(path.join(scratch, 'radial-store.json'), JSON.stringify({ projectsDir, recents:[], session:{open:[],active:null} }));
   const bin = path.join(process.cwd(), 'test/fixtures/codex-shared.cjs');
-  const app = await launchApp({executablePath:process.env.RADIAL_APP_PATH || path.join(process.cwd(),'node_modules/.bin/electron'),args:process.env.RADIAL_APP_PATH ? [] : ['.'],env:{...process.env,RADIAL_USERDATA:scratch,RADIAL_CHAT_EXPERIMENT:process.env.RADIAL_APP_PATH ? '' : '1',RADIAL_CHAT_TEST_CLI:bin,RADIAL_OPEN:' ',RADIAL_AUTO_RELOAD:'0',RADIAL_DAEMON_EPHEMERAL:'1'}});
+  // The provider menu discovers installed binaries separately from the
+  // chat transport. Give both the same fixture on a clean machine.
+  const tools = path.join(scratch, 'bin');
+  fs.mkdirSync(tools);
+  fs.symlinkSync(bin, path.join(tools, 'codex'));
+  const app = await launchApp({executablePath:process.env.RADIAL_APP_PATH || path.join(process.cwd(),'node_modules/.bin/electron'),args:process.env.RADIAL_APP_PATH ? [] : ['.'],env:{...process.env,PATH:tools + path.delimiter + process.env.PATH,RADIAL_USERDATA:scratch,RADIAL_CHAT_EXPERIMENT:process.env.RADIAL_APP_PATH ? '' : '1',RADIAL_CHAT_TEST_CLI:bin,RADIAL_OPEN:' ',RADIAL_AUTO_RELOAD:'0',RADIAL_DAEMON_EPHEMERAL:'1'}});
   try {
     const win=await app.firstWindow();const errors: string[]=[];win.on('pageerror',e=>errors.push(e.message));
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1600,1000));
