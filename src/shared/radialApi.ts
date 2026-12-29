@@ -1229,6 +1229,10 @@ export interface ChatResponse {
   /** Per question id: the chosen option label(s) or typed answer. */
   answers?: Record<string, string | string[]>;
 }
+/** Each Quick Edit reference occupies a consecutive prefix of the source prompt.
+ * Keep the label and its length so an edit can restore the original capture
+ * without parsing user text or storing the page HTML twice. */
+export interface ChatVisualMark { label: string; length: number; image?: boolean }
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool';
@@ -1238,6 +1242,7 @@ export interface ChatMessage {
   cliId?: string;
   /** A sent prompt as the CLI received it (text is what the chat shows). */
   sourceText?: string;
+  visuals?: ChatVisualMark[];
   attachments?: ChatFile[];
   /** A tool step: what ran, its output and its status. */
   name?: string;
@@ -1245,7 +1250,7 @@ export interface ChatMessage {
   status?: string;
   changes?: { path: string; diff?: string }[];
 }
-export interface ChatQueuedMessage { id: string; text: string; displayText: string; attachments: ChatFile[] }
+export interface ChatQueuedMessage { id: string; text: string; displayText: string; attachments: ChatFile[]; visuals?: ChatVisualMark[] }
 export interface ChatSettings { model?: string; modelName?: string | null; effort?: string | null; permissionMode?: PermissionMode }
 /** A chat without its messages (nativeChat.list). */
 export interface ChatSummary {
@@ -1600,7 +1605,7 @@ export interface RadialApi {
   nativeChatConfigure(id: string, model: string, effort?: string | null): Promise<ChatSession>;
   nativeChatGet(id: string): Promise<ChatSession>;
   nativeChatCreate(dir: string, home?: boolean, engine?: ChatEngine): Promise<ChatSession>;
-  nativeChatSend(id: string, text: string, displayText?: string, attachments?: { path: string }[], queueIfBusy?: boolean): Promise<ChatSession>;
+  nativeChatSend(id: string, text: string, displayText?: string, attachments?: { path: string }[], queueIfBusy?: boolean, visuals?: ChatVisualMark[]): Promise<ChatSession>;
   nativeChatUpdate(id: string, patch: ChatUpdate): Promise<ChatSession>;
   /** Fire-and-forget: the preview is saved as it scrolls, and nothing waits on it. */
   nativeChatSavePreview(id: string, preview: PreviewView, previewSelectedAt: number): void;
@@ -1608,7 +1613,7 @@ export interface RadialApi {
   /** Deletes a chat nobody has used, and stops its CLI; false when it was used, and is kept. */
   nativeChatDiscard(id: string): Promise<boolean>;
   nativeChatStop(id: string): Promise<ChatSession>;
-  nativeChatQueue(id: string, text: string, displayText?: string, attachments?: { path: string }[]): Promise<ChatSession>;
+  nativeChatQueue(id: string, text: string, displayText?: string, attachments?: { path: string }[], visuals?: ChatVisualMark[]): Promise<ChatSession>;
   nativeChatRemoveQueued(id: string, messageId: string): Promise<ChatSession>;
   nativeChatReorderQueue(id: string, messageIds: string[]): Promise<ChatSession>;
   nativeChatPreview(dir: string, reference: string): Promise<ChatFilePreview>;

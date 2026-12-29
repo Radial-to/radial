@@ -147,3 +147,13 @@ body.home-active .chat-queue, body.home-active .chat-recovery { width: calc(100%
 body.home-active .native-chat-panel > .native-chat-status,
 body.home-active .native-chat-panel > .chat-edit-note,
 body.home-active .chat-import-status { width: calc(100% - 48px); max-width: 760px; margin-inline: auto; }
+
+/* A canvas capture stays separate from the user's words and local files. */
+.chat-visuals { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.chat-visuals:empty { display: none; }
+.native-chat-form .chat-visuals { padding: 6px 6px 0; max-height: 104px; overflow-y: auto; }
+.chat-visual { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 7px; border-radius: var(--r-sm); background: var(--btn); color: var(--text); font-size: var(--fs-xs); line-height: 16px; }
+.chat-visual > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-visual > .ic { color: var(--muted); }
+.chat-visual button { display: grid; place-items: center; border: 0; margin: -3px -5px -3px 0; padding: 4px; border-radius: var(--r-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.chat-visual button:hover, .chat-visual button:focus-visible { color: var(--text); background: var(--hover); }

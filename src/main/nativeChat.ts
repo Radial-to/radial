@@ -20,7 +20,7 @@ import { ChatResources } from './chat/resources';
 import { childEnv, which } from './env';
 import { cliSocket } from './dataDirs';
 import type { PtyInfo } from './terminal';
-import type { ChatApproval, ChatApprovalMethod, ChatApprovalParams, ChatEvent, ChatFile, ChatMessage, ChatModel, ChatResponse, ChatSession, ChatState, ChatSummary, ChatUpdate, ChatView } from '../shared/radialApi';
+import type { ChatApproval, ChatApprovalMethod, ChatApprovalParams, ChatEvent, ChatFile, ChatMessage, ChatModel, ChatResponse, ChatSession, ChatState, ChatSummary, ChatUpdate, ChatView, ChatVisualMark } from '../shared/radialApi';
 
 // ── Conversation items (Codex app-server's ThreadItem shape), as itemMessage renders them ──
 /** A file a file change touched, and its diff (a ChatMessage's changes). */
@@ -796,7 +796,7 @@ class NativeChat {
     })();
     try { await transport.connected; return transport; } catch (error) { transport.close(); this.live.delete(s.id); throw error; }
   }
-  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'queueIfBusy' | 'fromQueue' = 'direct'): Promise<ChatSession> {
+  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession> {
     await this.restoring;
     const s = this.get(id);
     if (s.archived) throw new Error('Reopen this conversation before sending.');
@@ -806,7 +806,7 @@ class NativeChat {
     // A renderer snapshot can miss a new turn or jump ahead of a scheduled follow-up.
     const busy = this.starting.has(id) || s.state === 'working' || s.state === 'approval';
     if (delivery === 'queueIfBusy' && !this.stopping.has(id) && (busy || (s.queue?.length && !s.queuePaused && s.state === 'idle'))) {
-      return this.enqueue(id, text, displayText, attachments);
+      return this.enqueue(id, text, displayText, attachments, visuals);
     }
     if (this.stopping.has(id) || busy) throw new Error('Wait for this turn or stop it before sending another message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
@@ -817,7 +817,7 @@ class NativeChat {
     s.recovery = ''; s.unsupportedRequest = null;
     const token = Symbol(); this.starting.set(id, token);
     s.pendingUserId = randomUUID();
-    s.messages.push({ id: s.pendingUserId, role: 'user', text: typeof displayText === 'string' ? displayText : text, sourceText: text, attachments: files });
+    s.messages.push({ id: s.pendingUserId, role: 'user', text: typeof displayText === 'string' ? displayText : text, sourceText: text, attachments: files, visuals });
     this.nameFromMessage(s, displayText);
     s.lastSubmittedAt = Date.now(); s.state = 'working'; s.error = ''; this.changed(s);
     try {
@@ -832,7 +832,7 @@ class NativeChat {
     finally { if (this.starting.get(id) === token) this.starting.delete(id); }
     return s;
   }
-  enqueue(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = []): ChatSession {
+  enqueue(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], visuals?: ChatVisualMark[]): ChatSession {
     const s = this.get(id);
     if (s.archived || s.viewMode === 'terminal' || this.handoffs.has(id)) throw new Error('Switch to Chat before queuing a message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
@@ -842,7 +842,7 @@ class NativeChat {
     s.queue ||= [];
     // Adding a follow-up must never release earlier work paused by Stop or recovery.
     if (!s.queue.length) s.queuePaused = false;
-    s.queue.push({ id: randomUUID(), text, displayText, attachments: files }); this.changed(s);
+    s.queue.push({ id: randomUUID(), text, displayText, attachments: files, visuals }); this.changed(s);
     if (s.state === 'idle') this.scheduleQueue(s);
     return s;
   }
@@ -867,7 +867,7 @@ class NativeChat {
       this.queueTimers.delete(s.id);
       if (this.closing || s.queuePaused || !s.queue?.length || s.state !== 'idle' || s.error || s.archived || (s.nativeTerminal && s.terminalHasInput) || this.handoffs.has(s.id) || this.starting.has(s.id) || this.stopping.has(s.id)) return;
       const next = s.queue.shift()!; this.changed(s); // the queue isn't empty: checked above
-      try { await this.send(s.id, next.text, next.displayText, next.attachments, 'fromQueue'); if ((s.state as ChatState) === 'error') { /* send changed it: TypeScript still has it 'idle' from the check above */ s.queuePaused = true; this.changed(s); } }
+      try { await this.send(s.id, next.text, next.displayText, next.attachments, 'fromQueue', next.visuals); if ((s.state as ChatState) === 'error') { /* send changed it: TypeScript still has it 'idle' from the check above */ s.queuePaused = true; this.changed(s); } }
       catch (error) { s.queue.unshift(next); s.queuePaused = true; s.error = (error as Error).message; this.changed(s); }
     }, 100));
   }
@@ -907,7 +907,7 @@ class NativeChat {
         // Older Radial chats predate canonical item IDs. Preserve their clean
         // display prompt while the CLI retains the full visual-context input.
         if (!previous && candidate && (candidate.sourceText === message.text || message.text.includes(candidate.text))) previous = candidate;
-        if (previous) { message.cliId = message.id; message.id = previous.id; message.text = previous.text; message.sourceText = previous.sourceText; message.attachments = previous.attachments; }
+        if (previous) { message.cliId = message.id; message.id = previous.id; message.text = previous.text; message.sourceText = previous.sourceText; message.visuals = previous.visuals; message.attachments = previous.attachments; }
       }
       const latest = old.get(message.cliId || message.id);
       messages.push(latest && before.get(latest.id) !== JSON.stringify(latest) ? latest : message);

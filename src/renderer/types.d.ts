@@ -1137,7 +1137,9 @@ interface NativeChatHooks {
 }
 interface NativeChatContext { repoDir: string | null | undefined; home: boolean; name: string }
 /** The native chat panel (nativeChat.ts). */
+interface ChatVisualRef { label: string; prompt: string; image?: boolean }
 interface RadialNativeChatApi {
+  quickEdit(id: string, text: string, refs: ChatVisualRef[], submit: boolean): Promise<boolean>;
   configure(hooks: NativeChatHooks): Promise<void>;
   refresh(): Promise<void> | undefined;
   /** Sends the composer's text (or `text`); false when it couldn't. */

@@ -6924,16 +6924,18 @@ async function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPr
       return quickEditToTerminal(tab, session.terminalId, payload);
     }
     setRightTab('terminal');
-    if (payload.submit === false) {
-      const draft = $('nativeChatInput').value;
-      return window.RadialNativeChat.stage([draft, prompt].filter(Boolean).join('\n\n'));
-    }
-    // Send the visual prompt without consuming the main composer's unsent draft
-    // or attachments. Native chat events render the turn in the same session.
+    const refs: ChatVisualRef[] = [];
+    const selections = payload.selections || [];
+    if (selections.length) refs.push({
+      label: selections.length === 1 ? chipLabel(selections[0]) : selections.length + ' selected elements',
+      prompt: selectionPreamble(selections),
+    });
+    for (const path of payload.images || []) refs.push({
+      label: path.split('/').pop() || 'Reference image', image: true,
+      prompt: 'Reference image (read for visual context): ' + path + '\n\n',
+    });
     try {
-      const result = await window.radial.nativeChatSend(id, prompt, payload.text || payload.label || prompt, [], true);
-      if (result.state === 'error') throw new Error(result.error || 'Could not send. Your quick input is kept.');
-      return true;
+      return await window.RadialNativeChat.quickEdit(id, payload.text || '', refs, payload.submit !== false);
     } catch (error) { toast((error as Error).message || 'Could not send. Your quick input is kept.', 'err'); return false; }
   }
   if (termId === 'new') {
