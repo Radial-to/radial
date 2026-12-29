@@ -28,24 +28,21 @@ html.light .adjust-undo {
   color-scheme: dark;
   --scrollbar-thumb: oklch(1 0 0 / 0.16);
   --scrollbar-thumb-hover: oklch(1 0 0 / 0.3);
-  /* Layered near-black surfaces, warm greys (hue 48/85 tracks the marketing-site warm redesign: dark bg #161210, ink #f4f2ee) — oklch so the
-     ladder steps and derived tints stay perceptually honest. */
-  --bg: oklch(0.144 0.004 48);      /* window canvas */
-  --bg-rail: #1c1815;
-  --bg-2: oklch(0.19 0.007 48);     /* sidebar, topbar, panels, drawers */
-  --bg-3: oklch(0.237 0.008 48);    /* cards, inputs, raised surfaces */
-  --bg-hover: oklch(0.215 0.007 48);/* list hover */
-  --btn: oklch(0.266 0.009 48);     /* button fill */
-  --border: oklch(1 0 0 / 0.06);
-  --border-strong: oklch(1 0 0 / 0.1);
-  --text: oklch(1 0 0 / 0.9);
-  /* Text alphas sit at AA on --bg-2: muted 6.0:1, faint 4.7:1 (was 0.5/0.3 —
-     faint text at 2.7:1 failed WCAG on every label it was used for). */
-  --muted: oklch(1 0 0 / 0.56);
-  --faint: oklch(1 0 0 / 0.46);
-  --btn-primary: oklch(0.95 0.006 85);      /* site language: white primary on dark */
-  --btn-primary-hover: oklch(0.88 0.006 85);
-  --on-btn-primary: oklch(0.2 0.007 48);
+  /* Workspace, pages and controls form the same three steps in both themes. */
+  --bg: oklch(0.165 0.002 75);
+  --bg-rail: var(--bg);
+  --bg-2: oklch(0.215 0.002 75);
+  --bg-3: oklch(0.255 0.002 75);
+  --bg-hover: oklch(1 0 0 / 0.055);
+  --btn: oklch(0.299 0.002 75);
+  --border: oklch(1 0 0 / 0.075);
+  --border-strong: oklch(1 0 0 / 0.135);
+  --text: oklch(0.955 0.002 75);
+  --muted: oklch(0.748 0.002 75);
+  --faint: var(--muted);
+  --btn-primary: var(--text);
+  --btn-primary-hover: oklch(0.89 0.002 75);
+  --on-btn-primary: var(--bg-2);
   --accent: var(--btn-primary);
   --accent-hover: var(--btn-primary-hover);
   --on-accent: var(--on-btn-primary);
@@ -56,10 +53,10 @@ html.light .adjust-undo {
   --shadow-sm: 0 1.5px 3px oklch(0 0 0 / 0.05), 0 0 2px oklch(0 0 0 / 0.1), 0 0 1px oklch(0 0 0 / 0.1);
   --shadow-panel: 0 12px 32px oklch(0 0 0 / 0.45);
   --shadow-dialog: 0 20px 60px oklch(0 0 0 / 0.35);
-  --btn-hover: oklch(0.286 0.01 48);
-  --canvas-surface: #161311;
+  --btn-hover: oklch(0.34 0.002 75);
+  --canvas-surface: oklch(0.215 0.002 75);
   --canvas-text: #e9e8e6;
-  --canvas-muted: rgba(232,232,234,0.56);
+  --canvas-muted: oklch(0.748 0.002 75);
   --canvas-border: oklch(1 0 0 / 0.09);
   --success: var(--accent-2);
   --warning: #e0a93a;
@@ -69,8 +66,8 @@ html.light .adjust-undo {
   --r-sm: 6px;   /* small controls: tool buttons, segmented-control items */
   --r-md: 8px;   /* default control: buttons, inputs, chips, the page dropdown */
   --r-lg: 10px;  /* containers: cards, popovers, list rows */
-  --r-xl: 12px;  /* large surfaces: panels */
-  --r-2xl: 14px; /* hero surfaces: modals, the agent composer */
+  --r-xl: 14px;  /* large surfaces: panels */
+  --r-2xl: 18px; /* hero surfaces: modals, the agent composer */
   --r-float: 22px; /* cards floating over content: quick-edit pill family (canvas toolbar, a tool strip, stays --r-xl) */
   --r-pill: 999px;
   /* Type scale — single source of truth, same collapse as --r-* (was 18 ad-hoc
@@ -78,16 +75,16 @@ html.light .adjust-undo {
   --fs-2xs: 10px;  /* tiny badges, keycaps */
   --fs-xs: 11px;   /* captions, hints, routes */
   --fs-sm: 12px;   /* secondary UI: menus, buttons, inputs */
-  --fs-md: 13px;   /* default UI + chat body */
-  --fs-lg: 14px;   /* emphasis, section titles */
+  --fs-md: 13px;   /* default UI */
+  --fs-lg: 14px;   /* chat body, emphasis, section titles */
   --fs-xl: 16px;   /* page headings */
   --fs-2xl: 19px;  /* modal titles */
   --fs-3xl: 24px;  /* hero (empty states) */
   /* Weight stops — collapsed from 11 ad-hoc values. Inter is variable, so
      these are real files, not synthesized. */
-  --fw-regular: 490;
-  --fw-medium: 520;
-  --fw-strong: 560;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-strong: 550;
   --fw-semibold: 600;
   --fw-bold: 700;
   /* Easing — entering/exiting elements use ease-out (responsive, settles in). */
@@ -100,21 +97,20 @@ html.light,
   color-scheme: light;
   --scrollbar-thumb: oklch(0 0 0 / 0.22);
   --scrollbar-thumb-hover: oklch(0 0 0 / 0.36);
-  --bg: oklch(0.954 0.005 75);      /* page / canvas (light gray) */
-  --bg-rail: #eceae6;
-  --bg-2: oklch(0.982 0.003 75);    /* sidebar, topbar, panels */
-  --bg-3: oklch(1 0 0);                  /* cards, inputs, raised surfaces */
-  --bg-hover: oklch(0.93 0.006 75); /* list hover */
-  --btn: oklch(0.96 0.005 75);
-  --border: oklch(0 0 0 / 0.10);
-  --border-strong: oklch(0 0 0 / 0.16);
-  --text: oklch(0 0 0 / 0.85);
-  /* AA on white: muted 5.9:1, faint 4.5:1 (faint was 0.40 → 2.8:1). */
-  --muted: oklch(0 0 0 / 0.64);
-  --faint: oklch(0 0 0 / 0.54);
-  --btn-primary: oklch(0.245 0.007 48);   /* site .cta ink pill on light */
-  --btn-primary-hover: oklch(0.31 0.007 48);
-  --on-btn-primary: oklch(0.99 0 0);
+  --bg: oklch(0.925 0.002 75);
+  --bg-rail: var(--bg);
+  --bg-2: oklch(0.965 0.002 75);
+  --bg-3: oklch(1 0 0);
+  --bg-hover: oklch(0 0 0 / 0.055);
+  --btn: oklch(0.895 0.002 75);
+  --border: oklch(0 0 0 / 0.085);
+  --border-strong: oklch(0 0 0 / 0.15);
+  --text: oklch(0.22 0.002 75);
+  --muted: oklch(0.436 0.002 75);
+  --faint: var(--muted);
+  --btn-primary: var(--text);
+  --btn-primary-hover: oklch(0.31 0.002 75);
+  --on-btn-primary: var(--bg-3);
   --accent: var(--btn-primary);
   --accent-hover: var(--btn-primary-hover);
   --on-accent: var(--on-btn-primary);
@@ -125,7 +121,7 @@ html.light,
   --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.06), 0 1px 1px oklch(0 0 0 / 0.04);
   --shadow-panel: 0 12px 32px oklch(0 0 0 / 0.12);
   --shadow-dialog: 0 20px 60px oklch(0 0 0 / 0.18);
-  --btn-hover: var(--bg-hover);
+  --btn-hover: oklch(0.86 0.002 75);
   --warning: oklch(0.49 0.1 75);
 }
 /* Fixes for surfaces/text that were hardcoded white-on-dark. */
@@ -1300,7 +1296,7 @@ body.home-active #canvasHeader, body.focus-mode #canvasHeader { display: none !i
 body:not(.layout-legacy) #canvasHeader {
   display: flex; position: fixed; top: 0; height: var(--bars-h);
   left: calc(var(--rail-w) + var(--rdock-w, 440px)); right: var(--pdock-w, 0px);
-  align-items: center; gap: 10px; padding: 0 10px; z-index: 30;
+  align-items: center; gap: 8px; padding: 0 8px; z-index: 30;
   /* Chrome surface, same family as the dock rows — the raw canvas black read
      as a mismatched slab. The border is the seam to the preview. */
   background: var(--bg-2); border-bottom: 1px solid var(--border);
@@ -1534,14 +1530,12 @@ body:not(.rail-collapsed) #railReopen, body.focus-mode #railReopen { display: no
 .rail-section-toggle[aria-expanded="true"] > .rail-chevron { transform: rotate(90deg); }
 .rail-proj .rail-caret:hover { color: var(--text); }
 /* Project titles use the full row until the trailing controls appear. */
-@media (min-width: 1101px) {
-  .rail-proj[data-id] { position: relative; }
-  .rail-proj[data-id] > .rail-more, .rail-proj[data-id] > .rail-caret { position: absolute; top: 50%; transform: translateY(-50%); pointer-events: none; }
-  .rail-proj[data-id] > .rail-more { right: 30px; }
-  .rail-proj[data-id] > .rail-caret { right: 8px; }
-  .rail-proj[data-id]:is(:hover, :focus-within, .menu-open) { padding-right: 58px; }
-  .rail-proj[data-id]:is(:hover, :focus-within, .menu-open) > :is(.rail-more, .rail-caret) { opacity: 1; pointer-events: auto; }
-}
+.rail-proj[data-id] { position: relative; }
+.rail-proj[data-id] > .rail-more, .rail-proj[data-id] > .rail-caret { position: absolute; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.rail-proj[data-id] > .rail-more { right: 30px; }
+.rail-proj[data-id] > .rail-caret { right: 8px; }
+.rail-proj[data-id]:is(:hover, :focus-within, .menu-open) { padding-right: 58px; }
+.rail-proj[data-id]:is(:hover, :focus-within, .menu-open) > :is(.rail-more, .rail-caret) { opacity: 1; pointer-events: auto; }
 
 /* The same chat row in both sections; indentation alone conveys the project. */
 .rail-thread, .rail-term-add { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; box-sizing: border-box; padding: 4px 4px 4px 8px; border-radius: var(--r-md); color: var(--muted); font-size: var(--fs-sm); line-height: 16px; cursor: pointer; -webkit-app-region: no-drag; }
@@ -2491,8 +2485,8 @@ body.dock-drop-l::after { content: ''; position: fixed; top: var(--bars-h, 84px)
    won't place a caret in a text field that inherits it. */
 .tool-panel input, .tool-panel textarea, .panel-dock input, .panel-dock textarea { user-select: text; -webkit-user-select: text; }
 .tp-text { width: 100%; box-sizing: border-box; field-sizing: content; min-height: 28px; max-height: 76px; resize: none; overflow-y: auto;
-  background: oklch(1 0 0 / 0.055); border: 0; border-radius: 3px; padding: 6px 7px; font-family: inherit;
-  font-size: var(--fs-xs); line-height: 1.45; color: var(--canvas-text); display: block; }
+  background: oklch(1 0 0 / 0.055); border: 0; border-radius: var(--r-sm); padding: 6px 7px; font-family: inherit;
+  font-size: var(--fs-sm); line-height: 1.45; color: var(--canvas-text); display: block; }
 .tp-text:hover { background: oklch(1 0 0 / 0.1); }
 /* Scroll fades: overflowing content dissolves at the clipped edge rather than
    cutting off — text fields, float bodies, the dock scroller, swap lists. */
@@ -2973,7 +2967,7 @@ body.home-active .panel-dock, body.focus-mode .panel-dock, body.context-mode .pa
 .pd-fixed-resize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: row-resize; z-index: 3; }
 .pd-fixed-resize:hover { background: var(--bg-hover); }
 /* The left sidebar's top slot: the same strip, above the agent window. */
-.pd-fixed.left { background: #161312; border-bottom: 1px solid var(--border); }
+.pd-fixed.left { background: var(--bg-2); border-bottom: 1px solid var(--border); }
 .pd-fixed.left .pd-head .tp-title { color: var(--canvas-muted); }
 body.home-active .pd-fixed.left { display: none; } /* Home shows the agent alone */
 .pd-sections > .pd-sec:first-child > .pd-head { box-sizing: content-box; padding-top: 6px; } /* the breathing room lives INSIDE the first head, so it sits at the same spot at rest and when stuck (a section margin made it jump 6px on the first scroll) */

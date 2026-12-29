@@ -508,9 +508,28 @@
     const messages = current?.messages || [];
     if (log.dataset.chat !== (current?.id || contextKey)) { window.RadialDiffs?.clear(log); window.RadialFluidChat?.clear(log); log.replaceChildren(); log.dataset.chat = current?.id || contextKey; windowSize = PAGE; }
     if (!messages.length) {
-      if (!log.querySelector('.native-chat-empty')) { window.RadialFluidChat?.clear(log); log.innerHTML = `<div class="native-chat-empty"><span class="native-chat-empty-logo" aria-hidden="true">${hooks.radialLogo()}</span><h2>What are we working on?</h2><p>${hooks.context().home ? 'Ask across your websites and workspace.' : 'Build, refine, or ask about this website.'}</p></div>`; }
-      log.querySelector<HTMLElement>('.native-chat-empty-logo')!.hidden = !hooks.context().home;
-      log.querySelector('.native-chat-empty p')!.textContent = hooks.context().home ? 'Ask across your websites and workspace.' : 'Build, refine, or ask about this website.';
+      if (!log.querySelector('.native-chat-empty')) {
+        window.RadialFluidChat?.clear(log);
+        const home = hooks.context().home;
+        log.innerHTML = `<div class="native-chat-empty"><span class="native-chat-empty-logo" aria-hidden="true">${hooks.radialLogo()}</span>
+          <h2>${home ? 'Ask your workspace' : 'What would you like to change?'}</h2>
+          <p>${home ? 'Find a project or pick up where you left off.' : 'Select something on the page or describe an edit below.'}</p>
+          <div class="chat-starters"></div></div>`;
+        const prompts = home ? [
+          ['IconFolder1', 'Explore my projects', 'Give me a short overview of my local projects.'],
+          ['IconWindowApp', 'See what’s running', 'Which projects are running on this computer?'],
+        ] : [
+          ['IconEditBig', 'Refine the headline', 'Suggest three clearer headlines for this page. Keep the original tone.'],
+          ['IconPhone', 'Check the mobile layout', 'Review this page at phone width and point out anything clipped or hard to read.'],
+          ['IconEyeOpen', 'Review accessibility', 'Check this page for accessibility issues and suggest the most useful fixes first.'],
+        ];
+        for (const [icon, label, prompt] of prompts) {
+          const button = window.RadialChatResponses.button(label, () => stage(prompt));
+          button.prepend(visualIcon(icon));
+          button.append(visualIcon('IconArrowUpRight'));
+          log.querySelector('.chat-starters')!.append(button);
+        }
+      }
       return;
     }
     for (const node of [...log.children] as TranscriptNode[]) if (!node.dataset.messageKey && node.id !== 'nativeChatWorking' && node.id !== 'nativeChatEarlier') node.remove();

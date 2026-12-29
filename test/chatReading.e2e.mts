@@ -51,6 +51,11 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     await page.evaluate(() => window.RadialNativeChat.createFor(agentTab(), 'codex'));
     const input = page.locator('#nativeChatInput');
     await page.waitForFunction(() => activeTab()?._previewReady && !activeTab()._documentLoading);
+    await input.fill('Keep my draft');
+    await page.locator('.native-chat-empty').getByRole('button', { name: 'Check the mobile layout' }).click();
+    assert.match(await input.inputValue(), /^Keep my draft\n\nReview this page at phone width/);
+    assert.ok(await input.evaluate(el => el === document.activeElement));
+    assert.equal(await page.locator('.native-chat-message.user').count(), 0);
     await input.fill('Shorten the headline and tighten the spacing');
     await input.press('Enter');
     const review = page.locator('.chat-turn-review');

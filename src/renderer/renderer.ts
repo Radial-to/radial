@@ -129,7 +129,7 @@ function startSpinLoader(spinEl: Element | null | undefined, iconEl?: Element | 
 }
 
 // --- theme (light / dark) --------------------------------------------------
-const THEME_BG: { light: string; dark: string; [theme: string]: string | undefined } = { light: '#f2efed', dark: '#0b0a09' };
+const THEME_BG: { light: string; dark: string; [theme: string]: string | undefined } = { light: '#e7e6e5', dark: '#0f0e0d' };
 function currentTheme(): string { try { return localStorage.getItem('radial.theme') || 'dark'; } catch { return 'dark'; } }
 function applyTheme(theme: string): void {
   const light = theme === 'light';
@@ -859,10 +859,6 @@ function renderHomeStarters(): void {
   }
 }
 
-function renderHomeGridFirstRun(cards: HTMLElement): void {
-  cards.innerHTML = `<div class="hg-no-results"><h2>Your projects will live here</h2><p>Choose a template above, or open a website you already have.</p><button class="btn" id="hgFirstOpen">Open project</button></div>`;
-  $('hgFirstOpen')!.onclick = (event) => openNewSiteMenu(event.currentTarget as HTMLElement);
-}
 let homeMenu: OpenMenu | null = null;
 function openHomeMenu(anchor: HTMLElement, items: MenuAction[], last = false): void {
   const same = homeMenu?.anchor === anchor;
@@ -968,13 +964,18 @@ function renderHomeGrid(): void {
   $('hgWorkspaceChat').hidden = hgFilter !== 'all' || choosingCopy || !!$('hgSearch').value.trim();
   $('hgGithub').hidden = !githubHome || choosingCopy;
   cards.hidden = githubHome || choosingCopy || activityHome;
-  $('hgSort').hidden = githubHome || activityHome;
-  document.querySelector<HTMLElement>('.hg-view')!.hidden = githubHome || activityHome;
+  const firstVisit = !anySites && hgFilter === 'all' && !choosingCopy && !$('hgSearch').value.trim();
+  grid.classList.toggle('hg-start', !anySites);
+  // Lead with templates on the first visit, keeping keyboard order in sync.
+  const starters = $('hgStarters');
+  const next = anySites ? $('hgListHead') : $('hgWorkspaceChat');
+  if (starters.nextElementSibling !== next) grid.insertBefore(starters, next);
+  $('hgSort').hidden = githubHome || activityHome || !anySites;
+  document.querySelector<HTMLElement>('.hg-view')!.hidden = githubHome || activityHome || !anySites;
   $('hgListHead').hidden = !anySites || hgViewMode !== 'list';
   grid.dataset.view = hgViewMode;
   cards.classList.toggle('hg-first-run', !anySites);
-  // @ts-expect-error -- textContent takes the count and writes it as text
-  $('hgCount').textContent = items.length;
+  $('hgCount').textContent = String(items.length);
   document.querySelectorAll<HTMLButtonElement>('[data-hg-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.hgFilter === hgFilter)));
   document.querySelectorAll<HTMLButtonElement>('[data-hg-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.hgView === hgViewMode)));
   if (!showGrid) return;
@@ -987,7 +988,12 @@ function renderHomeGrid(): void {
     if (githubHome && !choosingCopy) window.RadialProjectLibrary.renderGithub($('hgGithub'), $('hgSearch').value.trim());
     return;
   }
-  if (!anySites) { $('hgSummary').textContent = ''; renderHomeGridFirstRun(cards); return; }
+  if (firstVisit) {
+    $('hgSummary').textContent = '';
+    cards.replaceChildren();
+    cards.hidden = true;
+    return;
+  }
 
   const q = ($('hgSearch').value || '').trim().toLowerCase();
   let list = q ? items.filter((i) => i.name.toLowerCase().includes(q) || (i.path || '').toLowerCase().includes(q) || (window.RadialProjectLibrary.metadata(i.path)?.slug || '').toLowerCase().includes(q)) : items;
@@ -2245,13 +2251,13 @@ function renderProjectsRail(): void {
   // append the folder name to the duplicates so they stay tellable-apart.
   const dispCounts: Partial<Record<string, number>> = {};
   tabs.forEach((t) => { const d = t.pageTitle || t.name; dispCounts[d] = (dispCounts[d] || 0) + 1; });
-  let html = `<div class="rail-proj${homeActive ? ' active' : ''}" data-home="1" role="button" tabindex="0"><span class="rail-name">Radial</span><button class="rail-home-new-chat" aria-label="New workspace chat" title="New chat" aria-haspopup="menu" aria-expanded="false">${icon('IconEditBig', 14)}</button></div>`;
+  let html = `<div class="rail-proj${homeActive ? ' active' : ''}" data-home="1" role="button" tabindex="0"><span class="rail-brand" aria-hidden="true">${brandLogo('radial', 18)}</span><span class="rail-name">Radial</span><button class="rail-home-new-chat" aria-label="New workspace chat" title="New chat" aria-haspopup="menu" aria-expanded="false">${icon('IconEditBig', 14)}</button></div>`;
   if (homeTab.repoDir) html += railAgentRowsHtml(homeTab); // the Home terminal's agents live under Home
   html += railSectionHeading('projects', 'Projects') + `<div id="railSection-projects"${railSectionCollapsed('projects') ? ' hidden' : ''}>`;
   tabs.forEach((t) => {
     const isActiveProj = !homeActive && t.id === activeId;
     const collapsed = !!t._railCollapsed;
-    const selectedProject = isActiveProj && (collapsed || !termOpen || !t.activeTerminalId);
+    const selectedProject = isActiveProj && (collapsed || !termOpen || (!t.activeTerminalId && !window.RadialNativeChat.visibleId()));
     const disp = t.pageTitle || t.name;
     const dup = dispCounts[disp]! > 1 && t.pageTitle && t.pageTitle !== t.name; // the loop above counted every tab's disp
     // Project row: favicon · name · hover "more" (the right-click menu, made

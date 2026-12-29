@@ -8,20 +8,20 @@ Components use semantic variables, never raw color values. Raw values belong in 
 
 | Role | Token | Where it belongs |
 | --- | --- | --- |
-| Window canvas | `--bg` | Lowest surface, recessed fields |
-| App panel | `--bg-2` | Menus, page shells, sidebar |
-| Grouped or raised content | `--bg-3` | Settings cards, inputs |
+| Window canvas | `--bg` | Project sidebar, window surround, recessed fields |
+| App panel | `--bg-2` | Page shells, chat, docked inspector |
+| Grouped or raised content | `--bg-3` | Settings cards, menus, composer, user messages |
 | Hovered row | `--bg-hover` | Menus and lists |
 | Neutral action | `--btn`, `--btn-hover` | Default filled buttons |
 | Primary action | `--btn-primary`, `--on-btn-primary` | One dominant action per view |
-| Text | `--text`, `--muted`, `--faint` | Main, secondary, tertiary roles |
+| Text | `--text`, `--muted`, `--faint` | Main and secondary text. Faint shares the secondary color. |
 | Structural boundaries | `--border`, `--border-strong` | Dividers and input borders, never text |
 | Status | `--success`, `--warning`, `--danger` | Always accompanied by a label/icon |
 | Canvas instrument | `--canvas-surface`, `--canvas-text`, `--canvas-muted`, `--canvas-border` | Always-dark floating controls |
 
 ```css
-/* Correct: source .menu / .branch-menu */
-background: var(--bg-2);
+/* Raised menu */
+background: var(--bg-3);
 box-shadow: var(--shadow-panel);
 
 /* Incorrect: legacy .tool-panel literal, migrated to a named canvas token */
@@ -34,8 +34,8 @@ Choose the role:
 Does it float over an edited website?
 ├─ Canvas instrument → --canvas-* (deliberately dark)
 └─ App interface
-   ├─ Menu / panel / page → --bg-2
-   ├─ Grouped content / field → --bg-3
+   ├─ Panel / page → --bg-2
+   ├─ Menu / grouped content / field → --bg-3
    └─ Recessed canvas → --bg
 ```
 
@@ -51,7 +51,7 @@ Inter, loaded from `vendor/inter.woff2`; code uses the existing system monospace
 | `--fs-xs` | 11px | Captions, shortcuts, compact secondary labels |
 | `--fs-sm` | 12px | Controls and secondary UI |
 | `--fs-md` | 13px | Default app text |
-| `--fs-lg` | 14px | Section emphasis |
+| `--fs-lg` | 14px | Chat text, composer and section emphasis |
 | `--fs-xl` | 16px | Compact headings |
 | `--fs-2xl` | 19px | Modal hierarchy |
 | `--fs-3xl` | 24px | Workspace page heading |
@@ -60,7 +60,7 @@ Use 1.5–1.65 line-height for descriptions that wrap. Keep full truncated value
 
 ## Radius and elevation
 
-Existing radii: `--r-xs` 4, `--r-sm` 6, `--r-md` 8, `--r-lg` 10, `--r-xl` 12, `--r-2xl` 14, `--r-float` 22, `--r-pill` 999px.
+Existing radii: `--r-xs` 4, `--r-sm` 6, `--r-md` 8, `--r-lg` 10, `--r-xl` 14, `--r-2xl` 18, `--r-float` 22, `--r-pill` 999px.
 
 - Controls: `--r-sm` / `--r-md`. Grouped cards: `--r-xl`.
 - Menus with 6px padding and 8px rows: `--r-2xl`.

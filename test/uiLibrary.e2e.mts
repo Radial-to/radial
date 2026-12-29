@@ -75,7 +75,7 @@ test('UI library: all pages, live styles, safe interactions, both themes, and na
       const result = [];
       for (const dark of [false, true]) {
         document.documentElement.classList.toggle('light', !dark);
-        for (const bgToken of ['--bg-2', '--bg-3']) for (const fgToken of ['--text', '--muted']) {
+        for (const bgToken of ['--bg', '--bg-2', '--bg-3', '--btn']) for (const fgToken of ['--text', '--muted']) {
           const bg = styles.getPropertyValue(bgToken), fg = styles.getPropertyValue(fgToken);
           const a = luminance(pixel(fg, bg)), b = luminance(pixel(null, bg));
           result.push({ theme: dark ? 'dark' : 'light', pair: `${fgToken} on ${bgToken}`, ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) });

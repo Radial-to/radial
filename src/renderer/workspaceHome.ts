@@ -24,6 +24,7 @@
     const servers = snapshot.projects.filter(p => p.server);
     const agents = snapshot.terminals.filter(t => t.engine);
     const shells = snapshot.terminals.filter(t => !t.engine);
+    summary.classList.toggle('idle', !servers.length && !snapshot.terminals.length);
     summary.innerHTML = `${hooks.icon('IconGauge', 16)}<span><b>${servers.length}</b> dev server${servers.length === 1 ? '' : 's'}<span class="hg-summary-dot">·</span><b>${agents.length}</b> agent${agents.length === 1 ? '' : 's'}${shells.length ? `<span class="hg-summary-dot">·</span><b>${shells.length}</b> terminal${shells.length === 1 ? '' : 's'}` : ''}</span><span class="hg-activity-link">View activity ${hooks.icon('IconChevronRight', 12)}</span>`;
     if (panel.hidden) return;
     const query = $('hgSearch').value.trim().toLowerCase();
