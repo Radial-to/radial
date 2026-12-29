@@ -817,7 +817,7 @@ class NativeChat {
     s.recovery = ''; s.unsupportedRequest = null;
     const token = Symbol(); this.starting.set(id, token);
     s.pendingUserId = randomUUID();
-    s.messages.push({ id: s.pendingUserId, role: 'user', text: typeof displayText === 'string' ? displayText : text, sourceText: text, attachments: files, visuals });
+    s.messages.push({ id: s.pendingUserId, role: 'user', text: typeof displayText === 'string' ? displayText : text, sourceText: text, attachments: files, ...(visuals?.length ? { visuals } : {}) });
     this.nameFromMessage(s, displayText);
     s.lastSubmittedAt = Date.now(); s.state = 'working'; s.error = ''; this.changed(s);
     // The local transcript owns this message now. Let the person type or queue
@@ -855,7 +855,7 @@ class NativeChat {
     s.queue ||= [];
     // Adding a follow-up must never release earlier work paused by Stop or recovery.
     if (!s.queue.length) s.queuePaused = false;
-    s.queue.push({ id: randomUUID(), text, displayText, attachments: files, visuals }); this.changed(s);
+    s.queue.push({ id: randomUUID(), text, displayText, attachments: files, ...(visuals?.length ? { visuals } : {}) }); this.changed(s);
     if (s.state === 'idle') this.scheduleQueue(s);
     return s;
   }
@@ -920,7 +920,7 @@ class NativeChat {
         // Older Radial chats predate canonical item IDs. Preserve their clean
         // display prompt while the CLI retains the full visual-context input.
         if (!previous && candidate && (candidate.sourceText === message.text || message.text.includes(candidate.text))) previous = candidate;
-        if (previous) { message.cliId = message.id; message.id = previous.id; message.text = previous.text; message.sourceText = previous.sourceText; message.visuals = previous.visuals; message.attachments = previous.attachments; }
+        if (previous) { message.cliId = message.id; message.id = previous.id; message.text = previous.text; message.sourceText = previous.sourceText; if (previous.visuals?.length) message.visuals = previous.visuals; message.attachments = previous.attachments; }
       }
       const latest = old.get(message.cliId || message.id);
       messages.push(latest && before.get(latest.id) !== JSON.stringify(latest) ? latest : message);

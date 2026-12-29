@@ -21,4 +21,5 @@ node --import tsx --test --test-concurrency=1 \
   test/chatReading.e2e.mts test/quickInputChat.e2e.mts \
   test/fluidAttachmentsQueue.e2e.mts test/fluidChat.e2e.mts \
   test/chatCapabilities.e2e.mts test/chatHandoffRecovery.e2e.mts \
-  test/chatProviderViews.e2e.mts test/chatRestore.e2e.mts test/nativeChat.e2e.mts
+  test/chatProviderViews.e2e.mts test/chatRestore.e2e.mts \
+  test/chatRecents.e2e.mts test/nativeChat.e2e.mts
