@@ -59,9 +59,16 @@ test('Fluid previews render locally and queued messages can be moved, edited and
     assert.equal(await form.getByRole('button', { name: 'Preview first page of broken.pdf', exact: true }).isDisabled(), true);
     await form.getByRole('button', { name: 'Remove broken.pdf', exact: true }).click();
     await page.screenshot({ path: path.join(scratch, 'fluid-pdf-preview.png') });
+    // Creating the first conversation transfers the draft to its permanent
+    // key. The image should load once here and once in the sent message.
+    const previews: string[] = [];
+    page.on('request', request => {
+      if (request.resourceType() === 'image' && request.url().startsWith('blob:')) previews.push(request.url());
+    });
     await input.fill('Rich response demo with files'); await input.press('Enter');
     await page.waitForFunction(() => document.querySelector('.native-chat-message.assistant') && document.querySelector<HTMLButtonElement>('#nativeChatStop')!.hidden);
     await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('.chat-sent-attachment img')].filter(img => img.naturalWidth > 0).length === 2);
+    assert.equal(new Set(previews).size, 1, 'only the sent thumbnail needs a new image URL');
     const id = (await page.locator('#nativeChatToolbar').getAttribute('data-chat-id'))!;
     await input.fill('Show working indicator'); await input.press('Enter');
     await page.locator('#nativeChatWorking').waitFor({ state: 'visible' });
@@ -90,6 +97,7 @@ test('Fluid previews render locally and queued messages can be moved, edited and
     await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!.value === 'First follow-up');
     await form.getByRole('button', { name: 'Remove reference.png', exact: true }).waitFor();
     assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), id)).queuePaused, true);
+    await page.waitForFunction(() => document.querySelectorAll('.fluid-queue[aria-busy=false] [data-queue-id]').length === 2);
     await page.locator('[data-queue-id]').first().press('Delete');
     await until('one message left in the saved queue', 30000, () => page.evaluate(async id => (await window.radial.nativeChatGet(id)).queue!.length === 1, id));
     assert.equal(await input.inputValue(), 'First follow-up', 'remove never replaces an edited draft');

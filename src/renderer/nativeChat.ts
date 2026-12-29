@@ -941,9 +941,13 @@
         // otherwise main's create() rejects it.
         const created = await window.radial.nativeChatCreate(c.repoDir!, c.home, pendingSettings.get(key)?.engine || 'codex');
         if (pending) { if (pending.model) await window.radial.nativeChatConfigure(created.id, pending.model, pending.effort); if (pending.permissionMode) await window.radial.nativeChatUpdate(created.id, { permissionMode: pending.permissionMode }); pendingSettings.delete(key); }
+        const made = await window.radial.nativeChatGet(created.id);
         if (contextKey !== key) throw new Error('The selected project changed. Review your message before sending.');
-        composer!.clear(draftOwner);
-        current = await window.radial.nativeChatGet(created.id); owner = current.id; composer!.restore(attached); remember(current); saveSelection(key, current.id); await hooks.selectPreview(current);
+        // Transfer the draft before dropping its old key. Clearing first would
+        // unmount and reload every thumbnail just before the first send.
+        current = made; owner = made.id; composer.restore(attached); composer.clear(draftOwner);
+        remember(made); saveSelection(key, made.id); await hooks.selectPreview(made);
+        if (current?.id !== made.id) throw new Error('The selected chat changed. Your draft is saved in the original chat.');
       }
       if (['working', 'approval'].includes(current.state)) throw new Error(current.state === 'approval' ? 'This chat is waiting for your approval. Respond to the pending request before sending another message.' : 'This chat is still working. Wait for it to finish or stop it before sending another message.');
       $('nativeChatInput').value = ''; drafts.set(current.id, ''); drafts.set(contextKey, '');
