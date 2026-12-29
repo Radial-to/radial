@@ -58,7 +58,7 @@ export function fitsSocket(file: string): boolean { return Buffer.byteLength(fil
  * the path; prepareSocketDir() makes the folder.
  */
 export function socketDir(dataDir: string, env: NodeJS.ProcessEnv = process.env): string {
-  if (fitsSocket(path.join(dataDir, LONGEST_SOCKET))) return dataDir;
+  if (process.platform === 'win32' || fitsSocket(path.join(dataDir, LONGEST_SOCKET))) return dataDir;
   const hash = crypto.createHash('sha256').update(path.resolve(dataDir)).digest('hex').slice(0, 12);
   const runtime = env.XDG_RUNTIME_DIR;
   if (runtime && path.isAbsolute(runtime) && fitsSocket(path.join(runtime, `radial-${hash}`, LONGEST_SOCKET))) return path.join(runtime, `radial-${hash}`);
@@ -66,10 +66,18 @@ export function socketDir(dataDir: string, env: NodeJS.ProcessEnv = process.env)
   return path.join('/tmp', `radial-${uid}-${hash}`);
 }
 
+// Windows uses kernel-managed named pipes. Include the full profile path so
+// desktop, headless, and isolated test profiles never share an endpoint.
+function endpoint(dataDir: string, env: NodeJS.ProcessEnv, name: string): string {
+  if (process.platform !== 'win32') return path.join(socketDir(dataDir, env), name);
+  const profile = crypto.createHash('sha256').update(path.resolve(dataDir).toLowerCase()).digest('hex').slice(0, 32);
+  return '\\\\.\\pipe\\radial-' + profile + '-' + name;
+}
+
 /** The control socket of a data dir (the `radial` CLI and `radial mcp` connect to it). */
-export function cliSocket(dataDir: string, env: NodeJS.ProcessEnv = process.env): string { return path.join(socketDir(dataDir, env), 'cli.sock'); }
+export function cliSocket(dataDir: string, env: NodeJS.ProcessEnv = process.env): string { return endpoint(dataDir, env, 'cli.sock'); }
 /** The PTY daemon's socket of a data dir. */
-export function daemonSocket(dataDir: string, env: NodeJS.ProcessEnv = process.env): string { return path.join(socketDir(dataDir, env), LONGEST_SOCKET); }
+export function daemonSocket(dataDir: string, env: NodeJS.ProcessEnv = process.env): string { return endpoint(dataDir, env, LONGEST_SOCKET); }
 
 /**
  * Makes the folder for a data dir's sockets and answers it. A short folder

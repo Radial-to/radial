@@ -299,7 +299,10 @@ sock.on('error', () => { clearTimeout(timer); finish(1); });
 
 const BROWSER_SHIMS = ['radial-open', 'open', 'xdg-open', 'radial-open-helper.js'];
 function initShims(): string | null {
-  if (process.platform === 'win32') return null; // no `open` to shadow; $BROWSER unset
+  if (process.platform === 'win32') {
+    const bin = platform().cliBin;
+    return bin.endsWith('.cmd') && fs.existsSync(bin) ? path.dirname(bin) : null;
+  }
   const dir = path.join(platform().dataDir, 'shims');
   try {
     fs.mkdirSync(dir, { recursive: true });

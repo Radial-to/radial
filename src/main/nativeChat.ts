@@ -18,7 +18,7 @@ import type { InteractiveOptions, InteractiveResults, InteractiveTerminal } from
 import * as permissions from '../shared/chatPermissions';
 import type { ChatEngine, CodexPermissions, CodexSandboxPolicy, PermissionMode } from '../shared/chatPermissions';
 import { ChatResources } from './chat/resources';
-import { childEnv, which } from './env';
+import { childEnv, cliCommand, which } from './env';
 import { cliSocket } from './dataDirs';
 import type { PtyInfo } from './terminal';
 import type { ChatApproval, ChatApprovalMethod, ChatApprovalParams, ChatEvent, ChatFile, ChatMessage, ChatModel, ChatResponse, ChatSession, ChatState, ChatSummary, ChatUpdate, ChatView, ChatVisualMark } from '../shared/radialApi';
@@ -369,13 +369,17 @@ class CodexTransport {
     if (!bin) throw new Error('Install Codex CLI and sign in to start a chat.');
     this.startedAt = Date.now(); this.bin = bin; this.clients = new Set(); this.canTerminalReply = canTerminalReply; this.allowTerminalRequest = allowTerminalRequest; this.terminalParams = terminalParams;
     this.pending = new Map(); this.seq = 0; this.stderr = '';
-    if (shared) {
+    // Codex's unix:// needs a socket file. Node serves a named pipe on Windows, so
+    // there a chat talks to the CLI over stdio alone, with no terminal view.
+    const socket = shared && process.platform !== 'win32';
+    if (socket) {
       this.socketDir = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-codex-'));
       fs.chmodSync(this.socketDir, 0o700);
       this.socketPath = path.join(this.socketDir, 'control.sock');
       this.endpoint = 'unix://' + this.socketPath;
     }
-    this.child = spawn(bin, ['app-server', '--stdio'], { cwd, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const run = cliCommand(bin, ['app-server', '--stdio']);
+    this.child = spawn(run.bin, run.args, { cwd, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.child.stderr.on('data', (chunk: Buffer) => { this.stderr = (this.stderr + chunk).slice(-3000); });
     const receive = (line: string) => {
       let message: CodexLine; try { message = JSON.parse(line); } catch { return; }
@@ -390,7 +394,7 @@ class CodexTransport {
       }
     };
     this.lines = readline.createInterface({ input: this.child.stdout }); this.lines.on('line', receive);
-    if (shared) this.ready = this.openTerminalSocket();
+    if (socket) this.ready = this.openTerminalSocket();
     const fail = (error: Error) => {
       for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
       this.pending.clear();
@@ -975,6 +979,7 @@ class NativeChat {
   async changeView(s: ChatSession, view: ChatView, cols: number, rows: number): Promise<ChatSession> {
     if (s.archived) throw new Error('This conversation is closed.');
     if (s.engine !== 'codex') return this.changeProviderView(s, view);
+    if (view === 'terminal' && process.platform === 'win32') throw new Error('Codex chats have no terminal view on Windows yet. Continue in Chat, or open a new Codex terminal.');
     if (view === 'chat' && s.awaitingTerminalThread) throw new Error('Finish opening the terminal before switching back to Chat.');
     if (view === 'terminal' && !s.threadId) s.awaitingTerminalThread = true;
     const transport = await this.connect(s, view === 'terminal' && !s.threadId);

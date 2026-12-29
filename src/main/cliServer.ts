@@ -1108,7 +1108,7 @@ function start({ socketPath, api, log = () => {} }: StartOptions): ControlServer
     if (stopped) return;
     server.listen(socketPath, () => {
       owned = true;
-      try { fs.chmodSync(socketPath, 0o700); } catch {}
+      if (process.platform !== 'win32') try { fs.chmodSync(socketPath, 0o700); } catch {}
       log(`[cli] control socket at ${socketPath}`);
       settle({ ok: true });
     });
@@ -1116,10 +1116,10 @@ function start({ socketPath, api, log = () => {} }: StartOptions): ControlServer
   // A socket file left by an app that died refuses connections; a live one
   // answers. Only a dead one is replaced: a second process on the same data dir
   // leaves a running app's socket alone instead of silently taking it over.
-  if (!fs.existsSync(socketPath)) listen();
+  if (process.platform !== 'win32' && !fs.existsSync(socketPath)) listen();
   else {
     probeSocket(socketPath).then((found) => {
-      if (found === 'dead') { try { fs.unlinkSync(socketPath); } catch {} listen(); return; }
+      if (found === 'dead') { if (process.platform !== 'win32') try { fs.unlinkSync(socketPath); } catch {} listen(); return; }
       if (stopped) return;
       const claim: SocketClaim = found === 'live'
         ? { ok: false, code: 'in-use', error: `Another Radial is already listening on ${socketPath}.` }
@@ -1132,7 +1132,7 @@ function start({ socketPath, api, log = () => {} }: StartOptions): ControlServer
   function stop() {
     stopped = true;
     try { server.close(); } catch {}
-    if (owned) { try { fs.unlinkSync(socketPath); } catch {} } // never a socket this server found live: that one belongs to another process
+    if (owned && process.platform !== 'win32') { try { fs.unlinkSync(socketPath); } catch {} } // never a socket this server found live: that one belongs to another process
     settle({ ok: false, code: 'error', error: 'The server stopped before it listened.' }); // does nothing once ready has settled
     for (const [, list] of waiters) for (const w of list) { clearTimeout(w.timer); w.resolve(err('error', 'The app is quitting.')); }
     waiters.clear();

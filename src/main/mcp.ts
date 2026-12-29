@@ -363,7 +363,7 @@ function socketApi<Io extends McpIo>(cli: CliClient<Io>, io: Io): McpApi {
   const call = async (verb: string, a?: ToolArgs): Promise<Reply> => {
     const payload = argsToPayload(verb, a || {});
     // Disk answers when the app is closed, for the two verbs that can; a Radial at RADIAL_URL has its own disk.
-    if (!remote && (verb === 'context' || verb === 'url' || verb === 'tokens') && !fs.existsSync(cli.socketPath(io.env))) {
+    if (process.platform !== 'win32' && !remote && (verb === 'context' || verb === 'url' || verb === 'tokens') && !fs.existsSync(cli.socketPath(io.env))) {
       projectData.init(cli.userDataDir(io.env), { readOnly: true });
       const r = cli.offlineResolve(payload.target, io);
       if (!r.ok) return r;

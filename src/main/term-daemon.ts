@@ -111,7 +111,7 @@ function startPty(repoDir: string, command: TermCommand | null | undefined, cols
       env.RADIAL_TERM_ID = id;
       env.RADIAL_SHIM_HELPER = path.join(shimDir, 'radial-open-helper.js');
     }
-    env.RADIAL_CLI_SOCK = path.join(path.dirname(SOCK), 'cli.sock'); // the app's control socket, for the `radial` CLI in this terminal
+    env.RADIAL_CLI_SOCK = process.platform === 'win32' ? SOCK.replace(/term-daemon\.sock$/, 'cli.sock') : path.join(path.dirname(SOCK), 'cli.sock'); // the app's control socket, for the `radial` CLI in this terminal
   }
   const proc = pty.spawn(file, args, {
     name: 'xterm-256color',
@@ -245,8 +245,9 @@ server.on('error', () => process.exit(1)); // socket in use → another daemon o
 probeSocket(SOCK).then((found) => {
   if (found === 'live') process.exit(0);
   if (found !== 'dead') process.exit(1); // can't tell whether it's in use: leave it be
-  try { fs.unlinkSync(SOCK); } catch {}
+  if (process.platform !== 'win32') try { fs.unlinkSync(SOCK); } catch {}
   server.listen(SOCK, () => {
+    if (process.platform === 'win32') return;
     // Restrict the control socket to the owner (it accepts input/kill/open). Best
     // effort: listen() perms are umask-dependent, so set it explicitly.
     try { fs.chmodSync(SOCK, 0o700); } catch {}

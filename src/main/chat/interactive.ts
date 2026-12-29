@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { Terminal } from '@xterm/headless';
-import { childEnv } from '../env';
+import { childEnv, cliCommand, windowsHookNode } from '../env';
 import * as projectData from '../projectData';
 import * as permissions from '../../shared/chatPermissions';
 import { asksOwnQuestion } from '../../shared/cliQuestion';
@@ -122,6 +122,14 @@ interface StatusRead { at: number; promise: Promise<ClaudeAgentStatus[]> }
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+/**
+ * The hook on Windows. Claude Code may have no Git Bash there, so it starts Node
+ * itself (args: no shell); Cursor runs a hook's command in PowerShell.
+ */
+export function windowsHook(engine: ProviderEngine, node: string, args: string[]): { command: string; args?: string[] } {
+  if (engine === 'claude') return { command: node, args };
+  return { command: '& ' + [node, ...args].map(value => "'" + value.replaceAll("'", "''") + "'").join(' ') };
+}
 const textContent = (content: TextContent) => typeof content === 'string' ? content : (content || []).map(c => c.text || '').filter(Boolean).join('\n');
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 const statusReads = new Map<string, StatusRead>();
@@ -187,7 +195,7 @@ class InteractiveTransport {
     Object.assign(this, options);
     this.bin = binary(this.engine)!; // null throws just below
     if (!this.bin) throw new Error('Install the native CLI and sign in first.');
-    fs.accessSync(this.bin, fs.constants.X_OK);
+    fs.accessSync(cliCommand(this.bin).bin, fs.constants.X_OK);
     this.nativeTerminal = true;
     this.startedAt = Date.now();
     this.items = new Map<string, InteractiveItemEntry>(); this.logs = new Map<string, LogCursor>();
@@ -244,7 +252,7 @@ class InteractiveTransport {
       if (this.turnId) this.event('turn/started', { turn: { id: this.turnId } });
     } else {
       if (!this.threadId) {
-        this.threadId = this.engine === 'claude' ? randomUUID() : (await promisify(execFile)(this.bin, ['create-chat'], { cwd: this.cwd, env: childEnv(this.env), timeout: 15000 })).stdout.trim();
+        this.threadId = this.engine === 'claude' ? randomUUID() : (await this.run(['create-chat'], 15000)).stdout.trim();
       }
       if (!uuid.test(this.threadId)) throw new Error('The native CLI returned an invalid conversation ID.');
       if (this.engine === 'cursor') {
@@ -255,7 +263,7 @@ class InteractiveTransport {
       fs.writeFileSync(this.journal, '', { mode: 0o600 });
       if (this.closed) return;
       const args = this.commandArgs();
-      this.terminalId = await this.terminal.start(this.cwd, { cols: 80, rows: 24, command: { bin: this.bin, args }, meta: { engine: this.engine, label: this.session.title, home: this.session.home, nativeChatId: this.session.id, nativeThreadId: this.threadId, keepAwake: !!this.session.keepAwake } });
+      this.terminalId = await this.terminal.start(this.cwd, { cols: 80, rows: 24, command: cliCommand(this.bin, args), meta: { engine: this.engine, label: this.session.title, home: this.session.home, nativeChatId: this.session.id, nativeThreadId: this.threadId, keepAwake: !!this.session.keepAwake } });
       if (!this.terminalId) throw new Error('The native terminal could not be opened.');
       if (this.closed) { this.terminal.kill(this.terminalId); return; }
       this.session.terminalId = this.terminalId;
@@ -285,6 +293,11 @@ class InteractiveTransport {
       }
     }
   }
+  /** Runs the CLI once, for its output. */
+  run(args: string[], timeout: number): Promise<{ stdout: string; stderr: string }> {
+    const command = cliCommand(this.bin, args);
+    return promisify(execFile)(command.bin, command.args, { cwd: this.cwd, env: childEnv(this.env), timeout, windowsHide: true });
+  }
   cursorRoot(): string {
     const env = childEnv(this.env);
     return env.CURSOR_CONFIG_DIR || (env.XDG_CONFIG_HOME ? path.join(env.XDG_CONFIG_HOME, 'cursor') : path.join(os.homedir(), '.cursor'));
@@ -301,10 +314,12 @@ class InteractiveTransport {
     if (fs.existsSync(guard)) fs.copyFileSync(guard, path.join(this.runtimeDir, 'devGuard.cjs'));
     const devInfo = this.session.home ? null : projectData.dataDir(this.cwd, 'dev.json');
     const command = 'ELECTRON_RUN_AS_NODE=1 ' + quote(process.execPath) + ' ' + quote(helper) + ' ' + quote(this.journal) + (devInfo ? ' ' + quote(devInfo) : '');
+    const node = process.platform === 'win32' ? windowsHookNode() : null;
+    const hook = node ? windowsHook(this.engine, node, [helper, this.journal, ...(devInfo ? [devInfo] : [])]) : { command };
     const names: HookEventName[] = this.engine === 'claude'
       ? ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'SessionEnd']
       : ['preToolUse', 'postToolUse', 'postToolUseFailure'];
-    const hooks = Object.fromEntries(names.map(name => [name, this.engine === 'claude' ? [{ hooks: [{ type: 'command', command }] }] : [{ command }]]));
+    const hooks = Object.fromEntries(names.map(name => [name, this.engine === 'claude' ? [{ hooks: [{ type: 'command', ...hook }] }] : [hook]]));
     const args = this.engine === 'claude'
       ? [this.session.providerPersisted || this.items.size ? '--resume' : '--session-id', this.threadId!, ...(this.contextText ? ['--append-system-prompt', this.contextText] : [])] // initialize checks the id before it builds the command
       : ['--resume', this.threadId!];
@@ -386,7 +401,7 @@ class InteractiveTransport {
     const key = this.bin + ':' + this.cwd;
     let cached = statusReads.get(key);
     if (!cached || Date.now() - cached.at > 1000) {
-      const promise = promisify(execFile)(this.bin, ['agents', '--json', '--cwd', this.cwd], { cwd: this.cwd, env: childEnv(this.env), timeout: 8000 }).then(result => JSON.parse(result.stdout) as ClaudeAgentStatus[]); // the CLI's own JSON, trusted: anything but an array throws at find() below, into poll's catch
+      const promise = this.run(['agents', '--json', '--cwd', this.cwd], 8000).then(result => JSON.parse(result.stdout) as ClaudeAgentStatus[]); // the CLI's own JSON, trusted: anything but an array throws at find() below, into poll's catch
       cached = { at: Date.now(), promise }; statusReads.set(key, cached);
     }
     const entries = await cached.promise;

@@ -8,7 +8,7 @@ import os from 'os';
 import path from 'path';
 import type { Readable, Writable } from 'stream';
 import { randomUUID, createHash } from 'crypto';
-import { childEnv, claudeBin } from '../env';
+import { childEnv, claudeBin, cliCommand } from '../env';
 import * as cursor from '../cursor';
 import * as permissions from '../../shared/chatPermissions';
 import type { ChatEngine, PermissionModeId } from '../../shared/chatPermissions';
@@ -260,7 +260,8 @@ abstract class JsonProcess<Message, Pending> {
   constructor(options: ProviderOptions, bin: string | null, args: string[]) {
     if (!bin) throw new Error(`Install ${LABELS[options.engine]} CLI and sign in first.`);
     Object.assign(this, options); this.cwd = fs.realpathSync(options.cwd); this.bin = bin; this.startedAt = Date.now(); this.pending = new Map(); this.permissions = new Map(); this.items = new Map(); this.seq = 0;
-    this.child = spawn(bin, args, { cwd: options.cwd, env: childEnv(options.env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const run = cliCommand(bin, args);
+    this.child = spawn(run.bin, run.args, { cwd: options.cwd, env: childEnv(options.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.stderr = ''; this.child.stderr.on('data', d => { this.stderr = (this.stderr + d).slice(-2000); });
     this.lines = readline.createInterface({ input: this.child.stdout });
     this.lines.on('line', line => { let m: Message; try { m = JSON.parse(line); } catch { return; } try { this.receive(m); } catch (error) { this.fail(error as Error); } });
@@ -403,7 +404,7 @@ async function linkCursorStore(cwd: string, threadId: string, root: string, { al
   } finally { await db.close(); }
   const destination = path.join(root, 'chats', createHash('md5').update(repo).digest('hex'), threadId);
   await fs.promises.mkdir(path.dirname(destination), { recursive: true });
-  try { await fs.promises.symlink(source, destination, 'dir'); }
+  try { await fs.promises.symlink(source, destination, process.platform === 'win32' ? 'junction' : 'dir'); } // Windows lets anyone make a junction; a symlink needs admin rights
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     const stat = await fs.promises.lstat(destination);

@@ -175,7 +175,7 @@ function flavorName(env: NodeJS.ProcessEnv): string { return env.RADIAL_CLI_FLAV
 function userDataDir(env: NodeJS.ProcessEnv): string {
   if (env.RADIAL_DATA_DIR) return path.resolve(env.RADIAL_DATA_DIR); // --data-dir
   if (env.RADIAL_USERDATA) return env.RADIAL_USERDATA;
-  if (env.RADIAL_CLI_SOCK) return dataDirs.dataDirOfSocket(env.RADIAL_CLI_SOCK);
+  if (env.RADIAL_CLI_SOCK && process.platform !== 'win32') return dataDirs.dataDirOfSocket(env.RADIAL_CLI_SOCK);
   if (cliFlavor(env) === 'headless') return dataDirs.defaultHeadlessDataDir(env); // radial serve's own, never the app's
   if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', flavorName(env));
   if (process.platform === 'win32') return path.join(env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), flavorName(env));
@@ -690,7 +690,7 @@ async function main(argv: string[], io: CliIo = defaultIo()): Promise<ExitCode> 
 
   // Offline fast paths: `url` and `context` need only the disk when the app isn't running (not a radial serve elsewhere's: RADIAL_URL).
   const remote = isRemote(io.env);
-  if (!remote && (verb === 'url' || verb === 'context' || verb === 'tokens') && !fs.existsSync(socketPath(io.env))) {
+  if (process.platform !== 'win32' && !remote && (verb === 'url' || verb === 'context' || verb === 'tokens') && !fs.existsSync(socketPath(io.env))) {
     const r = offlineResolve(target, io);
     if (!r.ok) { if (!json) printError(io, r); else io.stdout.write(JSON.stringify(r) + '\n'); return proto.exitCodeFor(r); }
     if (r.kind === 'clone') { const e = proto.err('not-found', `${r.url} is not on this machine yet. Run \`radial open ${r.url}\` first.`); if (json) io.stdout.write(JSON.stringify(e) + '\n'); else printError(io, e); return proto.exitCodeFor(e); }

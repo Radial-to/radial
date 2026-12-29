@@ -19,8 +19,10 @@
   // Project chats open in Terminal (the CLI handles its own permissions); the
   // Home workspace agent opens as Chat. Each side remembers its last explicit
   // choice; each session still owns its CLI handoff.
+  const windows = navigator.platform.startsWith('Win');
   const viewDefaults: Record<'project' | 'home', ChatView> = { project: 'terminal', home: 'chat' };
   function preferredView(home: boolean): ChatView {
+    if (windows && (!current || current.engine === 'codex')) return 'chat';
     const side = home ? 'home' : 'project';
     try { const view = localStorage.getItem('radial.chatView.' + side); if (view === 'chat' || view === 'terminal') return view; } catch {}
     return viewDefaults[side];
@@ -843,6 +845,8 @@
     if ($('nativeChatAttach')) ($('nativeChatAttach') as HTMLButtonElement).disabled = loading || sending;
     $('nativeChatSend').disabled = loading || sending || stopping || configuring || switching || composer?.busy() || (!$('nativeChatInput').value.trim() && !composer?.files().length);
     // A missing awaitingTerminalThread sets disabled to undefined, which the DOM reads as false.
+    const modes = document.querySelector<HTMLElement>('.native-chat-modes');
+    if (modes && windows) modes.style.display = (current?.engine || settings().engine || 'codex') === 'codex' ? 'none' : '';
     document.querySelectorAll<HTMLButtonElement>('[data-chat-view]').forEach(button => { button.disabled = loading || switching || sending || stopping || configuring || composer?.busy() || (button.dataset.chatView === 'chat' && current?.awaitingTerminalThread as boolean); });
     $('nativeChatToolbar').setAttribute('aria-busy', String(switching));
     $('nativeChatViewStatus').textContent = switching ? 'Switching view…' : mode === 'terminal' ? current?.awaitingTerminalThread ? 'Opening terminal…' : uiError : '';

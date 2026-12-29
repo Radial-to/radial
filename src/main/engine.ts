@@ -12,7 +12,7 @@
  * for edit highlighting / undo) and prompt injection land in later slices.
  */
 
-import { which, claudeBin } from './env';
+import { which, claudeBin, cliCommand } from './env';
 import * as agent from './agent';
 import * as cursor from './cursor'; // its bin() resolves cursor-agent in ~/.local/bin (off PATH)
 import * as projectMemory from './projectMemory';
@@ -154,14 +154,14 @@ function spawnSpec(repoDir: string, engineKey: string, { initialText = null, ses
   // --session-id/--resume pair we control, which is why sleep never reaps them.)
   if (key === 'codex' || key === 'cursor') {
     if (initialText && scope !== 'home' && projectData.isLocal(repoDir)) tail[0] = contextFor(repoDir) + '\n\n--- Request ---\n' + initialText;
-    return { bin, args: tail, engine: key };
+    return { ...cliCommand(bin, tail), engine: key };
   }
   // Claude Code seeds the marketing-site craft as an appended system prompt.
   const args: string[] = [];
   if (resumeSessionId) args.push('--resume', String(resumeSessionId));
   else if (sessionId) args.push('--session-id', String(sessionId));
   args.push('--append-system-prompt', scope === 'home' ? homeContext(repoDir) : contextFor(repoDir), ...tail);
-  return { bin, args, engine: key };
+  return { ...cliCommand(bin, args), engine: key };
 }
 
 // Bracketed paste: wrap injected text so the CLI's TUI treats a multi-line prompt

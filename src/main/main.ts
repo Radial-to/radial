@@ -180,7 +180,7 @@ const core = createCore({
     get home() { return app.getPath('home'); },
     get osVersion() { return process.getSystemVersion(); }, // macOS's own version ("27.0.0"), never os.release()'s Darwin
     get electronVersion() { return process.versions.electron; },
-    get cliBin() { return app.isPackaged ? path.join(process.resourcesPath, 'bin', 'radial') : path.join(app.getAppPath(), 'bin', 'radial'); },
+    get cliBin() { return app.isPackaged ? path.join(process.resourcesPath, 'bin', process.platform === 'win32' ? 'radial.cmd' : 'radial') : path.join(app.getAppPath(), 'bin', 'radial'); },
     keepAwake(want: boolean) {
       if (want && awakeBlockerId == null) { try { awakeBlockerId = powerSaveBlocker.start('prevent-app-suspension'); } catch { awakeBlockerId = null; } }
       else if (!want && awakeBlockerId != null) { try { powerSaveBlocker.stop(awakeBlockerId); } catch {} awakeBlockerId = null; }

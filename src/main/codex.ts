@@ -6,7 +6,7 @@
  */
 
 import { execFileSync } from 'child_process';
-import { childEnv, which } from './env';
+import { childEnv, cliCommand, which } from './env';
 import type { CliAuth } from '../shared/radialApi';
 
 /** checkAuth()'s answer: ok = signed in (method says how), hasCli = the binary is present. The CLI member of radialApi's CliAuth (it crosses IPC as agent:checkAuth and SetupCheck.codex). */
@@ -16,7 +16,8 @@ function checkAuth(): CodexAuth {
   const bin = which('codex');
   if (!bin) return { ok: false, hasCli: false, hasNode: !!which('node') };
   try {
-    const output = execFileSync(bin, ['login', 'status'], {
+    const run = cliCommand(bin, ['login', 'status']);
+    const output = execFileSync(run.bin, run.args, { windowsHide: true,
       encoding: 'utf8', timeout: 6000, env: childEnv(), stdio: ['ignore', 'pipe', 'ignore'],
     });
     const method = /chatgpt/i.test(output) ? 'chatgpt' : (/api key/i.test(output) ? 'api_key' : 'codex');
