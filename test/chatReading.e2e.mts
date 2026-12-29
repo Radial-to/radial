@@ -21,12 +21,22 @@ test('local changes are reviewable in the answer and a reader can leave and retu
   fs.writeFileSync(path.join(repo, 'index.html'), '<h1>Our design studio</h1>');
   fs.writeFileSync(path.join(repo, 'styles.css'), 'h1 { margin: 24px; }');
   fs.writeFileSync(path.join(repo, 'unrelated.txt'), 'Separate local work');
+  const image = path.join(repo, 'project image.png');
+  fs.writeFileSync(image, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==', 'base64'));
+  let cli = path.resolve('test/fixtures/codex-shared.cjs');
+  if (process.platform === 'win32') {
+    const bin = path.join(root, 'Agent tools');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'agent.cjs'), 'require(' + JSON.stringify(cli) + ');');
+    cli = path.join(bin, 'codex.cmd');
+    fs.writeFileSync(cli, '@echo off\r\n"%_prog%" "%dp0%\\agent.cjs" %*\r\n');
+  }
   const app = await launchApp({
     executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
     args: process.env.RADIAL_APP_PATH ? [] : ['.'],
     env: { ...process.env, RADIAL_USERDATA: path.join(root, 'profile'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0',
       RADIAL_DAEMON_EPHEMERAL: '1', RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CONTINUE: resume,
-      RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs') },
+      RADIAL_CHAT_TEST_CLI: cli },
   });
   try {
     const page = await app.firstWindow(); page.setDefaultTimeout(8000);
@@ -35,6 +45,9 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     await page.waitForFunction(() => typeof openProjectPath === 'function');
     await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat'));
     await page.evaluate(dir => openProjectPath(dir), repo);
+    const preview = await page.evaluate(file => window.radial.nativeChatPreview(agentTab().repoDir, file), image);
+    assert.equal(preview.name, 'project image.png');
+    assert.equal(preview.type, 'image/png');
     await page.evaluate(() => window.RadialNativeChat.createFor(agentTab(), 'codex'));
     const input = page.locator('#nativeChatInput');
     await page.waitForFunction(() => activeTab()?._previewReady && !activeTab()._documentLoading);

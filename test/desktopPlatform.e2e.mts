@@ -8,7 +8,6 @@ import { launchApp } from './support/app.ts';
 
 declare const window: Window & { radial: RadialApi };
 declare function openProjectPath(dir: string): Promise<{ ok: boolean; error?: string }>;
-declare function closeTab(id: string, opts: { force: boolean }): Promise<void>;
 declare function activeTab(): { id: string; repoDir: string; webview: { executeJavaScript(s: string): Promise<string> } } | null;
 
 test('Node project in a spaced path opens with a working local terminal', { timeout: 90000 }, async () => {
@@ -18,6 +17,8 @@ test('Node project in a spaced path opens with a working local terminal', { time
   fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'studio', scripts: { dev: 'node serve.cjs' } }));
   fs.mkdirSync(path.join(project, 'node_modules'));
   fs.writeFileSync(path.join(project, 'serve.cjs'), `
+    require('node:fs').writeFileSync('server.pid', String(process.pid));
+    setTimeout(() => process.exit(1), 60000).unref();
     const server = require('node:http').createServer((req,res) => { res.setHeader('Content-Type', 'text/html'); res.end('<h1>Studio site</h1>'); });
     server.listen(Number(process.env.PORT || 0), '127.0.0.1', () => console.log('Local: http://127.0.0.1:' + server.address().port));
   `);
@@ -60,12 +61,21 @@ test('Node project in a spaced path opens with a working local terminal', { time
       } finally { await window.radial.termKill(id); }
     });
     assert.equal(result, true, 'terminal executed Node and returned output');
-    console.log('Terminal returned output, closing the project');
-    await page.evaluate(() => closeTab(activeTab()!.id, { force: true }));
+    console.log('Quitting with the project still running');
   } finally {
     console.log('Closing Radial');
     await app.close();
     console.log('Radial closed');
+    const file = path.join(project, 'server.pid');
+    const pid = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : null;
+    const alive = () => {
+      if (!pid) return false;
+      try { process.kill(pid, 0); return true; } catch { return false; }
+    };
+    const deadline = Date.now() + 5000;
+    while (alive() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+    const orphan = alive();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    assert.ok(!orphan, 'the project server exited when Radial quit');
   }
 });

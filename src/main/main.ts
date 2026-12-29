@@ -400,7 +400,6 @@ ipcMain.handle('nativeChat:removeQueued', (_event, id: string, messageId: string
 ipcMain.handle('nativeChat:reorderQueue', (_event, id: string, messageIds: string[]): ChatSession => chatExperiment().reorderQueue(id, messageIds));
 ipcMain.handle('nativeChat:resumeQueue', (_event, id: string): ChatSession => chatExperiment().resumeQueue(id));
 ipcMain.handle('nativeChat:respond', (_event, id: string, response: ChatResponse): ChatSession => chatExperiment().respond(id, response));
-app.on('before-quit', () => { nativeChat?.close(); syncNativeChatAwake(); });
 ipcMain.handle('workspace:activity', async (): Promise<WorkspaceActivity> => {
   const terminals = await terminal.list(null);
   const agents = terminals.filter(agent => !agent.meta?.nativeChatId || !nativeChat?.live.has(agent.meta.nativeChatId));
@@ -1976,9 +1975,36 @@ ipcMain.handle('perf:boot', (): AnswerTo<'perfBoot'> => ({ ...BOOT_PERF.marks })
 app.whenReady().then(() => { perfMark('ready'); core.start(); initUpdater(); installCliShim(); registerProvisionedTools(); recents.markRunning(); buildMenu(); createWindow(); perfMark('window-created'); try { core.migrationPlaybook(); } catch (e) { console.log('[migrate] playbook install failed:', (e as Error).message); } startDevelopmentReload();
   core.startSweeps(); });
 
-app.on('window-all-closed', async () => { await core.stopAll(); recents.markCleanExit(); if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', async () => {
+  if (process.platform !== 'darwin') { app.quit(); return; }
+  await core.stopAll();
+  recents.markCleanExit();
+});
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-app.on('before-quit', async () => {
+// Electron does not wait for async listeners. On Windows and Linux keep
+// the event loop alive while owned dev servers stop, even for File > Quit.
+// A second quit must not start a second teardown. Leave Squirrel on the Mac
+// its native quit sequence.
+let quitting = false, readyToQuit = false;
+app.on('before-quit', event => {
+  if (readyToQuit) return;
+  if (process.platform === 'darwin') { void stopForQuit(); return; }
+  event.preventDefault();
+  if (quitting) return;
+  quitting = true;
+  const finish = () => {
+    if (readyToQuit) return;
+    readyToQuit = true;
+    clearTimeout(timeout);
+    app.quit();
+  };
+  const timeout = setTimeout(finish, 6000);
+  void stopForQuit().then(finish, finish);
+});
+
+async function stopForQuit(): Promise<void> {
+  nativeChat?.close();
+  syncNativeChatAwake();
   // Electron does not await async lifecycle listeners. Persist accepted UI
   // state before the first await; parking agents can outlast process exit.
   try { projectState.flush(); } catch {}
@@ -1994,4 +2020,4 @@ app.on('before-quit', async () => {
   if (terminal.ephemeral()) { try { await terminal.killAll(); } catch {} }
   await core.stopAll();
   recents.markCleanExit();
-});
+}
