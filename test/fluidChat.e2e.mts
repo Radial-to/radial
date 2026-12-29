@@ -40,6 +40,8 @@ test('Fluid chat keeps keyboard menus, draft ownership, compact layout and theme
     await page.locator('#nativeChatPermissions').focus();
     await page.keyboard.press('ArrowUp');
     await page.getByRole('menuitemradio', { name: 'Read only', exact: true }).waitFor();
+    // The popup paints before the dropdown moves focus into its first row.
+    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitemradio');
     await page.keyboard.press('r');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#nativeChatPermissions')!.textContent === 'Read only');

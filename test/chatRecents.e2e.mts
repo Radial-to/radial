@@ -55,7 +55,11 @@ test('Recents preserves closed chats and projects across restarts and restores t
     const before = await page.evaluate(id => window.radial.nativeChatGet(id), first);
     assert.ok(before.threadId); assert.equal(before.state, 'idle');
     await page.evaluate(dir => openProjectPath(dir), projects[1]);
-    await page.waitForFunction(id => document.querySelector<HTMLElement>('#nativeChatToolbar')?.dataset.chatId !== id, first);
+    // The toolbar clears its id before the second project finishes loading.
+    // Wait for the new chat controls before closing the first project.
+    await page.waitForFunction(dir => agentTab()?.repoDir === dir
+      && !document.querySelector<HTMLButtonElement>('[data-chat-view="chat"]')!.disabled
+      && document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!.placeholder.includes('Second site'), projects[1]);
     await page.evaluate(dir => closeTab(tabByRepo(dir)!.id, { force: true }), projects[0]);
     await row(page, first).waitFor({ state: 'visible' });
     assert.equal(await page.evaluate(dir => !!tabByRepo(dir), projects[0]), false);

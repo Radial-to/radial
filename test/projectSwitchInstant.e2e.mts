@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import type { ElectronApplication, Page } from 'playwright-core';
 import type { OpenProjectOptions, OpenProjectResult, RadialApi } from '../src/shared/radialApi.ts';
@@ -104,7 +105,16 @@ test('a switch shows the project\'s sessions at once and its preview after; a qu
       await page.evaluate((dir) => tabByRepo(dir)!.webview.executeJavaScript('scrollTo(0, 800)'), dir);
       await until('its session saved that view', 10000, () => page.evaluate((dir) => tabByRepo(dir)!.term?.preview?.scroll?.y === 800, dir));
     }
-    await app.close(); app = null;
+    // On Linux the surviving PTY daemon can inherit the inspector socket.
+    // Playwright then waits for the daemon too, which must outlive this
+    // window for the restore test. Wait for Electron itself to exit cleanly.
+    if (process.platform === 'linux') {
+      const exited = once(app.process(), 'exit');
+      await Promise.race([app.close(), exited]);
+      const [code] = await exited;
+      assert.equal(code, 0, 'the first app quit cleanly');
+    } else await app.close();
+    app = null;
 
     // ── Run 2: the fast site restored awake in front, the slow one asleep with its agent live in the daemon. ──
     app = await launch(2);
@@ -184,7 +194,7 @@ test('a switch shows the project\'s sessions at once and its preview after; a qu
     await until('the slow site\'s session view back once it is shown', 8000, async () => Math.abs(await scrolled(page, slow) - 800) <= 2);
     assert.deepEqual(errors, []);
   } finally {
-    if (app) await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 10000))]);
+    if (app) await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 10000).unref())]);
     try { execFileSync('pkill', ['-f', path.join(scratch, 'term-daemon')]); } catch {}
     fs.rmSync(scratch, { recursive: true, force: true });
   }
