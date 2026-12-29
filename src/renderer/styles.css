@@ -1615,18 +1615,11 @@ body:not(.rail-collapsed) #railReopen, body.focus-mode #railReopen { display: no
 .confirm-pop .tnm-danger .ic { color: var(--danger); flex-shrink: 0; }
 .confirm-pop .tnm-danger:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .confirm-pop .tnm-danger:hover .ic { color: var(--danger); }
-/* Narrow windows: slim the projects rail to favicons so the browser keeps room. */
+/* Keep chat names and their menu separate on smaller displays. At icon
+   width, hovering a recent chat put the menu over the middle of the row.
+   The collapse button still gives the canvas the full width. */
 @media (max-width: 1100px) {
-  :root { --rail-w: 52px; }
-  .rail-head { display: none; }
-  #railProjects { padding: 8px 6px; }
-  .rail-proj { justify-content: center; padding: 7px 6px; }
-  .rail-proj .rail-name, .rail-proj .rail-caret, .rail-caret-spacer { display: none; }
-  /* Favicon-only rail: hide the nested agents too (no room for labels). */
-  .rail-term { display: none; }
-  .rail-foot-btn { justify-content: center; }
-  .rail-foot-btn .sf-label { display: none; }
-  .rail-foot-btn .sf-dot { position: absolute; top: 4px; right: 6px; margin: 0; }
+  :root { --rail-w: 156px; }
 }
 .right-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 6px; border-bottom: 1px solid var(--border); }
 .right-tab { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 0; color: var(--muted);

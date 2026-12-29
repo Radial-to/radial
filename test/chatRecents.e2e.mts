@@ -35,7 +35,13 @@ test('Recents preserves closed chats and projects across restarts and restores t
   fs.writeFileSync(path.join(scratch, 'radial-store.json'), JSON.stringify({ projectsDir: scratch, recents: [], session: { open: [], active: null } }));
   const launch = () => launchApp({ executablePath: process.env.RADIAL_APP_PATH || path.join(process.cwd(), 'node_modules/.bin/electron'), args: process.env.RADIAL_APP_PATH ? [] : ['.'], env: { ...process.env, RADIAL_USERDATA: scratch, RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' } });
   let app = await launch(); const errors: string[] = [];
-  const ready = async () => { const page = await app.firstWindow(); page.on('pageerror', e => errors.push(e.message)); await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir); return page; };
+  const ready = async () => {
+    const page = await app.firstWindow();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 768));
+    page.on('pageerror', e => errors.push(e.message));
+    await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
+    return page;
+  };
   const row = (page: Page, id: string) => page.locator(`.rail-recent[data-tid="native:${id}"]`);
   const selected = async (page: Page, id: string) => page.waitForFunction(id => document.querySelector<HTMLElement>('#nativeChatToolbar')?.dataset.chatId === id && !document.querySelector<HTMLButtonElement>('[data-chat-view="chat"]')?.disabled, id);
   try {
@@ -63,11 +69,16 @@ test('Recents preserves closed chats and projects across restarts and restores t
     await page.evaluate(dir => closeTab(tabByRepo(dir)!.id, { force: true }), projects[0]);
     await row(page, first).waitFor({ state: 'visible' });
     assert.equal(await page.evaluate(dir => !!tabByRepo(dir), projects[0]), false);
-    // Use keyboard activation for Cancel and a pointer for reopening below.
-    // A late preview title can replace the row between mouse down and up.
+    // Check keyboard and pointer activation in the compact sidebar.
     await row(page, first).press('Space');
     await page.locator('#confirmCancel').click();
     assert.equal(await page.evaluate(dir => !!tabByRepo(dir), projects[0]), false);
+    await row(page, first).hover();
+    assert.equal(await row(page, first).evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const target = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return target?.closest('button, [role="button"]') === el;
+    }), true, 'the center of the row should open the conversation');
     await row(page, first).click(); await page.locator('#confirmOk').click(); await selected(page, first);
     assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), first)).threadId, before.threadId);
     assert.ok(await page.evaluate(dir => !!tabByRepo(dir)?.baseUrl, projects[0]), 'reopened project starts its preview');
