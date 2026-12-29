@@ -42,27 +42,67 @@
       } catch (error) { changed((error as Error).message); }
       finally { loading--; refresh(); changed(); }
     }
-    function closePicker() { clearTimeout(timer); request++; picker?.remove(); picker = null; input.removeAttribute('aria-expanded'); input.removeAttribute('aria-controls'); }
-    function showChoices<T extends { name: string }>(items: T[], select: (item: T) => void, title: string): void {
-      picker?.remove(); picker = document.createElement('div'); picker.id = 'nativeChatContextPicker'; picker.className = 'chat-context-picker'; picker.setAttribute('role', 'listbox'); picker.setAttribute('aria-label', title);
+    let activeIndex = 0, pendingMention = false;
+    function closePicker() {
+      pendingMention = false;
+      clearTimeout(timer);
+      request++;
+      if (!picker) return;
+      picker.remove(); picker = null;
+      input.removeAttribute('aria-expanded');
+      input.removeAttribute('aria-controls');
+      input.removeAttribute('aria-activedescendant');
+    }
+    function highlight(index: number) {
+      const options = picker?.querySelectorAll('button');
+      if (!options?.length) return;
+      options[activeIndex]?.setAttribute('aria-selected', 'false');
+      activeIndex = (index + options.length) % options.length;
+      const option = options[activeIndex];
+      option.setAttribute('aria-selected', 'true');
+      input.setAttribute('aria-activedescendant', option.id);
+      option.scrollIntoView({ block: 'nearest' });
+    }
+    function showChoices<T extends { name: string; icon?: string }>(items: T[], select: (item: T) => void, title: string): void {
+      closePicker();
+      picker = document.createElement('div');
+      picker.id = 'nativeChatContextPicker'; picker.className = 'chat-context-picker';
+      picker.setAttribute('role', 'listbox'); picker.setAttribute('aria-label', title);
+      const heading = document.createElement('div');
+      heading.className = 'chat-picker-heading'; heading.textContent = title;
+      picker.append(heading);
       input.setAttribute('aria-controls', picker.id); input.setAttribute('aria-expanded', 'true');
-      for (const item of items) {
-        const button = document.createElement('button'); button.type = 'button'; button.textContent = item.name; button.setAttribute('role', 'option'); button.title = item.name;
-        button.onclick = () => { select(item); closePicker(); input.focus(); };
-        button.onkeydown = event => { if (event.key === 'Escape') { event.preventDefault(); closePicker(); input.focus(); } else if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); ((event.key === 'ArrowDown' ? button.nextElementSibling : button.previousElementSibling) as HTMLElement | null)?.focus(); } };
+      for (const [index, item] of items.entries()) {
+        const button = document.createElement('button');
+        button.id = 'chat-choice-' + index;
+        button.type = 'button'; button.tabIndex = -1; button.title = item.name;
+        button.setAttribute('role', 'option'); button.setAttribute('aria-selected', 'false');
+        button.innerHTML = icon(item.icon || 'IconPageText', 15);
+        const label = document.createElement('span');
+        label.textContent = item.name; button.append(label);
+        button.onpointerdown = event => event.preventDefault();
+        button.onclick = () => { closePicker(); input.focus(); select(item); };
         picker.append(button);
       }
-      if (!items.length) picker.textContent = 'No matching project files';
+      if (!items.length) heading.textContent = 'No matching project files';
       form.append(picker);
+      highlight(0);
     }
-    async function showFiles(query = '', mention = false) {
+    async function showFiles(mention?: { start: number; end: number; query: string }) {
       const seq = ++request, targetKey = key(), repo = context().repoDir;
       try {
-        // The picker opens from a showing chat panel, whose context has a repoDir (see refresh()).
-        const items = await window.radial.nativeChatFiles(repo!, query);
-        if (seq !== request || key() !== targetKey) return;
-        showChoices(items, item => { try { add(item, targetKey); if (mention) input.value = input.value.replace(/(^|\s)@[^\n@]*$/, '$1'); refresh(); changed(); } catch (error) { changed((error as Error).message); } }, 'Project files');
+        const items = await window.radial.nativeChatFiles(repo!, mention?.query || '');
+        if (seq !== request || key() !== targetKey || input.readOnly || input.disabled) return;
+        input.focus();
+        showChoices(items, item => {
+          try {
+            add(item, targetKey);
+            if (mention) input.setRangeText('', mention.start, mention.end, 'end');
+            refresh(); changed();
+          } catch (error) { changed((error as Error).message); }
+        }, 'Project files');
       } catch (error) { if (seq === request) changed((error as Error).message); }
+      finally { if (seq === request) pendingMention = false; }
     }
     attach.onclick = () => menu(attach, [
       { label: 'Attach files', action: () => fileInput.click() },
@@ -74,14 +114,44 @@
     form.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) { event.preventDefault(); form.classList.add('chat-dragover'); } });
     form.addEventListener('dragleave', event => { if (!form.contains(event.relatedTarget as Node | null)) form.classList.remove('chat-dragover'); });
     form.addEventListener('drop', event => { form.classList.remove('chat-dragover'); if (event.dataTransfer?.files.length) { event.preventDefault(); event.stopPropagation(); importFiles([...event.dataTransfer.files]); } });
-    input.addEventListener('input', () => {
-      clearTimeout(timer); const mention = input.value.match(/(?:^|\s)@([^\n@]*)$/);
-      if (mention) { timer = setTimeout(() => showFiles(mention[1], true), 120); return; }
-      if (/^\/[\w ]*$/.test(input.value)) { const query = input.value.slice(1).toLowerCase(); showChoices(commands().filter(item => item.name.toLowerCase().includes(query)), item => { input.value = ''; changed(); item.action(); }, 'Chat commands'); return; }
+    // Invalidate the previous result immediately, including during debounce.
+    input.addEventListener('input', event => {
       closePicker();
+      if ((event as InputEvent).isComposing || input.selectionStart !== input.selectionEnd) return;
+      const end = input.selectionStart;
+      const mention = input.value.slice(0, end).match(/(?:^|\s)@([^\n@]*)$/);
+      if (mention) {
+        pendingMention = true;
+        const query = mention[1];
+        timer = setTimeout(() => showFiles({ start: end - query.length - 1, end, query }), 120);
+      } else if (/^\/[\w ]*$/.test(input.value)) {
+        const query = input.value.slice(1).toLowerCase();
+        const matches = commands().filter(item => item.name.toLowerCase().includes(query));
+        if (matches.length) showChoices(matches, item => { input.value = ''; changed(); item.action(); }, 'Chat commands');
+      }
     });
-    input.addEventListener('keydown', event => { if (!picker) return; if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); closePicker(); } else if (['ArrowDown', 'Enter'].includes(event.key) && !event.shiftKey) { event.preventDefault(); event.stopImmediatePropagation(); const first = picker.querySelector('button'); if (event.key === 'Enter') first?.click(); else first?.focus(); } }, true);
-    document.addEventListener('pointerdown', event => { if (picker && !picker.contains(event.target as Node | null) && event.target !== input && event.target !== attach) closePicker(); });
+    input.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return;
+      // Enter during a lookup must never send the unfinished @query.
+      if (pendingMention && (event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey))) {
+        if (event.key === 'Escape') closePicker();
+        event.preventDefault(); event.stopImmediatePropagation(); return;
+      }
+      if (!picker || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+      const choice = picker.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+      if (event.key === 'Escape') closePicker();
+      else if (choice && event.key === 'ArrowDown') highlight(activeIndex + 1);
+      else if (choice && event.key === 'ArrowUp') highlight(activeIndex - 1);
+      else if (choice && (event.key === 'Enter' || event.key === 'Tab')) choice.click();
+      else return;
+      event.preventDefault(); event.stopImmediatePropagation();
+    }, true);
+    document.addEventListener('focusin', event => {
+      if (event.target !== input && event.target !== attach && !picker?.contains(event.target as Node)) closePicker();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!picker?.contains(event.target as Node) && event.target !== attach) closePicker();
+    });
     return { files, refresh, closePicker, clear: target => { drafts.delete(target); refresh(); }, busy: () => loading > 0, restore: (list, target = key()) => { drafts.set(target, list); refresh(); } };
   }
   window.RadialChatComposer = { create };

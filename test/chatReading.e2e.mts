@@ -95,6 +95,18 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     await review.locator('summary').filter({ hasText: 'styles.css' }).click();
     const original = await page.locator('.native-chat-message.assistant strong').elementHandle();
     const id = await page.locator('#nativeChatToolbar').getAttribute('data-chat-id');
+    await input.press('ArrowUp');
+    assert.equal(await input.inputValue(), 'Shorten the headline and tighten the spacing');
+    await page.getByRole('button', { name: 'Cancel edit' }).click();
+    assert.equal(await input.inputValue(), '');
+    await input.fill('Keep these notes');
+    await input.press('ArrowUp');
+    assert.equal(await input.inputValue(), 'Keep these notes');
+    await page.locator('.native-chat-message.user').getByRole('button', { name: 'Edit and resend' }).click();
+    await page.locator('#confirmOk').click();
+    await page.getByRole('button', { name: 'Cancel edit' }).click();
+    assert.equal(await input.inputValue(), 'Keep these notes');
+    assert.equal(await page.locator('.native-chat-message.user').count(), 1);
     await input.fill('Stream a long answer');
     await input.press('Enter');
     const log = page.locator('#nativeChatMessages'), latest = page.locator('#nativeChatLatest');
@@ -105,6 +117,7 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     assert.ok(top > 0);
     await latest.waitFor();
     await input.fill('This draft stays here');
+    await input.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(5, 10));
     fs.writeFileSync(resume, 'continue');
     await page.locator('#nativeChatStop').waitFor({ state: 'hidden' });
     assert.equal(await log.getByText('Another paragraph.', { exact: true }).count(), 20);
@@ -118,7 +131,12 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     await latest.waitFor();
     assert.equal(await page.locator('#loadingText').textContent(), '', 'switching chats leaves the active project open');
     assert.ok(Math.abs(await log.evaluate(el => el.scrollTop) - top) < 2, 'reopening restores the reader’s position');
+    assert.equal(await input.evaluate(el => {
+      const field = el as HTMLTextAreaElement;
+      return field.value.slice(field.selectionStart, field.selectionEnd);
+    }), 'draft');
     await latest.click();
+    assert.ok(await input.evaluate(el => el === document.activeElement));
     await latest.waitFor({ state: 'hidden' });
     assert.ok(await log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 4));
     assert.equal(await input.inputValue(), 'This draft stays here');

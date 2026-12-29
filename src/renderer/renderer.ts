@@ -129,7 +129,7 @@ function startSpinLoader(spinEl: Element | null | undefined, iconEl?: Element | 
 }
 
 // --- theme (light / dark) --------------------------------------------------
-const THEME_BG: { light: string; dark: string; [theme: string]: string | undefined } = { light: '#e7e6e5', dark: '#0f0e0d' };
+const THEME_BG: { light: string; dark: string; [theme: string]: string | undefined } = { light: '#e6e6e6', dark: '#0e0e0e' };
 function currentTheme(): string { try { return localStorage.getItem('radial.theme') || 'dark'; } catch { return 'dark'; } }
 function applyTheme(theme: string): void {
   const light = theme === 'light';

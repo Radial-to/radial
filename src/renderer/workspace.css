@@ -1,4 +1,4 @@
-/* Home and settings share the app's warm surface and control tokens. */
+/* Home and settings share the app's surface and control tokens. */
 body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { visibility: hidden; }
 #homeGrid {
   inset: 44px 8px 8px; padding: clamp(24px, 4vw, 56px); border: 1px solid var(--border);
@@ -134,14 +134,14 @@ body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { vis
 .hg-chat-heading h2, .hg-activity-heading h2 { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-medium); }
 .hg-chat-heading p { margin: 6px 0 14px; font-size: var(--fs-md); color: var(--muted); }
 .hg-chat-form { display: flex; align-items: flex-end; padding: 10px; gap: 10px; background: var(--bg-3); border: 1px solid var(--border-strong); border-radius: var(--r-xl); }
-.hg-chat-form:focus-within { border-color: var(--focus-ring); }
-#hgChatInput { flex: 1; min-width: 0; min-height: 108px; max-height: 240px; field-sizing: content; resize: none; padding: 7px 4px; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-lg); line-height: 1.5; }
-#hgChatInput::placeholder { color: var(--muted); }
+.hg-chat-form:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
+#hgChatInput { flex: 1; min-width: 0; min-height: 108px; max-height: 240px; field-sizing: content; resize: none; padding: 7px 4px; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-composer); line-height: 20px; letter-spacing: -.02em; }
+#hgChatInput::placeholder { color: var(--placeholder); }
 :root #hgChatInput:focus-visible { outline: none; }
 #hgChatSend { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border: 0; border-radius: 50%; background: var(--text); color: var(--bg-2); cursor: pointer; }
 #hgChatSend:disabled { opacity: .3; cursor: default; }
 .hg-chat-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.hg-chat-suggestions button { padding: 8px 10px; background: var(--bg-3); border: 0; border-radius: var(--r-sm); color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.hg-chat-suggestions button { padding: 8px 10px; background: var(--btn); border: 0; border-radius: var(--r-sm); color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .hg-chat-suggestions button:hover { color: var(--text); background: var(--bg-hover); }
 .hg-chat-status { margin: 10px 0 0; color: var(--muted); font-size: var(--fs-xs); }
 .hg-chat-status:empty { display: none; }
@@ -211,14 +211,14 @@ body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { vis
 :is(#settingsView, .settings-pattern) .set-kv dd { overflow-wrap: anywhere; }
 #settingsView #licAct { flex-wrap: wrap; }
 #settingsView [data-settings-page][hidden] { display: none; }
-#homeGrid :is(button, input, select):focus-visible, #settingsView :is(button, input):focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
+#homeGrid :is(button, input, select):focus-visible, #settingsView :is(button, input):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 /* Last in the app cascade: component outline resets must not hide keyboard focus. */
-:root :is(button, input, textarea, select, [tabindex], [role="button"]):focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
-.tool-panel :is(button, input, textarea, select, [tabindex]):focus-visible { outline-color: color-mix(in oklch, var(--canvas-text) 24%, transparent); }
+:root :is(button, input, textarea, select, [tabindex], [role="button"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.tool-panel :is(button, input, textarea, select, [tabindex]):focus-visible { outline-color: color-mix(in oklch, var(--canvas-text) 55%, transparent); }
 .panel-dock :is(button, input, textarea, select, [tabindex]):focus-visible { outline-color: var(--focus-ring); }
 /* The floating quick input uses its rounded shell as the focus indicator. */
 :root #qeInput:focus-visible { outline: none; }
-#quickEdit:has(#qeInput:focus-visible) { border-color: color-mix(in oklch, var(--canvas-text) 24%, transparent); }
+#quickEdit:has(#qeInput:focus-visible) { border-color: color-mix(in oklch, var(--canvas-text) 55%, transparent); }
 @media (forced-colors: active) {
   :root :is(button, input, textarea, select, [tabindex], [role="button"]):focus-visible { outline-color: Highlight; }
   #quickEdit:has(#qeInput:focus-visible) { border-color: Highlight; }

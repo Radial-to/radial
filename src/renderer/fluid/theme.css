@@ -291,7 +291,7 @@
   --color-accent: var(--bg-3);
 }
 
-/* Keep Radial's warm palette while using Fluid's surfaces and motion. */
+/* Keep Radial's palette while using Fluid's surfaces and motion. */
 :root, :root.dark {
   --surface-2: var(--bg-3);
   --surface-3: var(--bg-3);

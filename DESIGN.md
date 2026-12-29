@@ -1,6 +1,6 @@
 # Radial interface
 
-Radial uses warm neutrals, compact controls, and restrained elevation. The app is a desktop editing tool: density serves the work. Consistency means shared roles and behavior, not forcing every context into an identical card.
+Radial uses neutral grays, compact controls, and restrained elevation. The app is a desktop editing tool: density serves the work. Consistency means shared roles and behavior, not forcing every context into an identical card.
 
 - Start with [the design reference](docs/design/README.md).
 - Run `npm run ui` and open `http://127.0.0.1:4318` for the live UI library.

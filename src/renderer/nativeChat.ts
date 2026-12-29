@@ -15,7 +15,7 @@
   // later in configure(), after its awaits and only when chat is enabled, so
   // code that can run without it checks for it (send() answers false).
   let hooks: NativeChatHooks, enabled = false, current: ChatSession | null = null, contextKey = '', loading = false, sending = false, mode: ChatView = 'chat', uiError = '', configuring = false, switching = false, stopping = false, terminalChatId: string | null = null;
-  let composer: ChatComposer | undefined, editing = false;
+  let composer: ChatComposer | undefined;
   // Project chats open in Terminal (the CLI handles its own permissions); the
   // Home workspace agent opens as Chat. Each side remembers its last explicit
   // choice; each session still owns its CLI handoff.
@@ -109,8 +109,8 @@
     if (!force && key === contextKey) return;
     loading = true;
     const since = pickSeq; // a chat or terminal picked from here on is newer than the list below
-    if (contextKey) drafts.set(current?.id || contextKey, $('nativeChatInput').value);
-    contextKey = key; current = null; uiError = ''; editing = false; composer?.closePicker();
+    if (contextKey) saveDraft(current?.id || contextKey);
+    contextKey = key; current = null; uiError = ''; composer?.closePicker();
     $('nativeChatInput').value = drafts.get(key) || '';
     $('nativeChatInput').placeholder = context.home ? 'Ask your workspace…' : `Ask about ${context.name}…`;
     render();
@@ -150,7 +150,7 @@
       }
       composer?.refresh(); render();
     } catch (error) { uiError = errorText(error); }
-    finally { loading = false; render(); hooks.renderRail(); }
+    finally { loading = false; render(); restoreCursor(current?.id || contextKey); hooks.renderRail(); }
   }
   // `since`: an automatic switch (a refresh showing a project's chat, or starting
   // its first one) stands down when something was picked after that refresh
@@ -247,6 +247,30 @@
   }
   type VisualMark = import('../shared/radialApi').ChatVisualMark;
   const visualDrafts = new Map<string, ChatVisualRef[]>();
+  // Edits and cursor positions live only in this window, scoped to their chat.
+  const editBackups = new Map<string, { text: string; files: ChatAttachment[]; refs?: ChatVisualRef[] }>();
+  const cursors = new Map<string, { start: number; end: number; direction: HTMLTextAreaElement['selectionDirection']; top: number }>();
+  function saveDraft(id: string) {
+    const input = $('nativeChatInput');
+    drafts.set(id, input.value);
+    if (input.value) cursors.set(id, { start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection, top: input.scrollTop });
+    else cursors.delete(id);
+  }
+  function restoreCursor(id: string) {
+    const cursor = cursors.get(id), input = $('nativeChatInput');
+    if (!cursor || input.value !== drafts.get(id)) return;
+    input.setSelectionRange(cursor.start, cursor.end, cursor.direction);
+    input.scrollTop = cursor.top;
+  }
+  function cancelEdit() {
+    const id = current?.id, saved = id && editBackups.get(id);
+    if (!saved || !composer || sending || composer.busy()) return;
+    composer.closePicker();
+    editBackups.delete(id);
+    if (saved.refs) visualDrafts.set(id, saved.refs); else visualDrafts.delete(id);
+    $('nativeChatInput').value = saved.text;
+    composer.restore(saved.files); render(); $('nativeChatInput').focus();
+  }
   const visualStrip = document.createElement('div');
   visualStrip.className = 'chat-visuals';
   function sourceFor(text: string, refs: ChatVisualRef[]): string {
@@ -318,10 +342,12 @@
     if (!id || sending || composer?.busy()) return;
     if (hasDraft(id) && !await hooks.confirm('Replace your current draft with this message?', { title: 'Edit and resend', okLabel: 'Replace draft' })) return;
     if (current?.id !== id || sending || composer?.busy()) return;
+    composer!.closePicker();
+    if (!editBackups.has(id)) editBackups.set(id, { text: $('nativeChatInput').value, files: composer!.files(), refs: visualDrafts.get(id) });
     const latest = current.messages.find(item => item.id === message.id) || message;
     restoreVisuals(id, latest.sourceText || latest.text, latest.visuals);
     $('nativeChatInput').value = displayMessageText(latest);
-    composer!.restore(latest.attachments || []); editing = true; render(); $('nativeChatInput').focus();
+    composer!.restore(latest.attachments || []); render(); $('nativeChatInput').focus();
   }
   function hasDraft(id: string) {
     return !!($('nativeChatInput').value.trim() || composer?.files().length || visualDrafts.get(id)?.length);
@@ -508,6 +534,8 @@
     const messages = current?.messages || [];
     if (log.dataset.chat !== (current?.id || contextKey)) { window.RadialDiffs?.clear(log); window.RadialFluidChat?.clear(log); log.replaceChildren(); log.dataset.chat = current?.id || contextKey; windowSize = PAGE; }
     if (!messages.length) {
+      // While a saved conversation loads, never flash starters for a new one.
+      if (!current && loading) return;
       if (!log.querySelector('.native-chat-empty')) {
         window.RadialFluidChat?.clear(log);
         const home = hooks.context().home;
@@ -721,7 +749,7 @@
         // The draft belongs to this chat even if navigation occurs during IPC.
         const text = item.visuals?.length ? item.displayText : item.text;
         restoreVisuals(id, item.text, item.visuals);
-        drafts.set(id, text); composer!.restore(item.attachments || [], id);
+        editBackups.delete(id); cursors.delete(id); drafts.set(id, text); composer!.restore(item.attachments || [], id);
         if (current?.id === id) { $('nativeChatInput').value = text; $('nativeChatInput').focus(); }
       });
     }
@@ -766,26 +794,34 @@
   /** A chat's settings with its pending changes on top, or those picked before a chat exists. */
   type EffectiveSettings = PendingChatSettings & Pick<Partial<ChatSummary>, 'resolvedModel' | 'resolvedEffort'>;
   function settings(): EffectiveSettings { return current ? { ...current, ...current.pendingSettings } : pendingSettings.get(contextKey) || {}; }
+  let settingsKey = '';
   function renderSettings(busy: boolean): void {
     const selected = settings(), model = selected.model || selected.resolvedModel;
     const engine = selected.engine || 'codex';
     const catalog = modelCatalogs.get(engine + ':' + hooks.context().repoDir) || [];
     const entry = catalog.find(item => item.model === model);
-    const button = $('nativeChatModel');
-    button.innerHTML = `${hooks.providerLogo(engine, 12)}<span>${esc(entry?.displayName || selected.modelName || model || providerLabels[engine])}</span>`;
-    button.disabled = busy;
-    button.setAttribute('aria-disabled', String(busy || configuring));
-    button.title = canChooseProvider() ? 'Choose provider and model' : model ? 'Choose model' : 'Using your ' + providerLabels[engine] + ' CLI settings';
-    const permission = $('nativeChatPermissions');
+    const modelLabel = entry?.displayName || selected.modelName || model || providerLabels[engine];
+    const title = canChooseProvider() ? 'Choose provider and model' : model ? 'Choose model' : 'Using your ' + providerLabels[engine] + ' CLI settings';
     const permissionMode = selected.permissionMode || window.RadialChatPermissions.defaultMode(engine);
     const permissionLabel = window.RadialChatPermissions.modes[engine]?.find(item => item.id === permissionMode)?.label || 'Custom permissions';
+    const effort = selected.effort || selected.resolvedEffort;
+    // A streaming reply can paint every frame. Leave the controls and their
+    // icons mounted until one of the values they actually display changes.
+    const key = JSON.stringify([engine, modelLabel, title, permissionMode, permissionLabel, effort, busy]);
+    if (key === settingsKey) return;
+    settingsKey = key;
+    const button = $('nativeChatModel');
+    button.innerHTML = hooks.providerLogo(engine, 12) + '<span>' + esc(modelLabel) + '</span>';
+    button.disabled = busy;
+    button.setAttribute('aria-disabled', String(busy));
+    button.title = title;
+    const permission = $('nativeChatPermissions');
     permission.dataset.mode = permissionMode;
     permission.innerHTML = hooks.icon(permissionMode === 'full' ? 'IconUnlocked' : permissionMode === 'cli' ? 'IconSettingsGear1' : 'IconLock', 15) + '<span>' + esc(permissionLabel) + '</span>';
     permission.disabled = busy;
-    permission.setAttribute('aria-disabled', String(busy || configuring));
+    permission.setAttribute('aria-disabled', String(busy));
     permission.dataset.tip = 'Permissions · ' + permissionLabel;
     permission.setAttribute('aria-description', permissionLabel);
-    const effort = selected.effort || selected.resolvedEffort;
     $('nativeChatEffort').innerHTML = hooks.icon('IconGauge', 15) + '<span>' + esc(effortLabel(effort)) + '</span>';
     $('nativeChatEffort').dataset.tip = 'Reasoning effort · ' + effortLabel(effort);
     $('nativeChatEffort').setAttribute('aria-description', effortLabel(effort));
@@ -910,14 +946,24 @@
       if (stillOpen()) { uiError = errorText(error); chatMenu(anchor, [...back, { label: providerLabels[engine] + ' defaults', action: () => {} }]); }
     } finally { if (request === settingsRequest) anchor.removeAttribute('aria-busy'); render(); }
   }
+  function updateSendButton() {
+    const busy = sending || current?.state === 'working' || current?.state === 'approval';
+    const empty = !$('nativeChatInput').value.trim() && !composer?.files().length;
+    const button = $('nativeChatSend');
+    const disabled = !!(loading || sending || stopping || configuring || switching || composer?.busy() || empty);
+    if (button.disabled !== disabled) button.disabled = disabled;
+    if (button.hidden !== (busy && empty)) button.hidden = busy && empty;
+  }
   function render(): void {
     if (current && (current.revision || 0) < (seen.get(current.id) || 0)) resync(current.id);
-    $('nativeChatTitle').textContent = current?.title || providerLabels[settings().engine || 'codex'];
+    const title = current?.title || providerLabels[settings().engine || 'codex'];
+    if ($('nativeChatTitle').textContent !== title) $('nativeChatTitle').textContent = title;
     $('nativeChatToolbar').dataset.chatId = current?.id || '';
     const log = $('nativeChatMessages');
     const switchingChat = mode === 'chat' && log.dataset.chat !== (current?.id || contextKey);
     const restore = switchingChat && current ? reading.get(current.id) : undefined;
     if (switchingChat) { rememberReading(log); following = !restore; }
+    if (loading !== (log.getAttribute('aria-busy') === 'true')) log.setAttribute('aria-busy', String(loading));
     // Hidden behind Terminal (the default for projects), the transcript waits.
     if (mode === 'chat') renderTranscript(log);
     let working = $('nativeChatWorking');
@@ -939,7 +985,7 @@
     $('nativeChatInput').disabled = loading;
     $('nativeChatInput').readOnly = sending;
     if ($('nativeChatAttach')) ($('nativeChatAttach') as HTMLButtonElement).disabled = loading || sending;
-    $('nativeChatSend').disabled = loading || sending || stopping || configuring || switching || composer?.busy() || (!$('nativeChatInput').value.trim() && !composer?.files().length);
+    updateSendButton();
     // A missing awaitingTerminalThread sets disabled to undefined, which the DOM reads as false.
     const modes = document.querySelector<HTMLElement>('.native-chat-modes');
     if (modes && windows) modes.style.display = (current?.engine || settings().engine || 'codex') === 'codex' ? 'none' : '';
@@ -948,11 +994,10 @@
     $('nativeChatViewStatus').textContent = switching ? 'Switching view…' : mode === 'terminal' ? current?.awaitingTerminalThread ? 'Opening terminal…' : uiError : '';
     $('nativeChatStop').hidden = !busy;
     $('nativeChatStop').disabled = switching || stopping;
-    $('nativeChatSend').hidden = busy && !$('nativeChatInput').value.trim() && !composer?.files().length;
     $('nativeChatSend').setAttribute('aria-label', queueing ? 'Queue message' : 'Send message');
     $('nativeChatSend').dataset.tip = queueing ? 'Add to Up next' : 'Send message';
-    $('nativeChatSend').innerHTML = hooks.icon('IconArrowUp', 16);
-    $('nativeChatEditNote')!.hidden = !editing;
+    $('nativeChatEditNote')!.hidden = !current || !editBackups.has(current.id);
+    $('nativeChatEditNote')!.querySelector('button')!.disabled = sending || !!composer?.busy();
     renderVisualDraft();
     renderQueue();
     const recovery = $('nativeChatRecovery')!; recovery.hidden = !(current?.recovery || current?.error); recovery.querySelector('span')!.textContent = current?.recovery || current?.error || '';
@@ -1018,6 +1063,7 @@
   async function send(prompt?: string, label?: string, allowQueue = prompt === undefined, visuals?: VisualMark[], files: ChatAttachment[] = []): Promise<boolean> {
     if (!enabled || !composer || composer.busy()) return false;
     const fromComposer = prompt === undefined;
+    if (fromComposer) composer.closePicker();
     const attached = fromComposer ? composer.files() : files;
     let text = prompt ?? $('nativeChatInput').value.trim(), displayText = label ?? text;
     if (!text.trim() && attached.length) text = displayText = 'Please review the attached files.';
@@ -1029,10 +1075,10 @@
       try {
         const result = await window.radial.nativeChatQueue(id, text, displayText, attached, visuals);
         if (refs) visualDrafts.delete(id);
-        if (fromComposer) { drafts.delete(id); composer.clear(id); }
+        if (fromComposer) { editBackups.delete(id); cursors.delete(id); drafts.delete(id); composer.clear(id); }
         if (current?.id === id) {
           current = result;
-          if (fromComposer) { $('nativeChatInput').value = ''; editing = false; }
+          if (fromComposer) $('nativeChatInput').value = '';
         }
         return true;
       } catch (error) { if (current?.id === id) uiError = errorText(error); return false; }
@@ -1078,7 +1124,7 @@
       if (refs && result.state !== 'error') visualDrafts.delete(id);
       if (fromComposer && result.state !== 'error') {
         composer.clear(id);
-        if (current?.id === id) editing = false;
+        editBackups.delete(id); cursors.delete(id);
       }
       if (current?.id === id && (result.revision || 0) >= (current.revision || 0)) { current = result; render(); }
       if (result.state === 'error') throw new Error(result.error || 'Could not send. Your message is still here to retry.');
@@ -1125,7 +1171,7 @@
   // A chat main deleted: out of the cache, the rail, the selection and the panel.
   function forget(id: string): void {
     const session = cache.get(id);
-    reading.delete(id); cache.delete(id); termRecords.delete(id); seen.delete(id); visualDrafts.delete(id); drafts.delete(id); composer?.clear(id);
+    reading.delete(id); editBackups.delete(id); cursors.delete(id); cache.delete(id); termRecords.delete(id); seen.delete(id); visualDrafts.delete(id); drafts.delete(id); composer?.clear(id);
     if (session && selected.get(keyOf(session)) === id) saveSelection(keyOf(session), null);
     for (const [key, chat] of booted) if (chat === id) booted.delete(key);
     if (current?.id === id) current = null;
@@ -1226,7 +1272,9 @@
     const log = $('nativeChatMessages');
     const latest = window.RadialChatResponses.button('Jump to latest', () => {
       following = true; log.scrollTop = log.scrollHeight; latest.hidden = true;
+      $('nativeChatInput').focus({ preventScroll: true });
     });
+    latest.prepend(visualIcon('IconChevronDownSmall'));
     latest.id = 'nativeChatLatest'; latest.hidden = true; log.after(latest);
     log.addEventListener('scroll', () => {
       if (mode !== 'chat' || !log.clientHeight) return;
@@ -1245,10 +1293,11 @@
     const recovery = document.createElement('div'); recovery.id = 'nativeChatRecovery'; recovery.className = 'chat-recovery'; recovery.hidden = true; recovery.innerHTML = '<span></span>';
     const retry = window.RadialChatResponses.button('Retry last message', () => retryMessage()); retry.dataset.retry = '1';
     const terminal = window.RadialChatResponses.button('Open Terminal', () => switchView('terminal')); recovery.append(retry, terminal); form.before(recovery);
-    const editNote = document.createElement('div'); editNote.id = 'nativeChatEditNote'; editNote.className = 'chat-edit-note'; editNote.hidden = true; editNote.textContent = 'Sending as a follow-up. Earlier messages and changes are kept.'; form.before(editNote);
+    const editNote = document.createElement('div'); editNote.id = 'nativeChatEditNote'; editNote.className = 'chat-edit-note'; editNote.hidden = true; editNote.append('Sending as a follow-up', window.RadialChatResponses.button('Cancel edit', cancelEdit));
+    form.before(editNote);
     composer = window.RadialChatComposer.create({ input: $('nativeChatInput'), form, key: () => current?.id || contextKey, context: hooks.context, changed: error => { if (error) uiError = error; render(); }, menu: chatMenu, icon: hooks.icon, previewImage, commands: () => [
-      { name: 'Model', action: () => showSettings('model') }, { name: 'Permissions', action: showPermissions },
-      { name: 'Terminal', action: () => switchView('terminal') }, { name: 'Chat capabilities', action: showCapabilities },
+      { name: 'Model', icon: 'IconSparkle', action: () => showSettings('model') }, { name: 'Permissions', icon: 'IconLock', action: showPermissions },
+      { name: 'Terminal', icon: 'IconConsole', action: () => switchView('terminal') }, { name: 'Chat capabilities', icon: 'IconSettingsGear1', action: showCapabilities },
     ] });
     $('nativeChatToolbar').hidden = false;
     for (const kind of ['Model', 'Effort']) {
@@ -1263,9 +1312,25 @@
       button.innerHTML = hooks.icon(button.dataset.chatView === 'chat' ? 'IconBubbleText' : 'IconConsole', 14);
       button.onclick = () => switchView(button.dataset.chatView as ChatView);
     });
-    $('nativeChatForm').onsubmit = event => { event.preventDefault(); send(); };
-    $('nativeChatInput').oninput = () => render();
-    $('nativeChatInput').onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); } };
+    form.onsubmit = event => { event.preventDefault(); $('nativeChatInput').focus({ preventScroll: true }); send(); };
+    // Native keystrokes already reach Fluid through React. Only a staged
+    // draft needs the bridge to sync a programmatic change to the textarea.
+    const input = $('nativeChatInput');
+    input.oninput = event => {
+      updateSendButton();
+      if (!event.isTrusted) { renderVisualDraft(); window.RadialFluidChat?.sync(); }
+    };
+    input.onkeydown = event => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); }
+      if (event.key === 'ArrowUp' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+          && current && !input.value && !hasDraft(current.id) && !editBackups.has(current.id)) {
+        for (let i = current.messages.length - 1; i >= 0; i--) {
+          const message = current.messages[i];
+          if (message.role === 'user') { event.preventDefault(); editMessage(message); break; }
+        }
+      }
+    };
     $('nativeChatStop').innerHTML = hooks.icon('IconStop', 14);
     $('nativeChatStop').setAttribute('aria-label', 'Stop');
     $('nativeChatStop').dataset.tip = 'Stop response';

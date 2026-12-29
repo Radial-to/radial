@@ -103,6 +103,10 @@ refreshPublishSurface(true);
 
 An empty chat offers editable starters for the current project or workspace. Append the prompt after any existing draft, focus the input and wait for the user to send. Keep the first Home view focused on opening a project or choosing a template. Show activity counts once something is running.
 
+Keep the typing path independent of transcript rendering. The composer grows from two lines to nine. Typing `@` opens project files and `/` opens chat commands. Arrow keys move the highlight while focus stays in the message. Enter or Tab chooses the highlighted row. Escape dismisses the list and preserves the draft.
+
+In an empty composer, Up Arrow recalls the most recent request for editing. Cancel edit restores the previous text, attachments and visual selections. Reopening a chat restores the cursor and selection for that draft. Jump to latest returns focus to the composer.
+
 Keep page selections and image references separate from the words in a chat draft. Restore them on edit. Follow a streaming answer only while the reader is at the end. Show completed file edits with the response that produced them, and keep the project-wide changes panel separate. Compare shows the page before the request and its current appearance on the same route. Keep up to four recent captures in memory. Never send them with a prompt. When there’s no capture, Preview opens the current site. Show on page highlights a unique match. Undo edit asks for confirmation and leaves the file alone if the edited lines have changed.
 
 At window widths of 1180 px or less, start with the inspector closed. Remember the inspector choice separately for each layout. When an inactive project sleeps, release its preview if the page can be restored. Keep unfinished form entries in the original page and offer a reload when its server address changes.

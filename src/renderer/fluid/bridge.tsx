@@ -158,8 +158,8 @@ export function mount(form: HTMLFormElement) {
       flushSync(() => setState(old => old.value === next.value && old.placeholder === next.placeholder && old.disabled === next.disabled ? old : next));
     };
     return <Providers><InputMessage size="compact" value={state.value} onValueChange={value => setState(old => ({ ...old, value }))}
-      placeholder={state.placeholder} disabled={state.disabled} minRows={3} maxRows={8}
-      textareaProps={{ id: 'nativeChatInput', 'aria-label': 'Message' }}
+      placeholder={state.placeholder} disabled={state.disabled} minRows={2} maxRows={9}
+      textareaProps={{ id: 'nativeChatInput', 'aria-label': 'Message', style: { fontVariationSettings: 'normal' } }}
       contextSlot={<DomSlot nodes={contextNodes} />}
       leftSlot={<DomSlot nodes={settings} className="fluid-settings-slot" />}
       sendControl={<DomSlot nodes={actions} className="fluid-send-slot" />}

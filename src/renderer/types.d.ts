@@ -1529,7 +1529,7 @@ interface ChatComposerOptions {
   changed: (error?: string) => void;
   menu: OpenMenuFn;
   icon: IconFn;
-  commands: () => { name: string; action: () => unknown }[];
+  commands: () => { name: string; icon: string; action: () => unknown }[];
   previewImage: (item: ChatImagePreview) => void;
 }
 /** An image the chat shows full size (nativeChat previewImage): its name and a URL to load it from. */
