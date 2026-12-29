@@ -74,6 +74,12 @@ test('Fluid previews render locally and queued messages can be moved, edited and
     await until('the moved message second in the saved queue', 30000, () => page.evaluate(async id => (await window.radial.nativeChatGet(id)).queue![1]?.text === 'Third follow-up', id));
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-queue-id') === document.querySelectorAll('[data-queue-id]')[1]?.getAttribute('data-queue-id'));
     // Drag the first row beneath its siblings; the backend only receives the final order.
+    // Keyboard focus returns before the rows finish trading places. Measure
+    // the drag endpoints only once the layout matches the saved order.
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-queue-id]')];
+      return rows.length === 3 && rows.every(row => getComputedStyle(row).transform === 'none');
+    });
     const firstBox = (await page.locator('[data-queue-id]').first().boundingBox())!, lastBox = (await page.locator('[data-queue-id]').last().boundingBox())!;
     await page.mouse.move(firstBox.x + 80, firstBox.y + firstBox.height / 2); await page.mouse.down();
     await page.mouse.move(firstBox.x + 80, lastBox.y + lastBox.height + 10, { steps: 20 }); await page.mouse.up();

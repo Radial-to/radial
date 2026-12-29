@@ -101,6 +101,8 @@ refreshPublishSurface(true);
 
 ## Confirmations and composers
 
+In Chat, keep the command and permission choices together. Only “Allow once” uses the primary button. The narrow composer uses icons for effort and permissions, with the current choice in the tooltip. Full access keeps its visible label. Show “Up next” above the draft. Quick Edit and the composer share the conversation’s queue, but keep their drafts separate. Stopping a turn leaves queued work paused until the user resumes it.
+
 Use `confirmAction` for destructive confirmation and `promptText` for a short input request. Focus the safe action, trap focus, support Escape, and return focus. Do not bind Enter at document level to approve deletion regardless of which button is focused.
 
 Use `.composer` + `.composer-text` + `.composer-bar` for message entry. Floating comment/quick-edit surfaces retain their canvas skin. Never turn the terminal itself into a themed app card: its colors and selection are terminal behavior.

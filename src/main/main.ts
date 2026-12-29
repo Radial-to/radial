@@ -374,7 +374,7 @@ ipcMain.handle('nativeChat:models', (_event, dir: string, engine?: ChatEngine): 
 ipcMain.handle('nativeChat:configure', (_event, id: string, model: string, effort?: string | null): Promise<ChatSession> => chatExperiment().configure(id, model, effort));
 ipcMain.handle('nativeChat:get', (_event, id: string): ChatSession => chatExperiment().get(id));
 ipcMain.handle('nativeChat:create', (_event, dir: string, home?: boolean, engine?: ChatEngine): ChatSession => chatExperiment().create(dir, !!home, engine));
-ipcMain.handle('nativeChat:send', (_event, id: string, text: string, displayText?: string, attachments?: Parameters<RadialApi['nativeChatSend']>[3]): Promise<ChatSession> => chatExperiment().send(id, text, displayText, attachments));
+ipcMain.handle('nativeChat:send', (_event, id: string, text: string, displayText?: string, attachments?: Parameters<RadialApi['nativeChatSend']>[3], queueIfBusy?: boolean): Promise<ChatSession> => chatExperiment().send(id, text, displayText, attachments, queueIfBusy ? 'queueIfBusy' : 'direct'));
 ipcMain.handle('nativeChat:update', (_event, id: string, patch: ChatUpdate): ChatSession | Promise<ChatSession> => chatExperiment().update(id, patch));
 ipcMain.on('nativeChat:savePreview', (_event, id: string, preview: PreviewView, previewSelectedAt: number) => { try { chatExperiment().update(id, { preview, previewSelectedAt }); } catch {} });
 ipcMain.handle('nativeChat:archive', (_event, id: string): Promise<ChatSession> => chatExperiment().archive(id));

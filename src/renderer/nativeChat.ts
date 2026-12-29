@@ -407,8 +407,10 @@
       if (current?.id !== id) return false;
       return updateQueue(() => window.radial.nativeChatRemoveQueued(id, item.id), () => {
         // The draft belongs to this chat even if navigation occurs during IPC.
-        drafts.set(id, item.displayText || item.text); composer!.restore(item.attachments || [], id);
-        if (current?.id === id) { $('nativeChatInput').value = item.displayText || item.text; $('nativeChatInput').focus(); }
+        // Quick Edit includes page context and reference paths only in the source.
+        // Match staging from the canvas so editing cannot drop them.
+        drafts.set(id, item.text); composer!.restore(item.attachments || [], id);
+        if (current?.id === id) { $('nativeChatInput').value = item.text; $('nativeChatInput').focus(); }
       });
     }
     if (window.RadialFluidChat) {
@@ -421,7 +423,7 @@
       return;
     }
     host.replaceChildren();
-    const label = document.createElement('div'); label.className = 'chat-queue-label'; label.textContent = current!.queuePaused ? 'Queued messages · paused' : 'Queued for after this response'; host.append(label);
+    const label = document.createElement('div'); label.className = 'chat-queue-label'; label.textContent = current!.queuePaused ? 'Up next · Paused' : 'Up next'; host.append(label);
     if (current!.queuePaused) host.append(window.RadialChatResponses.button('Resume queue', () => updateQueue(() => window.radial.nativeChatResumeQueue(id))));
     for (const item of queued) {
       const row = document.createElement('div'); const text = document.createElement('span'); text.textContent = item.displayText || item.text; text.title = text.textContent;
@@ -463,12 +465,18 @@
     button.setAttribute('aria-disabled', String(busy || configuring));
     button.title = canChooseProvider() ? 'Choose provider and model' : model ? 'Choose model' : 'Using your ' + providerLabels[engine] + ' CLI settings';
     const permission = $('nativeChatPermissions');
-    permission.textContent = window.RadialChatPermissions.modes[engine]?.find(item => item.id === (selected.permissionMode || window.RadialChatPermissions.defaultMode(engine)))?.label || 'Custom permissions';
+    const permissionMode = selected.permissionMode || window.RadialChatPermissions.defaultMode(engine);
+    const permissionLabel = window.RadialChatPermissions.modes[engine]?.find(item => item.id === permissionMode)?.label || 'Custom permissions';
+    permission.dataset.mode = permissionMode;
+    permission.innerHTML = hooks.icon(permissionMode === 'full' ? 'IconUnlocked' : permissionMode === 'cli' ? 'IconSettingsGear1' : 'IconLock', 15) + '<span>' + esc(permissionLabel) + '</span>';
     permission.disabled = busy;
     permission.setAttribute('aria-disabled', String(busy || configuring));
-    permission.title = 'Choose permissions for this chat';
+    permission.dataset.tip = 'Permissions · ' + permissionLabel;
+    permission.setAttribute('aria-description', permissionLabel);
     const effort = selected.effort || selected.resolvedEffort;
-    $('nativeChatEffort').textContent = effortLabel(effort);
+    $('nativeChatEffort').innerHTML = hooks.icon('IconGauge', 15) + '<span>' + esc(effortLabel(effort)) + '</span>';
+    $('nativeChatEffort').dataset.tip = 'Reasoning effort · ' + effortLabel(effort);
+    $('nativeChatEffort').setAttribute('aria-description', effortLabel(effort));
     $('nativeChatEffort').hidden = !effort;
     $('nativeChatEffort').disabled = busy;
     $('nativeChatEffort').setAttribute('aria-disabled', String(busy || configuring));
@@ -608,7 +616,8 @@
     }
     working.hidden = !(sending || current?.state === 'working') || !!(uiError || current?.error || switching || current?.approval);
     if (nearEnd) log.scrollTop = log.scrollHeight;
-    const busy = sending || (['working', 'approval'] as (string | undefined)[]).includes(current?.state);
+    const busy = sending || current?.state === 'working' || current?.state === 'approval';
+    const queueing = busy || hasScheduledMessage();
     renderSettings(sending || stopping || switching || loading || configuring);
     $('nativeChatInput').disabled = loading || sending;
     if ($('nativeChatAttach')) ($('nativeChatAttach') as HTMLButtonElement).disabled = loading || sending;
@@ -620,16 +629,16 @@
     $('nativeChatStop').hidden = !busy;
     $('nativeChatStop').disabled = switching || stopping;
     $('nativeChatSend').hidden = busy && !$('nativeChatInput').value.trim() && !composer?.files().length;
-    $('nativeChatSend').setAttribute('aria-label', busy ? 'Queue message' : 'Send message');
-    $('nativeChatSend').title = busy ? 'Queue for after this response' : 'Send message';
-    $('nativeChatSend').innerHTML = busy ? '+' : hooks.icon('IconArrowUp', 16);
+    $('nativeChatSend').setAttribute('aria-label', queueing ? 'Queue message' : 'Send message');
+    $('nativeChatSend').dataset.tip = queueing ? 'Add to Up next' : 'Send message';
+    $('nativeChatSend').innerHTML = hooks.icon('IconArrowUp', 16);
     $('nativeChatEditNote')!.hidden = !editing;
     renderQueue();
     const recovery = $('nativeChatRecovery')!; recovery.hidden = !(current?.recovery || current?.error); recovery.querySelector('span')!.textContent = current?.recovery || current?.error || '';
     recovery.querySelector<HTMLButtonElement>('[data-retry]')!.disabled = busy;
     $('nativeChatLatest')!.hidden = nearEnd || log.scrollHeight <= log.clientHeight + 100;
     $('nativeChatStatus').dataset.state = uiError || current?.error ? 'error' : current?.state || '';
-    $('nativeChatStatus').textContent = uiError || (current?.state === 'approval' ? 'Waiting for your response' : '');
+    $('nativeChatStatus').textContent = uiError || (current?.state === 'approval' && !current.approval ? 'Waiting for your response' : '');
     if (current?.pendingSettings && (current.pendingSettings.permissionMode !== 'full' || current.pendingSettings.model) && !uiError) $('nativeChatStatus').textContent += ($('nativeChatStatus').textContent ? ' · ' : '') + 'Changes apply to next message';
     window.RadialFluidChat?.sync();
     const nativeNotice = $('nativeChatTerminalNotice')!;
@@ -660,7 +669,7 @@
       };
     } else {
       const allowSession = current?.engine === 'codex';
-      pane.innerHTML = `<strong>${approval.method.includes('fileChange') ? 'Allow these file changes?' : 'Allow this command?'}</strong><pre>${esc(approval.params.command || approval.params.reason || 'The agent needs your permission to continue.')}</pre><div><button class="btn" data-decision="decline">Deny</button><button class="btn" data-decision="accept">Allow once</button>${allowSession ? '<button class="btn" data-decision="acceptForSession">Allow for this session</button>' : ''}${approval.commandRule ? '<button class="btn" data-decision="acceptWithExecpolicyAmendment">Always allow this command</button>' : ''}</div>${approval.commandRule ? '<small class="native-chat-command-rule">Always allow saves a Codex rule for future chats. Commands starting with <code>' + esc(approval.commandRule.map(word => JSON.stringify(word)).join(' ')) + '</code> can run without asking.</small>' : ''}`;
+      pane.innerHTML = `<strong>${approval.method.includes('fileChange') ? 'Allow these file changes?' : 'Allow this command?'}</strong><pre>${esc(approval.params.command || approval.params.reason || 'The agent needs your permission to continue.')}</pre><div><button class="btn" data-decision="decline">Deny</button><button class="btn btn-primary" data-decision="accept">Allow once</button>${allowSession ? '<button class="btn" data-decision="acceptForSession">Allow for this session</button>' : ''}${approval.commandRule ? '<button class="btn" data-decision="acceptWithExecpolicyAmendment">Always allow this command</button>' : ''}</div>${approval.commandRule ? '<small class="native-chat-command-rule">Always allow saves a Codex rule for future chats. Commands starting with <code>' + esc(approval.commandRule.map(word => JSON.stringify(word)).join(' ')) + '</code> can run without asking.</small>' : ''}`;
       pane.querySelectorAll<HTMLButtonElement>('[data-decision]').forEach(b => b.onclick = () => respond({ decision: b.dataset.decision as ChatReply['decision'] }));
     }
   }
@@ -671,14 +680,21 @@
     try { uiError = ''; const result = await window.radial.nativeChatRespond(id!, { ...response, requestId: $('nativeChatApproval').dataset.request! }); if (current?.id === id) { current = result; render(); } return true; }
     catch (error) { if (current?.id === id) { uiError = errorText(error); render(); } return false; }
   }
+  function hasScheduledMessage(): boolean {
+    return !!current?.queue?.length && !current.queuePaused && current.state === 'idle';
+  }
   async function send(text: string = $('nativeChatInput').value.trim(), displayText: string = text, allowQueue = false): Promise<boolean> {
     if (!text.trim() && composer?.files().length) text = displayText = 'Please review the attached files.';
     if (composer?.busy()) return false;
-    if (allowQueue && current && ['working', 'approval'].includes(current.state)) {
+    if (allowQueue && current && (['working', 'approval'].includes(current.state) || hasScheduledMessage())) {
       if (sending || stopping || configuring || switching || !text.trim()) return false;
-      const id = current.id; sending = true; render();
-      try { const result = await window.radial.nativeChatQueue(id, text, displayText, composer!.files()); if (current?.id === id) { current = result; composer!.take(); $('nativeChatInput').value = ''; editing = false; } return true; }
-      catch (error) { uiError = errorText(error); return false; }
+      const id = current.id; sending = true; uiError = ''; render();
+      try {
+        const result = await window.radial.nativeChatQueue(id, text, displayText, composer!.files());
+        drafts.delete(id); composer!.clear(id);
+        if (current?.id === id) { current = result; $('nativeChatInput').value = ''; editing = false; }
+        return true;
+      } catch (error) { if (current?.id === id) uiError = errorText(error); return false; }
       finally { sending = false; render(); }
     }
     // configure() turns `enabled` on before it awaits nativeChatList and appIsDev and
@@ -709,7 +725,7 @@
       $('nativeChatInput').value = ''; drafts.set(current.id, ''); drafts.set(contextKey, '');
       const id = current.id;
       current.state = 'working'; render();
-      const result = await window.radial.nativeChatSend(id, text, displayText, attached);
+      const result = await window.radial.nativeChatSend(id, text, displayText, attached, allowQueue);
       if (current?.id === id && result.state !== 'error') { composer!.clear(draftOwner); composer!.take(); editing = false; }
       if (current?.id === id) { current = result; render(); }
       if (result.state === 'error') throw new Error(result.error || 'Could not send. Your message is still here to retry.');
@@ -846,7 +862,7 @@
     const latest = window.RadialChatResponses.button('Jump to latest', () => { const log = $('nativeChatMessages'); log.scrollTop = log.scrollHeight; latest.hidden = true; }); latest.id = 'nativeChatLatest'; latest.hidden = true; $('nativeChatMessages').after(latest);
     $('nativeChatMessages').addEventListener('scroll', () => { const log = $('nativeChatMessages'); latest.hidden = log.scrollHeight - log.scrollTop - log.clientHeight < 100; if (log.scrollTop < 120) showEarlier(log); }, { passive: true });
     const nativeNotice = document.createElement('div'); nativeNotice.id = 'nativeChatTerminalNotice'; nativeNotice.className = 'chat-recovery'; nativeNotice.hidden = true; nativeNotice.append(document.createElement('span'), window.RadialChatResponses.button('Open Terminal', () => switchView('terminal'))); form.before(nativeNotice);
-    const queue = document.createElement('div'); queue.id = 'nativeChatQueue'; queue.className = 'chat-queue'; queue.hidden = true; form.before(queue);
+    const queue = document.createElement('div'); queue.id = 'nativeChatQueue'; queue.className = 'chat-queue'; queue.setAttribute('aria-live', 'polite'); queue.hidden = true; form.before(queue);
     const recovery = document.createElement('div'); recovery.id = 'nativeChatRecovery'; recovery.className = 'chat-recovery'; recovery.hidden = true; recovery.innerHTML = '<span></span>';
     const retry = window.RadialChatResponses.button('Retry last message', () => retryMessage()); retry.dataset.retry = '1';
     const terminal = window.RadialChatResponses.button('Open Terminal', () => switchView('terminal')); recovery.append(retry, terminal); form.before(recovery);
@@ -871,6 +887,9 @@
     $('nativeChatForm').onsubmit = event => { event.preventDefault(); send($('nativeChatInput').value.trim(), $('nativeChatInput').value.trim(), true); };
     $('nativeChatInput').oninput = () => render();
     $('nativeChatInput').onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send($('nativeChatInput').value.trim(), $('nativeChatInput').value.trim(), true); } };
+    $('nativeChatStop').innerHTML = hooks.icon('IconStop', 14);
+    $('nativeChatStop').setAttribute('aria-label', 'Stop');
+    $('nativeChatStop').dataset.tip = 'Stop response';
     $('nativeChatStop').onclick = async () => {
       const id = current?.id; if (!id || switching || stopping) return;
       stopping = true; render();

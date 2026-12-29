@@ -33,9 +33,13 @@ body.native-chat #terminals, body.native-chat #termEmpty, body.native-chat #term
 #nativeChatSend { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--text); color: var(--bg-2); cursor: pointer; }
 #nativeChatSend:disabled { opacity: .3; cursor: default; }
 #nativeChatStop { border: 0; background: none; color: var(--text); cursor: pointer; font: inherit; font-size: var(--fs-xs); }
-.native-chat-approval { margin: 0 12px 12px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--bg-2); font-size: var(--fs-sm); }
+.native-chat-approval { margin: 0 12px 8px; padding: 14px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg-3); font-size: var(--fs-sm); }
 .native-chat-approval[hidden] { display: none; }
 .native-chat-approval strong { display: block; margin-bottom: 10px; font-weight: var(--fw-medium); }
+.native-chat-approval .btn { border-radius: 8px; }
+.native-chat-approval > pre { padding: 0; color: var(--muted); }
+.native-chat-approval > div:has([data-decision]) { gap: 6px; }
+.native-chat-approval .btn[data-decision] { font-size: var(--fs-xs); padding: 7px 8px; justify-content: center; flex: 1 0 auto; max-width: 100%; }
 .native-chat-approval > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .native-chat-command-rule { display: block; margin-top: 8px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .native-chat-approval label { display: block; line-height: 1.5; }

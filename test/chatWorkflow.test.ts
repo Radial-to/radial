@@ -33,6 +33,31 @@ test('queued follow-ups run only after successful completion, pause on Stop, and
     loaded.resumeQueue(s.id); await tick(); assert.equal(resumed.messages.at(-1)!.text, 'Third'); loaded.close();
   } finally { f.cleanup(); }
 });
+test('quick edits queue during startup and keep their place between turns', async () => {
+  const f = fixture();
+  try {
+    const s = f.chat.create(f.dir);
+    const quick = (text: string) => f.chat.send(s.id, 'Selected #hero\n' + text, text, [], 'queueIfBusy');
+    await Promise.all([quick('First'), quick('Second')]);
+    assert.deepEqual(s.messages.map(m => m.text), ['First']);
+    assert.deepEqual(s.queue?.map(m => m.displayText), ['Second']);
+    await assert.rejects(f.chat.send(s.id, 'Direct send'), /Wait for this turn/);
+    f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'completed' } } });
+    await quick('Third');
+    assert.deepEqual(s.queue?.map(m => m.displayText), ['Second', 'Third']);
+    await tick();
+    assert.deepEqual(s.messages.map(m => m.sourceText), ['Selected #hero\nFirst', 'Selected #hero\nSecond']);
+    f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'failed' } } });
+    assert.equal(s.queuePaused, true, 'failure without an error message pauses the queue');
+    await quick('New request');
+    await quick('Fourth');
+    assert.equal(s.queuePaused, true, 'adding to a paused queue does not release earlier work');
+    assert.deepEqual(s.queue?.map(m => m.displayText), ['Third', 'Fourth']);
+    f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'completed' } } });
+    await tick();
+    assert.equal(s.messages.length, 3);
+  } finally { f.cleanup(); }
+});
 test('attachments reach the provider and display metadata without storing base64 in history', async () => {
   const f = fixture();
   try {

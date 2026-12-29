@@ -164,7 +164,7 @@ contextBridge.exposeInMainWorld('radial', {
   nativeChatConfigure: (id, model, effort) => ipcRenderer.invoke('nativeChat:configure', id, model, effort),
   nativeChatGet: id => ipcRenderer.invoke('nativeChat:get', id),
   nativeChatCreate: (dir, home, engine) => ipcRenderer.invoke('nativeChat:create', dir, home, engine),
-  nativeChatSend: (id, text, displayText, attachments) => ipcRenderer.invoke('nativeChat:send', id, text, displayText, attachments),
+  nativeChatSend: (id, text, displayText, attachments, queueIfBusy) => ipcRenderer.invoke('nativeChat:send', id, text, displayText, attachments, queueIfBusy),
   nativeChatUpdate: (id, patch) => ipcRenderer.invoke('nativeChat:update', id, patch),
   // Fire-and-forget: the preview is saved as it scrolls, and nothing waits on it.
   nativeChatSavePreview: (id, preview, previewSelectedAt) => ipcRenderer.send('nativeChat:savePreview', id, preview, previewSelectedAt),

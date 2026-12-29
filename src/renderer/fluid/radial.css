@@ -62,12 +62,30 @@
 .fluid-chat .chat-attachment-remove { flex: none; width: 20px; height: 20px; padding: 0; }
 .fluid-chat .chat-attachment-visual .chat-attachment-remove { position: absolute; top: 2px; right: 2px; border-radius: 50%; background: var(--bg-3); box-shadow: 0 0 0 1px var(--border); }
 
-.chat-queue.fluid-chat { padding: 8px; }
+.chat-queue.fluid-chat { padding: 0; border: 0; margin: 4px 12px 10px; }
+.chat-queue.fluid-chat .fluid-queue-heading { color: var(--muted); padding-inline: 8px; }
+.chat-queue.fluid-chat .fluid-queue-list > li { background: var(--bg-3); color: var(--text); min-height: 34px; }
+.chat-queue.fluid-chat .fluid-queue-list > li:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .chat-queue.fluid-chat > .fluid-queue { display: block; padding: 0; }
 .fluid-queue-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px 6px; font-size: var(--fs-xs); }
 .fluid-queue-heading > span { min-width: 0; }
 .fluid-queue-list { display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .fluid-queue-list > li { min-width: 0; touch-action: pan-x; }
-.chat-queue.fluid-chat .fluid-queue-list button { width: 20px; height: 20px; padding: 0; background: none; }
-.chat-queue.fluid-chat button:hover { background: var(--hover); }
+.chat-queue.fluid-chat .fluid-queue-list button { width: 24px; height: 24px; padding: 0; background: none; color: var(--muted); }
+.chat-queue.fluid-chat .fluid-queue-list button:hover { background: var(--hover); color: var(--text); }
 .chat-queue.fluid-chat .fluid-queue-heading button { flex-shrink: 0; padding: 0 6px; background: none; }
+
+/* The project dock is resizable independently of the window. */
+#nativeChatForm.fluid-chat { container-type: inline-size; }
+#nativeChatForm.fluid-chat #nativeChatStop { width: 28px; padding: 0; border-radius: 50%; }
+#nativeChatForm.fluid-chat #nativeChatStop:hover { background: var(--hover); }
+#nativeChatForm.fluid-chat #nativeChatEffort .ic,
+#nativeChatForm.fluid-chat #nativeChatPermissions:not([data-mode="full"]) .ic { display: none; }
+@container (max-width: 480px) {
+  #nativeChatForm.fluid-chat .native-chat-settings { flex-wrap: nowrap; }
+  #nativeChatForm.fluid-chat #nativeChatAttach { flex: none; }
+  #nativeChatForm.fluid-chat #nativeChatEffort .ic,
+  #nativeChatForm.fluid-chat #nativeChatPermissions:not([data-mode="full"]) .ic { display: block; }
+  #nativeChatForm.fluid-chat #nativeChatEffort span,
+  #nativeChatForm.fluid-chat #nativeChatPermissions:not([data-mode="full"]) span { display: none; }
+}

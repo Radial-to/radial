@@ -6705,6 +6705,7 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
   syncExpand();
   input.oninput = () => { syncExpand(); askDraftSync(input); };
   input.onkeydown = (e) => {
+    if (e.isComposing) return;
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); quickEditToComposer(); }
     else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitQuickEdit(); } // ⇧⏎ = newline
     else if (e.key === 'Escape') { e.preventDefault(); hideQuickEdit(true); }
@@ -6914,7 +6915,7 @@ async function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPr
     if (!window.RadialNativeChat.selected(id)) await window.RadialNativeChat.select(id);
     if (tab !== agentTab() || !window.RadialNativeChat.selected(id)) { toast('That chat is unavailable. Choose another chat.', 'err'); return false; }
     const session = await window.radial.nativeChatGet(id);
-    if (session.repoDir !== tab.repoDir) return false;
+    if (session.repoDir !== tab.repoDir || tab !== agentTab() || !window.RadialNativeChat.selected(id)) return false;
     if (session.viewMode === 'terminal') {
       // The terminal and rich UI share this native CLI conversation. When the
       // CLI has exited or the chat was parked, main clears terminalId but
@@ -6930,7 +6931,7 @@ async function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPr
     // Send the visual prompt without consuming the main composer's unsent draft
     // or attachments. Native chat events render the turn in the same session.
     try {
-      const result = await window.radial.nativeChatSend(id, prompt, payload.text || prompt, []);
+      const result = await window.radial.nativeChatSend(id, prompt, payload.text || payload.label || prompt, [], true);
       if (result.state === 'error') throw new Error(result.error || 'Could not send. Your quick input is kept.');
       return true;
     } catch (error) { toast((error as Error).message || 'Could not send. Your quick input is kept.', 'err'); return false; }
@@ -11412,7 +11413,7 @@ function bindPanelBody(root: HTMLElement): void {
     tpaIn.oninput = () => { grow(); askDraftSync(tpaIn); };
     tpaIn.onkeydown = (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); tpQuickAskSubmit(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); tpQuickAskSubmit(); }
     };
   }
   const tpaMore = root.querySelector<HTMLButtonElement>('[data-tpa-more]');

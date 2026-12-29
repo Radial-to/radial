@@ -796,13 +796,19 @@ class NativeChat {
     })();
     try { await transport.connected; return transport; } catch (error) { transport.close(); this.live.delete(s.id); throw error; }
   }
-  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], fromQueue = false): Promise<ChatSession> {
+  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'queueIfBusy' | 'fromQueue' = 'direct'): Promise<ChatSession> {
     await this.restoring;
     const s = this.get(id);
     if (s.archived) throw new Error('Reopen this conversation before sending.');
-    if ((!fromQueue && s.viewMode === 'terminal') || this.handoffs.has(id)) throw new Error('Switch this conversation to Chat before sending.');
+    if ((delivery !== 'fromQueue' && s.viewMode === 'terminal') || this.handoffs.has(id)) throw new Error('Switch this conversation to Chat before sending.');
     if (s.nativeTerminal && s.terminalHasInput) throw new Error('Your unsent Terminal draft is still there. Finish or clear it in Terminal before sending this message.');
-    if (this.stopping.has(id) || this.starting.has(id) || s.state === 'working' || s.state === 'approval') throw new Error('Wait for this turn or stop it before sending another message.');
+    // Decide here, after restore and in the same turn that claims the session.
+    // A renderer snapshot can miss a new turn or jump ahead of a scheduled follow-up.
+    const busy = this.starting.has(id) || s.state === 'working' || s.state === 'approval';
+    if (delivery === 'queueIfBusy' && !this.stopping.has(id) && (busy || (s.queue?.length && !s.queuePaused && s.state === 'idle'))) {
+      return this.enqueue(id, text, displayText, attachments);
+    }
+    if (this.stopping.has(id) || busy) throw new Error('Wait for this turn or stop it before sending another message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
     if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
     const files = attachments.map(item => { const file = this.resources.describe(s, item.path); if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.'); return file; });
@@ -822,7 +828,7 @@ class NativeChat {
       const policy = s.engine === 'codex' && this.codexPermissions(s, transport);
       const result = await transport.request('turn/start', { threadId: s.threadId, input, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandboxPolicy: policy.sandboxPolicy } : {}), ...(s.model ? { model: s.model, effort: s.effort } : {}) });
       s.turnId = result.turn.id; this.changed(s);
-    } catch (error) { if (this.starting.get(id) === token) { s.state = 'error'; s.error = (error as Error).message; this.changed(s); } }
+    } catch (error) { if (this.starting.get(id) === token) { s.state = 'error'; s.error = (error as Error).message; s.queuePaused = true; this.changed(s); } }
     finally { if (this.starting.get(id) === token) this.starting.delete(id); }
     return s;
   }
@@ -833,7 +839,10 @@ class NativeChat {
     if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
     const files = attachments.map(item => { const file = this.resources.describe(s, item.path); if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.'); return file; });
     if ((s.queue || []).length >= 5) throw new Error('You can queue up to 5 messages.');
-    s.queue ||= []; s.queue.push({ id: randomUUID(), text, displayText, attachments: files }); s.queuePaused = false; this.changed(s);
+    s.queue ||= [];
+    // Adding a follow-up must never release earlier work paused by Stop or recovery.
+    if (!s.queue.length) s.queuePaused = false;
+    s.queue.push({ id: randomUUID(), text, displayText, attachments: files }); this.changed(s);
     if (s.state === 'idle') this.scheduleQueue(s);
     return s;
   }
@@ -858,7 +867,7 @@ class NativeChat {
       this.queueTimers.delete(s.id);
       if (this.closing || s.queuePaused || !s.queue?.length || s.state !== 'idle' || s.error || s.archived || (s.nativeTerminal && s.terminalHasInput) || this.handoffs.has(s.id) || this.starting.has(s.id) || this.stopping.has(s.id)) return;
       const next = s.queue.shift()!; this.changed(s); // the queue isn't empty: checked above
-      try { await this.send(s.id, next.text, next.displayText, next.attachments, true); if ((s.state as ChatState) === 'error') { /* send changed it: TypeScript still has it 'idle' from the check above */ s.queuePaused = true; this.changed(s); } }
+      try { await this.send(s.id, next.text, next.displayText, next.attachments, 'fromQueue'); if ((s.state as ChatState) === 'error') { /* send changed it: TypeScript still has it 'idle' from the check above */ s.queuePaused = true; this.changed(s); } }
       catch (error) { s.queue.unshift(next); s.queuePaused = true; s.error = (error as Error).message; this.changed(s); }
     }, 100));
   }
@@ -1040,7 +1049,7 @@ class NativeChat {
       if (message.role === 'user' && !existing) { s.lastSubmittedAt = Date.now(); this.nameFromMessage(s, message.text); }
       if (existing && message.role !== 'user') { Object.assign(existing, message); this.touch(s, existing); } else if (!existing) s.messages.push(message);
     } else if (method === 'turn/started') { s.turnId = params.turn!.id; s.state = 'working'; } // turn events carry their turn
-    else if (method === 'turn/completed') { if (s.turnId && params.turn!.id && params.turn!.id !== s.turnId) return; s.state = params.turn!.status === 'failed' || s.error ? 'error' : 'idle'; s.error = params.turn!.error?.message || s.error || ''; if (params.turn!.status === 'interrupted' || s.error) s.queuePaused = true; s.approval = null; s.approvals = []; s.turnId = null; s.pendingUserId = null;
+    else if (method === 'turn/completed') { if (s.turnId && params.turn!.id && params.turn!.id !== s.turnId) return; s.error = params.turn!.error?.message || s.error || ''; s.state = params.turn!.status === 'failed' || s.error ? 'error' : 'idle'; if (params.turn!.status === 'interrupted' || s.state === 'error') s.queuePaused = true; s.approval = null; s.approvals = []; s.turnId = null; s.pendingUserId = null;
       this.idleTimers ||= new Map();
       if (!s.keepAwake && !s.terminalId) this.idleTimers.set(s.id, setTimeout(() => { this.live.get(s.id)?.close(); this.live.delete(s.id); this.idleTimers!.delete(s.id); }, 60000)); // made just above, never unset
     }

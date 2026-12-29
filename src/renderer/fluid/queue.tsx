@@ -49,7 +49,7 @@ export function Queue({ items, paused, reorder, edit, remove, resume }: QueuePro
     setRows(next); commit(next);
   }
   return <div ref={host} className="fluid-queue" aria-busy={busy} inert={busy || undefined}>
-    <div className="fluid-queue-heading"><span>{paused ? 'Queued messages · paused' : 'Queued for after this response'}</span>
+    <div className="fluid-queue-heading"><span>{paused ? 'Up next · Paused' : 'Up next'}</span>
       {paused && <Button type="button" variant="ghost" onClick={() => void run(resume)}>Resume queue</Button>}
     </div>
     <Reorder.Group axis="y" values={order} onReorder={next => { if (!pending.current) setRows(next); }} aria-label="Queued messages" className="fluid-queue-list">

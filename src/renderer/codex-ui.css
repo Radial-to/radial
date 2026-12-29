@@ -69,9 +69,6 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; }
 #nativeChatSend { width: 30px; height: 30px; border-radius: 50%; }
 #nativeChatStop { display: inline-flex; align-items: center; justify-content: center; height: 30px; flex: none; padding: 0 10px; line-height: 1; border-radius: 8px; background: var(--btn); }
 #nativeChatStop[hidden] { display: none; }
-.native-chat-approval { margin: 0 12px 8px; padding: 14px; border-radius: 14px; background: var(--bg-3); }
-.native-chat-approval .btn { border-radius: 8px; }
-.native-chat-approval [data-decision="accept"] { color: var(--on-btn-primary); background: var(--btn-primary); border-color: transparent; }
 .native-chat-status { padding-inline: 20px; }
 @media (prefers-contrast: more) {
   :root { --border: rgb(255 255 255 / 24%); --border-strong: rgb(255 255 255 / 40%); }
