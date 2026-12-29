@@ -153,6 +153,7 @@ test('a switch shows the project\'s sessions at once and its preview after; a qu
       return !tab.suspended && !!tab.baseUrl && url.startsWith(tab.baseUrl) && tab._previewReady && !tab._documentLoading ? url : null;
     }, slow));
     assert.match(filled, /^http:\/\/127\.0\.0\.1:\d+\//);
+    assert.equal(await page.evaluate(dir => tabByRepo(dir)!.webview.executeJavaScript('document.title'), slow), 'Slow site', 'the project server answered, not an inherited Electron listener');
     assert.equal(await shows(page, slow), true, 'its session is still the one shown');
     // Its session's view comes back with the page, not ten seconds later (a navigation replaced by the switch's own
     // used to drop the restore's callback, which then waited out its timeout).

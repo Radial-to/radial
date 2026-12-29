@@ -15514,8 +15514,10 @@ function threadPreviewFor(tab: Tab): ThreadPreview<TermSession> {
     },
     read: () => readThreadPreview(tab),
     persist: term => {
-      if (term._nativeChatId) { window.RadialNativeChat.persistPreview(term); return; }
-      if (!term._slept) window.radial.termSetMeta(term.id, { preview: term.preview, previewSelectedAt: term.previewSelectedAt });
+      if (term._nativeChatId) window.RadialNativeChat.persistPreview(term);
+      // A cold project reattaches live terminals before it loads chat history.
+      // Keep the daemon's copy in sync for chat-backed terminals too.
+      if (!term._slept && (!term._nativeChatId || tab.terminals?.includes(term))) window.radial.termSetMeta(term.id, { preview: term.preview, previewSelectedAt: term.previewSelectedAt });
     },
     restore: async (view, current) => {
       // A waking project's preview has no server yet: the session's view comes back once its wake is over (and

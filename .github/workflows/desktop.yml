@@ -55,7 +55,7 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 3
         run: |
-          RADIAL_E2E_FOREGROUND=1 RADIAL_APP_PATH="$PWD/dist/linux-unpacked/radial-desktop" xvfb-run -a node --test test/desktopPlatform.e2e.mts
+          RADIAL_E2E_FOREGROUND=1 RADIAL_APP_PATH="$PWD/dist/linux-unpacked/radial-desktop" xvfb-run -a node --test --test-concurrency=1 test/desktopPlatform.e2e.mts test/projectSwitchInstant.e2e.mts
           tar -C dist/linux-unpacked -czf dist/radial-linux-x64.tar.gz .
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'

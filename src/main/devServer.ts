@@ -522,8 +522,12 @@ function externalServersFor(repoDir: string): LsofListener[] {
   const want = real(repoDir);
   const cwdCache = new Map<number, boolean>(); // pid -> matches repo?
   const rows: LsofListener[] = [];
-  for (const row of parseLsofListeners(out)) {
-    if (row.port <= 1024 || !looksLikeDevProcess(row)) continue;
+  const listeners = parseLsofListeners(out);
+  // A child launched in this project can inherit Electron's listening
+  // descriptor. Its working directory does not make the app's own port a site.
+  const appPorts = new Set(listeners.filter(row => row.pid === process.pid).map(row => row.port));
+  for (const row of listeners) {
+    if (row.port <= 1024 || appPorts.has(row.port) || !looksLikeDevProcess(row)) continue;
     if (!cwdCache.has(row.pid)) {
       const cwd = pidCwd(row.pid);
       cwdCache.set(row.pid, !!cwd && real(cwd) === want);
