@@ -984,7 +984,13 @@
     } catch (error) {
       if (fromComposer) { drafts.set(owner, displayText); composer.restore(attached, owner); }
       if ((current?.id || contextKey) === owner) {
+        // A blocked Home request can also be retried in an empty panel. Show
+        // only its short label, never the injected workspace instructions.
         if (fromComposer) $('nativeChatInput').value = displayText;
+        else if (target.home && label && !hasDraft(owner) && !files.length && !visuals?.length) {
+          $('nativeChatInput').value = label;
+          drafts.set(owner, label);
+        }
         uiError = errorText(error);
       }
       return false;

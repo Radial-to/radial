@@ -127,7 +127,8 @@ test('quick edits queue with their own page context while a chat waits for appro
     assert.deepEqual(await lastMessage.locator('.chat-visual').allTextContents(), ['Marketing site', 'reference.png']);
     const staged = await choose(false); await staged.fill('Stage this visual change');
     await staged.press('Meta+Enter');
-    await page.waitForFunction(() => !quickEdit);
+    // Moving focus can dismiss the floating input before the chat IPC finishes.
+    await page.waitForFunction(() => !quickEdit && document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!.value.includes('Stage this visual change'));
     const draft = await page.locator('#nativeChatInput').inputValue();
     assert.match(draft, /Keep this separate unsent draft/); assert.match(draft, /Stage this visual change/); assert.doesNotMatch(draft, /#hero|Rendered HTML/);
     const form = page.locator('#nativeChatForm');
