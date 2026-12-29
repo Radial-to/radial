@@ -40,6 +40,14 @@ if (args.includes('--remote')) {
     if (m.method === 'initialize') { clients.add(send); send({id:m.id,result:{userAgent:'fixture'}}); }
     if (m.method === 'model/list') send({id:m.id,result:{data:models,nextCursor:null}});
     if (m.method === 'config/read') send({id:m.id,result:{config:process.env.RADIAL_CHAT_TEST_CODEX_CONFIG ? JSON.parse(process.env.RADIAL_CHAT_TEST_CODEX_CONFIG) : {},origins:{}}});
+    if (m.method === 'thread/start' && process.env.RADIAL_CHAT_TEST_HOLD_START && !fs.existsSync(process.env.RADIAL_CHAT_TEST_HOLD_START)) {
+      const timer = setInterval(() => {
+        if (!fs.existsSync(process.env.RADIAL_CHAT_TEST_HOLD_START)) return;
+        clearInterval(timer);
+        handle(m, send);
+      }, 40);
+      return;
+    }
     if (m.method === 'thread/start' || m.method === 'thread/resume') {
       send({id:m.id,result:{thread:{id:thread},model:'fixture-codex',reasoningEffort:'medium'}});
       if (m.method === 'thread/start') broadcast({method:'thread/started',params:{thread:{id:thread}}});

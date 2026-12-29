@@ -3,11 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { RadialApi } from '../src/shared/radialApi.ts';
 import { launchApp } from './support/app.ts';
 
 declare function openProjectPath(dir: string): Promise<unknown>;
 declare function agentTab(): { repoDir: string };
 declare const window: Window & typeof globalThis & {
+  radial: RadialApi;
   RadialNativeChat: { createFor(tab: { repoDir: string }, engine: 'codex'): Promise<unknown>; select(id: string): Promise<void> };
 };
 
@@ -71,5 +73,50 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     assert.ok(await log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 4));
     assert.equal(await input.inputValue(), 'This draft stays here');
     assert.deepEqual(errors, []);
+  } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the composer keeps focus and queues a second request before the CLI is ready', { timeout: 30000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-chat-start-'));
+  const repo = path.join(root, 'site'), ready = path.join(root, 'ready');
+  fs.mkdirSync(repo);
+  fs.writeFileSync(path.join(repo, 'index.html'), '<h1>Our studio</h1>');
+  const app = await launchApp({
+    executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
+    args: process.env.RADIAL_APP_PATH ? [] : ['.'],
+    env: { ...process.env, RADIAL_USERDATA: path.join(root, 'profile'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0',
+      RADIAL_DAEMON_EPHEMERAL: '1', RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_HOLD_START: ready,
+      RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs') },
+  });
+  try {
+    const page = await app.firstWindow(); page.setDefaultTimeout(8000);
+    await page.waitForFunction(() => typeof openProjectPath === 'function');
+    await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat'));
+    await page.evaluate(dir => openProjectPath(dir), repo);
+    await page.evaluate(() => window.RadialNativeChat.createFor(agentTab(), 'codex'));
+    const input = page.locator('#nativeChatInput');
+    const id = (await page.locator('#nativeChatToolbar').getAttribute('data-chat-id'))!;
+    await input.fill('Tighten the headline');
+    await input.press('Enter');
+    await page.locator('.native-chat-message.user').waitFor();
+    await page.waitForFunction(() => document.querySelector('#nativeChatInput:read-write'));
+    assert.ok(await input.evaluate(el => el === document.activeElement));
+    await page.keyboard.insertText('Check it at phone width');
+    await page.keyboard.press('Enter');
+    await page.locator('[data-queue-id]').waitFor();
+    const before = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+    assert.ok(!before.threadId, 'local feedback preceded the CLI handshake');
+    assert.deepEqual(before.messages.map(item => item.text), ['Tighten the headline']);
+    assert.deepEqual(before.queue?.map(item => item.text), ['Check it at phone width']);
+    await input.fill('Next draft');
+    fs.writeFileSync(ready, 'ready');
+    const accept = page.locator('#nativeChatApproval [data-decision=accept]');
+    await accept.click();
+    await page.locator('[data-queue-id]').waitFor({ state: 'hidden' });
+    await accept.waitFor();
+    const after = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+    assert.deepEqual(after.messages.filter(item => item.role === 'user').map(item => item.text),
+      ['Tighten the headline', 'Check it at phone width']);
+    assert.equal(await input.inputValue(), 'Next draft');
   } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

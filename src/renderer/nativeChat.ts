@@ -292,7 +292,7 @@
       return true;
     }
     const display = text || 'Visual reference';
-    const result = await window.radial.nativeChatSend(id, sourceFor(display, refs), display, [], true, marksFor(refs));
+    const result = await window.radial.nativeChatSend(id, sourceFor(display, refs), display, [], 'queueIfBusy', marksFor(refs));
     if (result.state === 'error') throw new Error(result.error || 'Could not send. Your quick input is kept.');
     return true;
   }
@@ -827,7 +827,10 @@
     const busy = sending || current?.state === 'working' || current?.state === 'approval';
     const queueing = busy || hasScheduledMessage();
     renderSettings(sending || stopping || switching || loading || configuring);
-    $('nativeChatInput').disabled = loading || sending;
+    // Disabling the textarea drops keyboard focus after Enter. Hold its
+    // contents only until main accepts the message into the conversation.
+    $('nativeChatInput').disabled = loading;
+    $('nativeChatInput').readOnly = sending;
     if ($('nativeChatAttach')) ($('nativeChatAttach') as HTMLButtonElement).disabled = loading || sending;
     $('nativeChatSend').disabled = loading || sending || stopping || configuring || switching || composer?.busy() || (!$('nativeChatInput').value.trim() && !composer?.files().length);
     // A missing awaitingTerminalThread sets disabled to undefined, which the DOM reads as false.
@@ -948,10 +951,10 @@
       // 'sending' already signals progress. Until the new user message arrives,
       // the final answer and review still belong to the completed turn.
       render();
-      const result = await window.radial.nativeChatSend(id, text, displayText, attached, allowQueue, visuals);
+      const result = await window.radial.nativeChatSend(id, text, displayText, attached, allowQueue ? 'composer' : undefined, visuals);
       if (refs && result.state !== 'error') visualDrafts.delete(id);
       if (current?.id === id && result.state !== 'error') { composer!.clear(draftOwner); composer!.take(); editing = false; }
-      if (current?.id === id) { current = result; render(); }
+      if (current?.id === id && (result.revision || 0) >= (current.revision || 0)) { current = result; render(); }
       if (result.state === 'error') throw new Error(result.error || 'Could not send. Your message is still here to retry.');
       return true;
     } catch (error) {

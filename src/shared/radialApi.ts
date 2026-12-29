@@ -1605,7 +1605,7 @@ export interface RadialApi {
   nativeChatConfigure(id: string, model: string, effort?: string | null): Promise<ChatSession>;
   nativeChatGet(id: string): Promise<ChatSession>;
   nativeChatCreate(dir: string, home?: boolean, engine?: ChatEngine): Promise<ChatSession>;
-  nativeChatSend(id: string, text: string, displayText?: string, attachments?: { path: string }[], queueIfBusy?: boolean, visuals?: ChatVisualMark[]): Promise<ChatSession>;
+  nativeChatSend(id: string, text: string, displayText?: string, attachments?: { path: string }[], delivery?: 'composer' | 'queueIfBusy', visuals?: ChatVisualMark[]): Promise<ChatSession>;
   nativeChatUpdate(id: string, patch: ChatUpdate): Promise<ChatSession>;
   /** Fire-and-forget: the preview is saved as it scrolls, and nothing waits on it. */
   nativeChatSavePreview(id: string, preview: PreviewView, previewSelectedAt: number): void;

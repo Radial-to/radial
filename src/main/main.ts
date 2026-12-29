@@ -375,8 +375,10 @@ ipcMain.handle('nativeChat:configure', (_event, id: string, model: string, effor
 ipcMain.handle('nativeChat:get', (_event, id: string): ChatSession => chatExperiment().get(id));
 ipcMain.handle('nativeChat:create', (_event, dir: string, home?: boolean, engine?: ChatEngine): ChatSession => chatExperiment().create(dir, !!home, engine));
 ipcMain.handle('nativeChat:send', (_event, ...args: Parameters<RadialApi['nativeChatSend']>): Promise<ChatSession> => {
-  const [id, text, displayText, attachments, queueIfBusy, visuals] = args;
-  return chatExperiment().send(id, text, displayText, attachments, queueIfBusy ? 'queueIfBusy' : 'direct', visuals);
+  const [id, text, displayText, attachments, delivery, visuals] = args;
+  // Only main can dispatch a queued item through a terminal handoff.
+  const mode = delivery === 'composer' || delivery === 'queueIfBusy' ? delivery : 'direct';
+  return chatExperiment().send(id, text, displayText, attachments, mode, visuals);
 });
 ipcMain.handle('nativeChat:update', (_event, id: string, patch: ChatUpdate): ChatSession | Promise<ChatSession> => chatExperiment().update(id, patch));
 ipcMain.on('nativeChat:savePreview', (_event, id: string, preview: PreviewView, previewSelectedAt: number) => { try { chatExperiment().update(id, { preview, previewSelectedAt }); } catch {} });

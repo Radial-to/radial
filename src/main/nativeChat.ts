@@ -796,7 +796,7 @@ class NativeChat {
     })();
     try { await transport.connected; return transport; } catch (error) { transport.close(); this.live.delete(s.id); throw error; }
   }
-  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession> {
+  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession> {
     await this.restoring;
     const s = this.get(id);
     if (s.archived) throw new Error('Reopen this conversation before sending.');
@@ -805,7 +805,7 @@ class NativeChat {
     // Decide here, after restore and in the same turn that claims the session.
     // A renderer snapshot can miss a new turn or jump ahead of a scheduled follow-up.
     const busy = this.starting.has(id) || s.state === 'working' || s.state === 'approval';
-    if (delivery === 'queueIfBusy' && !this.stopping.has(id) && (busy || (s.queue?.length && !s.queuePaused && s.state === 'idle'))) {
+    if ((delivery === 'composer' || delivery === 'queueIfBusy') && !this.stopping.has(id) && (busy || (s.queue?.length && !s.queuePaused && s.state === 'idle'))) {
       return this.enqueue(id, text, displayText, attachments, visuals);
     }
     if (this.stopping.has(id) || busy) throw new Error('Wait for this turn or stop it before sending another message.');
@@ -820,17 +820,30 @@ class NativeChat {
     s.messages.push({ id: s.pendingUserId, role: 'user', text: typeof displayText === 'string' ? displayText : text, sourceText: text, attachments: files, visuals });
     this.nameFromMessage(s, displayText);
     s.lastSubmittedAt = Date.now(); s.state = 'working'; s.error = ''; this.changed(s);
+    // The local transcript owns this message now. Let the person type or queue
+    // the next one during CLI startup. Callers awaiting delivery still wait.
+    const started = this.startChatTurn(s, token, input);
+    if (delivery !== 'composer') await started;
+    return s;
+  }
+  private async startChatTurn(s: ChatSession, token: symbol, input: NativeChatInput[]): Promise<void> {
+    const id = s.id;
     try {
       await this.applyPendingSettings(s);
       const transport = await this.connect(s);
-      if (this.starting.get(id) !== token) return s; // Stop while connecting.
+      if (this.starting.get(id) !== token) return; // Stop while connecting.
       s.state = 'working';
       const policy = s.engine === 'codex' && this.codexPermissions(s, transport);
       const result = await transport.request('turn/start', { threadId: s.threadId, input, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandboxPolicy: policy.sandboxPolicy } : {}), ...(s.model ? { model: s.model, effort: s.effort } : {}) });
-      s.turnId = result.turn.id; this.changed(s);
+      if (this.starting.get(id) === token && s.state === 'working') { s.turnId = result.turn.id; this.changed(s); }
     } catch (error) { if (this.starting.get(id) === token) { s.state = 'error'; s.error = (error as Error).message; s.queuePaused = true; this.changed(s); } }
-    finally { if (this.starting.get(id) === token) this.starting.delete(id); }
-    return s;
+    finally {
+      if (this.starting.get(id) === token) {
+        this.starting.delete(id);
+        // A fast CLI may finish before the turn/start response.
+        if (s.state === 'idle' && s.queue?.length) this.scheduleQueue(s);
+      }
+    }
   }
   enqueue(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], visuals?: ChatVisualMark[]): ChatSession {
     const s = this.get(id);
