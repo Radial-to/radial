@@ -17430,7 +17430,11 @@ window.RadialNativeChat.configure({
   notify: message => toast(message, 'err'),
   openContext: async session => {
     if (session.home) { showHome(); await initHomeTab(); showHomeDock(); return true; }
-    if (!tabByRepo(session.repoDir) && !await confirmAction(`Reopen “${projName(session.repoDir)}” and start its preview to continue this conversation? Your saved chat will be restored.`, { title: 'Reopen project?', okLabel: 'Open project', danger: false })) return false;
+    // The conversation owns its preview. Reopening its active project here
+    // flashes the loading screen and resets the canvas before selectPreview.
+    const tab = tabByRepo(session.repoDir);
+    if (tab && inFront(tab) && !tab.suspended) return true;
+    if (!tab && !await confirmAction(`Reopen “${projName(session.repoDir)}” and start its preview to continue this conversation? Your saved chat will be restored.`, { title: 'Reopen project?', okLabel: 'Open project', danger: false })) return false;
     const result = await openProjectPath(session.repoDir);
     return !!result?.ok;
   },

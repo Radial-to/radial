@@ -63,10 +63,13 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     assert.equal(await log.getByText('Another paragraph.', { exact: true }).count(), 20);
     assert.ok(Math.abs(await log.evaluate(el => el.scrollTop) - top) < 2);
     assert.equal(await review.count(), 1, 'a response without edits does not inherit previous changes');
+    // A project reopen writes the loading label even if the spinner lasts less than a frame.
+    await page.locator('#loadingText').evaluate(el => { el.textContent = ''; });
     await page.evaluate(() => window.RadialNativeChat.createFor(agentTab(), 'codex'));
     assert.equal(await review.count(), 0);
     await page.evaluate(id => window.RadialNativeChat.select(id!), id);
     await latest.waitFor();
+    assert.equal(await page.locator('#loadingText').textContent(), '', 'switching chats leaves the active project open');
     assert.ok(Math.abs(await log.evaluate(el => el.scrollTop) - top) < 2, 'reopening restores the reader’s position');
     await latest.click();
     await latest.waitFor({ state: 'hidden' });
