@@ -46,9 +46,19 @@ BIN_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 export RADIAL_CLI_SHIM="$BIN_DIR/$(basename "$SELF")" # where MCP clients should point their config
 NODE_BIN=
 
-if [ "$RADIAL_CLI_FLAVOR" != "headless" ] && [ -x "$BIN_DIR/../../MacOS/Radial" ]; then
-  # Packaged: Contents/Resources/bin/radial → Contents/MacOS/Radial, client inside app.asar.
-  export RADIAL_CLI_APP="$(cd "$BIN_DIR/../../MacOS" && pwd)/Radial"
+# macOS puts the executable in Contents/MacOS. A portable Linux
+# build puts it alongside resources. Keep the checkout headless on Linux.
+BUNDLE_BIN=
+if [ -f "$BIN_DIR/../app.asar" ]; then
+  for candidate in "$BIN_DIR/../../MacOS/Radial" "$BIN_DIR/../../MacOS/Radial Dev" "$BIN_DIR/../../radial-desktop"; do
+    if [ -x "$candidate" ]; then
+      BUNDLE_BIN="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
+      break
+    fi
+  done
+fi
+if [ "$RADIAL_CLI_FLAVOR" != "headless" ] && [ -n "$BUNDLE_BIN" ]; then
+  export RADIAL_CLI_APP="$BUNDLE_BIN"
   export RADIAL_CLI_FLAVOR="${RADIAL_CLI_FLAVOR:-packaged}"
   ENTRY="$(cd "$BIN_DIR/.." && pwd)/app.asar/out/main/cli.js"
 elif [ "$RADIAL_CLI_FLAVOR" != "headless" ] && [ -f "$BIN_DIR/../package.json" ] && [ -x "$BIN_DIR/../node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" ]; then

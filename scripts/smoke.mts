@@ -84,7 +84,9 @@ const PRODUCT = (() => {
   try { const p: { productName?: string; build?: { productName?: string } } = JSON.parse(fs.readFileSync(path.join(platformDir, 'package.json'), 'utf8')); return p.build?.productName || p.productName || 'Radial'; } catch { return 'Radial'; }
 })();
 const APP_BIN = process.env.RADIAL_APP_PATH
-  || path.join(platformDir, 'dist', 'mac-arm64', `${PRODUCT}.app`, 'Contents', 'MacOS', PRODUCT);
+  || (process.platform === 'linux'
+    ? path.join(platformDir, 'dist', 'linux-unpacked', 'radial-desktop')
+    : path.join(platformDir, 'dist', 'mac-arm64', `${PRODUCT}.app`, 'Contents', 'MacOS', PRODUCT));
 
 function fail(msg: string): never { console.error(`\n✗ SMOKE FAILED: ${msg}`); process.exit(1); }
 function ok(msg: string): void { console.log(`  ✓ ${msg}`); }
@@ -152,7 +154,8 @@ try {
 
   // 3b. The bundled `radial` CLI reaches THIS app over its control socket
   //     (RADIAL_USERDATA points the client at the scratch profile's socket).
-  const cli = path.join(path.dirname(APP_BIN), '..', 'Resources', 'bin', 'radial');
+  const resources = await app.evaluate(() => process.resourcesPath);
+  const cli = path.join(resources, 'bin', 'radial');
   const radial = (args: string[]) => new Promise<CliRun>((resolve) => execFile('/bin/sh', [cli, ...args], { env: { ...baseEnv, RADIAL_USERDATA: scratch }, encoding: 'utf8', timeout: 60000 }, (err, stdout, stderr) => resolve({ code: err ? (err.code || 1) : 0, stdout: String(stdout), stderr: String(stderr) })));
   const ls = await radial(['ls', '--json']);
   if (ls.code !== 0) fail(`radial ls failed (${ls.code}): ${ls.stderr || ls.stdout}`);

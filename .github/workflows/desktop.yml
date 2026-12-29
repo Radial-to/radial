@@ -46,6 +46,11 @@ jobs:
       - name: Test local chat under Xvfb
         if: runner.os == 'Linux'
         run: npm run test:chat
+      - name: Package and open a temporary site on Linux
+        if: runner.os == 'Linux'
+        run: |
+          npm run pack:linux
+          xvfb-run -a node scripts/smoke.mts
       - name: Test local chat on Apple silicon
         if: runner.os == 'macOS'
         run: |
@@ -59,3 +64,24 @@ jobs:
       - name: Open the packaged app and exercise a temporary site
         if: "!cancelled() && steps.pack.outcome == 'success'"
         run: node scripts/smoke.mts
+
+  windows-preview:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Package the unpacked Windows app
+        run: node_modules/.bin/electron-builder.cmd --win dir --x64 --publish never -c.win.signAndEditExecutable=false -c.electronDist=node_modules/electron/dist -c.npmRebuild=false
+      - name: Open the app and check chat rendering
+        run: |
+          $env:RADIAL_E2E_FOREGROUND = '1'
+          $env:RADIAL_APP_PATH = (Resolve-Path 'dist/win-unpacked/Radial Dev.exe').Path
+          node --test --test-name-pattern='rich responses' test/chatCapabilities.e2e.mts

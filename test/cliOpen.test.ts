@@ -84,3 +84,20 @@ test('shim (dry run): a bare `radial` carries no arguments; names and paths are 
   const lines = runShim(['moment site', '/definitely/not/here'], os.tmpdir());
   assert.deepEqual(lines.slice(2), ['moment site', '/definitely/not/here']);
 });
+
+test('bundled shim finds the packaged app and CLI on macOS and Linux', () => {
+  for (const [resources, executable] of [['Resources', 'MacOS/Radial'], ['Resources', 'MacOS/Radial Dev'], ['resources', 'radial-desktop']]) {
+    const root = fs.realpathSync(tmpDir('radial bundle '));
+    const bin = path.join(root, executable);
+    const shim = path.join(root, resources, 'bin/radial');
+    const asar = path.join(root, resources, 'app.asar');
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    fs.mkdirSync(path.dirname(shim), { recursive: true });
+    fs.writeFileSync(bin, '', { mode: 0o755 });
+    fs.writeFileSync(asar, '');
+    fs.copyFileSync(path.join(__dirname, '..', 'bin/radial'), shim);
+    const env = { ...process.env, RADIAL_CLI_DRYRUN: '1', RADIAL_CLI_FLAVOR: '' };
+    const out = execFileSync('/bin/sh', [shim, 'ls', '--json'], { env, encoding: 'utf8' });
+    assert.deepEqual(out.trim().split('\n'), [bin, path.join(asar, 'out/main/cli.js'), 'ls', '--json']);
+  }
+});

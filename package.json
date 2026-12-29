@@ -25,6 +25,7 @@
     "find-icon": "node scripts/find-icon.mts",
     "icons": "node --env-file-if-exists=.env scripts/build-icons.mts",
     "icons:open": "node scripts/build-icons.mts --set open --out src/renderer/icons.open.gen.js",
+    "pack:linux": "node scripts/build.mts && electron-builder --linux dir --publish never -c.electronDist=node_modules/electron/dist -c.npmRebuild=false",
     "pack": "CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/build.mts && electron-builder --dir",
     "dist": "node scripts/build.mts && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg zip",
     "test:corpus": "tsx scripts/corpus-check.mts",
@@ -116,6 +117,11 @@
         "to": "bin"
       }
     ],
+    "linux": {
+      "executableName": "radial-desktop",
+      "category": "Development",
+      "icon": "build/icon.png"
+    },
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",

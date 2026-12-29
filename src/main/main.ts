@@ -41,7 +41,8 @@ import type { FolderDeps } from './dialogFolders';
 // project state, and the safeStorage keychain scope. So `electron .` runs as
 // "Radial Dev" with its own userData; only a packaged build is "Radial".
 // RADIAL_USERDATA points either flavor at a throwaway dir (smoke tests, e2e).
-const APP_FLAVOR = app.isPackaged ? 'Radial' : process.env.RADIAL_CHAT_EXPERIMENT === '1' ? 'Radial Chat Lab' : 'Radial Dev';
+// The Linux headless service already owns ~/.config/Radial and its sockets.
+const APP_FLAVOR = app.isPackaged ? (process.platform === 'darwin' ? 'Radial' : 'Radial Desktop') : process.env.RADIAL_CHAT_EXPERIMENT === '1' ? 'Radial Chat Lab' : 'Radial Dev';
 app.setName(APP_FLAVOR); // menu bar, About/Hide/Quit labels (esp. in dev)
 app.setPath('userData', process.env.RADIAL_USERDATA || path.join(app.getPath('appData'), APP_FLAVOR)); // the core opens its per-project data store there (createCore)
 // The desktop e2e suites' background mode (e2eBackground.ts): nothing on screen,
@@ -408,7 +409,7 @@ ipcMain.handle('project:resolveTarget', async (_e, text: string): Promise<Resolv
 // few seconds so a slow disk can't tax boot; failure only costs the shortcut,
 // `open -a Radial <folder>` still works without it.
 function installCliShim(): void {
-  if (!app.isPackaged || process.env.RADIAL_USERDATA) return; // dev / e2e / smoke
+  if (process.platform !== 'darwin' || !app.isPackaged || process.env.RADIAL_USERDATA) return; // portable builds leave PATH alone
   setTimeout(() => {
     try {
       const r = cliInstall.ensureInstalled(cliInstall.shimPath(process.resourcesPath));
@@ -779,7 +780,7 @@ function createWindow(): void {
     vibrancy: 'sidebar',
     visualEffectState: 'followWindow',
     roundedCorners: true,
-    titleBarStyle: 'hidden',
+    titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
     trafficLightPosition: { x: 11, y: 12 },
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),

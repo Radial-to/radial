@@ -171,13 +171,14 @@ function cliFlavor(env: NodeJS.ProcessEnv): Flavor {
   if (f === 'packaged' || f === 'dev' || f === 'headless') return f;
   return env.RADIAL_CLI_APP ? 'packaged' : 'headless';
 }
-function flavorName(env: NodeJS.ProcessEnv): string { return env.RADIAL_CLI_FLAVOR === 'dev' ? 'Radial Dev' : 'Radial'; }
+function flavorName(env: NodeJS.ProcessEnv): string { return env.RADIAL_CLI_FLAVOR === 'dev' ? 'Radial Dev' : process.platform === 'darwin' ? 'Radial' : 'Radial Desktop'; }
 function userDataDir(env: NodeJS.ProcessEnv): string {
   if (env.RADIAL_DATA_DIR) return path.resolve(env.RADIAL_DATA_DIR); // --data-dir
   if (env.RADIAL_USERDATA) return env.RADIAL_USERDATA;
   if (env.RADIAL_CLI_SOCK) return dataDirs.dataDirOfSocket(env.RADIAL_CLI_SOCK);
   if (cliFlavor(env) === 'headless') return dataDirs.defaultHeadlessDataDir(env); // radial serve's own, never the app's
   if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', flavorName(env));
+  if (process.platform === 'win32') return path.join(env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), flavorName(env));
   return path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), flavorName(env));
 }
 // The data dir's socket, or the short folder's when the data dir's path is too long for one (dataDirs.ts).

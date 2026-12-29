@@ -25,7 +25,13 @@ Some end-to-end tests work on a real site on your Mac and skip when it isn't the
 
 After `npm ci`, run `npm run test:chat` on macOS or Linux. The tests use temporary projects and stand-ins for the local agents. They need no agent login or Radial Cloud account. On macOS, the windows stay in the background. Linux needs Xvfb, xauth, and Electron’s system libraries.
 
-The Desktop workflow runs the same checks on Apple silicon when you push changes to the app or its tests. It also builds an unsigned app and opens a temporary site in it. It does not publish a build.
+The Desktop workflow runs the same checks on Apple silicon and Linux when you push changes to the app or its tests. It also builds an unsigned app and opens a temporary site in it. It does not publish a build.
+
+## Try the experimental Linux build
+
+On x64 Linux, use Node 24 and Git. Run `npm ci` and `npm run pack:linux` on the machine you’re building for. Open `dist/linux-unpacked/radial-desktop` from a desktop session. Keep the folder together. The CLI at `dist/linux-unpacked/resources/bin/radial` talks to this app. The checkout’s `bin/radial` still runs headless.
+
+Run `xvfb-run -a node scripts/smoke.mts` to test the packaged app with a temporary site. This build has no installer and leaves your PATH alone.
 
 ## Where things are
 
