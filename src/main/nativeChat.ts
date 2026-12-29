@@ -2,6 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { isDeepStrictEqual } from 'node:util';
 import * as taskTitle from '../renderer/taskTitle';
 import { spawn } from 'child_process';
 import readline from 'readline';
@@ -885,7 +886,15 @@ class NativeChat {
     }, 100));
   }
   async hydrate(s: ChatSession, transport: Pick<NativeChatTransport, 'request' | 'nativeTerminal'>): Promise<void> {
-    const before = new Map(s.messages.map(message => [message.id, JSON.stringify(message)]));
+    // Snapshot mutable fields while sharing immutable strings. Serializing
+    // every command's output and diff twice can stall the main process.
+    const before = new Map(s.messages.map(message => {
+      const copy = { ...message };
+      if (message.changes) copy.changes = message.changes.map(change => ({ ...change }));
+      if (message.attachments) copy.attachments = message.attachments.map(file => ({ ...file }));
+      if (message.visuals) copy.visuals = message.visuals.map(mark => ({ ...mark }));
+      return [message.id, copy] as const;
+    }));
     const items: NativeChatItemEntry[] = [], cursors = new Set<string | null | undefined>(); let cursor: string | null | undefined = null;
     do {
       let page: NativeChatHistoryPage;
@@ -923,7 +932,7 @@ class NativeChat {
         if (previous) { message.cliId = message.id; message.id = previous.id; message.text = previous.text; message.sourceText = previous.sourceText; if (previous.visuals?.length) message.visuals = previous.visuals; message.attachments = previous.attachments; }
       }
       const latest = old.get(message.cliId || message.id);
-      messages.push(latest && before.get(latest.id) !== JSON.stringify(latest) ? latest : message);
+      messages.push(latest && !isDeepStrictEqual(before.get(latest.id), latest) ? latest : message);
     }
     // A locally submitted prompt may be waiting for turn/start persistence.
     const pending = s.messages.find(message => message.id === s.pendingUserId);
