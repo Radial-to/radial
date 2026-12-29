@@ -42,6 +42,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+        id: install
       - name: Test local chat under Xvfb
         if: runner.os == 'Linux'
         run: npm run test:chat
@@ -49,10 +50,12 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           test "$(uname -m)" = arm64
-          TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" npm run test:chat
+          # The hosted VM has its own display for keyboard and focus tests.
+          RADIAL_E2E_FOREGROUND=1 npm run test:chat
       - name: Build the unsigned app
-        if: runner.os == 'macOS'
+        id: pack
+        if: "!cancelled() && runner.os == 'macOS' && steps.install.outcome == 'success'"
         run: npm run pack -- --publish never
       - name: Open the packaged app and exercise a temporary site
-        if: runner.os == 'macOS'
+        if: "!cancelled() && steps.pack.outcome == 'success'"
         run: node scripts/smoke.mts

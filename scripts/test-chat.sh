@@ -1,7 +1,7 @@
 #!/bin/sh
 # Local providers are test doubles. Keep each Electron launch on its own.
 set -eu
-unset RADIAL_APP_PATH RADIAL_CLI_SOCK RADIAL_E2E_FOREGROUND
+unset RADIAL_APP_PATH RADIAL_CLI_SOCK
 case "$(uname -s)" in
   Linux)
     # Foreground mode is safe only inside the private virtual display.
@@ -10,7 +10,7 @@ case "$(uname -s)" in
     export HOME="$home"
     set -- xvfb-run -a env RADIAL_E2E_FOREGROUND=1
     ;;
-  Darwin) set -- ;; # launchApp keeps real Macs in the background.
+  Darwin) set -- ;; # launchApp defaults to background mode.
   *) echo "Desktop chat tests need macOS or Linux with Xvfb." >&2; exit 1 ;;
 esac
 
