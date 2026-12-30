@@ -16,7 +16,7 @@
  */
 
 import { spawn } from 'child_process';
-import { childEnv, claudeBin } from './env';
+import { childEnv, cliCommand, claudeBin } from './env';
 
 /** runPrint()'s options: the model to ask for, how long to wait, and a CLI to run instead of the user's `claude`. */
 export interface RunPrintOptions { model?: string; timeoutMs?: number; bin?: string | null }
@@ -30,7 +30,7 @@ function runPrint(repoDir: string, prompt: string, { model, timeoutMs = 120000, 
     const args = ['-p', '--output-format', 'text'];
     if (model) args.push('--model', model);
     let child;
-    try { child = spawn(exe, args, { cwd: repoDir, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] }); }
+    try { const run = cliCommand(exe, args); child = spawn(run.bin, run.args, { windowsHide: true, cwd: repoDir, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] }); }
     catch (e) { resolve({ ok: false, error: (e as Error).message }); return; }
     let out = '', err = '', done = false;
     const finish = (res: RunPrintResult) => { if (!done) { done = true; clearTimeout(timer); resolve(res); } };

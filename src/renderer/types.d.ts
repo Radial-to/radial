@@ -686,6 +686,8 @@ interface Tab extends AgentHost {
   _thumbAt?: number;
   // The preview.
   _previewReady?: boolean;
+  _previewHasDraft?: boolean;
+  _previewOffline?: boolean;
   _documentLoading?: boolean;
   _documentLoadingAt?: number;
   /** The page a document load started by loadDocumentForNavigation is for, until that load stops or fails. */
@@ -1106,7 +1108,10 @@ type NativeChatRecord = ChatSummary | ChatSession;
 type PendingChatSettings = ChatSettings & { engine?: ChatEngine };
 
 /** What the native chat (nativeChat.ts) asks of the renderer (RadialNativeChat.configure). */
+interface ChatReviewFrame { route: string; src: string }
 interface NativeChatHooks {
+  capturePreview(repoDir: string): Promise<ChatReviewFrame | null>;
+  showEdit(repoDir: string, patch: string): Promise<boolean>;
   icon: IconFn;
   providerLogo: (provider: string | null | undefined, size?: number) => string;
   radialLogo: () => string;
@@ -1129,7 +1134,7 @@ interface NativeChatHooks {
   renderRail: () => void;
   menu: OpenMenuFn;
   selectPreview: (session: ChatSession) => Promise<void> | void;
-  notify?: (message: string) => void;
+  notify?: (message: string, kind?: 'ok' | 'err') => void;
   /** Bring a chat's project (or Home) forward; false: the person declined to reopen it. */
   openContext: (session: NativeChatRecord) => Promise<boolean>;
   /** The project (or Home) the chat panel is for. */
@@ -1137,10 +1142,12 @@ interface NativeChatHooks {
 }
 interface NativeChatContext { repoDir: string | null | undefined; home: boolean; name: string }
 /** The native chat panel (nativeChat.ts). */
+interface ChatVisualRef { label: string; prompt: string; image?: boolean }
 interface RadialNativeChatApi {
+  quickEdit(id: string, text: string, refs: ChatVisualRef[], submit: boolean): Promise<boolean>;
   configure(hooks: NativeChatHooks): Promise<void>;
   refresh(): Promise<void> | undefined;
-  /** Sends the composer's text (or `text`); false when it couldn't. */
+  /** With no text, submit the draft. An explicit prompt leaves the draft and files alone. */
   send(text?: string, displayText?: string, allowQueue?: boolean): Promise<boolean>;
   /** Every chat with its rail stand-in, for Recent. */
   history(): { session: NativeChatRecord; term: TermSession }[];
@@ -1522,7 +1529,7 @@ interface ChatComposerOptions {
   changed: (error?: string) => void;
   menu: OpenMenuFn;
   icon: IconFn;
-  commands: () => { name: string; action: () => unknown }[];
+  commands: () => { name: string; icon: string; action: () => unknown }[];
   previewImage: (item: ChatImagePreview) => void;
 }
 /** An image the chat shows full size (nativeChat previewImage): its name and a URL to load it from. */
@@ -1535,7 +1542,6 @@ interface ChatComposer {
   closePicker(): void;
   clear(target: string): void;
   busy(): boolean;
-  take(): ChatAttachment[];
   restore(list: ChatAttachment[], target?: string): void;
 }
 interface RadialChatComposerApi { create(options: ChatComposerOptions): ChatComposer }
@@ -1594,7 +1600,7 @@ interface FluidAttachmentsProps {
   preview: (item: ChatImagePreview) => void;
 }
 interface FluidQueueProps {
-  items: { id: string; text: string; displayText?: string; attachments?: unknown[] }[];
+  items: { id: string; text: string; displayText?: string; attachments?: unknown[]; visuals?: { label: string }[] }[];
   paused: boolean;
   reorder: (ids: string[]) => Promise<boolean>;
   edit: (id: string) => Promise<boolean>;
@@ -1607,7 +1613,7 @@ interface FluidQueueProps {
  */
 interface RadialFluidChatApi {
   clear(container: HTMLElement): void;
-  activity(host: HTMLElement, tools: FluidActivityTool[]): void;
+  activity(host: HTMLElement, tools: FluidActivityTool[], label: string): void;
   actions(host: HTMLElement, items: FluidMessageAction[]): void;
   attachments(host: HTMLElement, props: FluidAttachmentsProps): void;
   queue(host: HTMLElement, props: FluidQueueProps): void;

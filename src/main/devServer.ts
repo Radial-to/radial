@@ -522,8 +522,12 @@ function externalServersFor(repoDir: string): LsofListener[] {
   const want = real(repoDir);
   const cwdCache = new Map<number, boolean>(); // pid -> matches repo?
   const rows: LsofListener[] = [];
-  for (const row of parseLsofListeners(out)) {
-    if (row.port <= 1024 || !looksLikeDevProcess(row)) continue;
+  const listeners = parseLsofListeners(out);
+  // A child launched in this project can inherit Electron's listening
+  // descriptor. Its working directory does not make the app's own port a site.
+  const appPorts = new Set(listeners.filter(row => row.pid === process.pid).map(row => row.port));
+  for (const row of listeners) {
+    if (row.port <= 1024 || appPorts.has(row.port) || !looksLikeDevProcess(row)) continue;
     if (!cwdCache.has(row.pid)) {
       const cwd = pidCwd(row.pid);
       cwdCache.set(row.pid, !!cwd && real(cwd) === want);
@@ -691,16 +695,19 @@ function startStatic(repoDir: string, project: StaticProject, onLog: OnLog, onCh
 // Kill a process and its whole group/tree (a dev server spawns workers that a
 // plain kill leaves orphaned — Next 16 then refuses to start again). SIGTERM
 // then SIGKILL; on Windows, taskkill /T. `pid` is the spawned group leader.
-function killGroup(pid: number | null | undefined): void {
+async function killGroup(pid: number | null | undefined): Promise<void> {
   if (!pid) return;
   if (process.platform === 'win32') {
-    try { (require('child_process') as typeof import('child_process')).execFile('taskkill', ['/pid', String(pid), '/T', '/F']); } catch {}
+    await new Promise<void>(resolve => {
+      const { execFile } = require('child_process') as typeof import('child_process');
+      execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 4000 }, () => resolve());
+    });
     return;
   }
   try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch {} }
   setTimeout(() => { try { process.kill(-pid, 'SIGKILL'); } catch { try { process.kill(pid, 'SIGKILL'); } catch {} } }, 2000);
 }
-function killTree(child: ChildProcess | null | undefined): void { if (child && child.pid) killGroup(child.pid); }
+function killTree(child: ChildProcess | null | undefined): Promise<void> { return killGroup(child?.pid); }
 
 // The command line of a live pid (null if it's not running). Used to confirm a
 // recorded pid is still a dev server before reaping it (guards against pid reuse).
@@ -854,7 +861,7 @@ async function startNode(repoDir: string, project: NodeProject, onLog: OnLog, on
       let connected = false;
       let rescheduled = false; // 'error' and the probe timeout can both fire — schedule exactly one retry
       const again = () => { if (!rescheduled && !settled) { rescheduled = true; setTimeout(() => waitReady(url), 300); } };
-      const req = http.get(url, (res) => { res.destroy(); if (!settled) { settled = true; clearTimeout(timer); resolve({ url, project, stop: () => new Promise((r) => { killTree(child); r(); }), child }); } });
+      const req = http.get(url, (res) => { res.destroy(); if (!settled) { settled = true; clearTimeout(timer); resolve({ url, project, stop: () => killTree(child), child }); } });
       req.on('socket', (s) => s.once('connect', () => { connected = true; if (!acceptedAt) acceptedAt = Date.now(); }));
       req.on('error', () => { if (!connected) acceptedAt = 0; again(); }); // refused → still booting, restart the stuck clock
       req.setTimeout(2500, () => { req.destroy(); again(); }); // destroy() emits no 'error' — retry explicitly or the probe chain dies

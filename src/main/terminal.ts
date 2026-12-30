@@ -131,7 +131,7 @@ function spawnDaemon() {
   try {
     spawn(process.execPath, [DAEMON!, SOCK!, ...(ephemeral() ? ['--ephemeral'] : [])], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-      detached: true, stdio: 'ignore',
+      detached: true, windowsHide: true, stdio: 'ignore',
     }).unref();
   } catch {}
 }

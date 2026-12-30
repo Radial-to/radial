@@ -40,6 +40,8 @@ test('Fluid chat keeps keyboard menus, draft ownership, compact layout and theme
     await page.locator('#nativeChatPermissions').focus();
     await page.keyboard.press('ArrowUp');
     await page.getByRole('menuitemradio', { name: 'Read only', exact: true }).waitFor();
+    // The popup paints before the dropdown moves focus into its first row.
+    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitemradio');
     await page.keyboard.press('r');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#nativeChatPermissions')!.textContent === 'Read only');
@@ -67,10 +69,18 @@ test('Fluid chat keeps keyboard menus, draft ownership, compact layout and theme
     await page.getByRole('button', { name: 'Copied', exact: true }).waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Preview ready/);
     await form.evaluate(el => { el.style.width = '290px'; });
+    const field = page.locator('#nativeChatInput');
+    await field.fill('');
+    assert.equal(await field.evaluate(el => el.clientHeight), 40);
+    await field.fill('A line\n'.repeat(12));
+    assert.equal(await field.evaluate(el => el.clientHeight), 180);
+    // Preserve button/menu identity while typing even in a populated chat.
+    const settingsIcon = await page.locator('#nativeChatPermissions svg').first().elementHandle();
     await page.locator('#nativeChatInput').fill('First line');
     await page.locator('#nativeChatInput').press('Shift+Enter');
     await page.locator('#nativeChatInput').pressSequentially('Second line');
     assert.equal(await page.locator('#nativeChatInput').inputValue(), 'First line\nSecond line');
+    assert.ok(await settingsIcon.evaluate(el => el.isConnected));
     assert.equal(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'compact composer controls fit a narrow sidebar');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.evaluate(() => document.documentElement.classList.add('light'));

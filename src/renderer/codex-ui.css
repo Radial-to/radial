@@ -1,77 +1,100 @@
-/* Experimental interface patterns using Radial's shared warm color tokens.
+/* Desktop workspace and chat using Radial’s shared interface tokens.
    Surfaces, text, borders and light mode inherit the palette in styles.css. */
-:root, .theme-preview[data-preview-theme="dark"] {
-  --fw-regular: 400;
-  --fw-medium: 500;
-  --fw-strong: 550;
-  --fw-semibold: 600;
-  --r-lg: 10px;
-  --r-xl: 14px;
-  --r-2xl: 18px;
-}
-body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; }
+body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 #app { background: var(--bg); }
 #projectsRail { border-right-color: var(--border); }
 /* Room past the last row: a full list still scrolls a little further. */
-#railProjects { padding: 6px 8px 48px; overflow-x: hidden; }
-.rail-proj, .rail-thread, .rail-term-add { min-height: 36px; border-radius: 10px; }
-/* Chats sit tighter than projects; Home's row and the section headings close up to match. */
-.rail-thread, .rail-term-add { min-height: 30px; padding-top: 3px; padding-bottom: 3px; }
-.rail-proj[data-home] { min-height: 32px; padding-top: 2px; padding-bottom: 2px; }
-.rail-section-heading { margin-top: 8px; }
-.rail-proj.active, .rail-thread.active { background: var(--btn); }
-.rail-proj:hover, .rail-thread:hover { background: var(--bg-hover); }
+#railProjects { padding: 4px 8px 48px; overflow-x: hidden; }
+.rail-brand { display: flex; color: var(--text); flex: none; }
+.rail-proj, .rail-thread, .rail-term-add, .rail-foot-btn { min-height: 32px; border-radius: var(--r-md); }
+.rail-proj { font-weight: var(--fw-medium); }
+.rail-proj[data-home] { color: var(--text); min-height: 36px; gap: 8px; }
+.rail-proj[data-home] > .rail-name { font-size: var(--fs-lg); font-weight: var(--fw-semibold); letter-spacing: -.025em; }
+.rail-section-heading { margin: 16px 0 4px; }
+.rail-section-heading .rail-head { font-weight: var(--fw-medium); }
+.rail-proj.active, .rail-thread.active { background: var(--bg-3); color: var(--text); }
+.rail-proj:hover, .rail-thread:hover, .rail-foot-btn:hover { background: var(--bg-hover); }
+.rail-thread, .rail-term-add { font-size: var(--fs-md); }
 .rail-thread.active:hover { background: var(--btn); }
-.rail-proj[data-home] { background: transparent; color: var(--muted); }
-.rail-proj[data-home]:is(:hover, :focus-visible, .active) { background: transparent; color: var(--text); }
-.rail-proj[data-home] > .rail-name { font-size: var(--fs-lg); font-weight: var(--fw-medium); }
-.rail-foot { border-top: 0; padding: 8px; }
-.rail-foot-btn { min-height: 36px; border-radius: 10px; }
-.pd-fixed.left { background: var(--bg-2); }
+#projectsRail :is(.rail-more, .rail-caret, .rail-term-plus, .rail-home-new-chat) { color: var(--icon-muted); }
+#projectsRail :is(.rail-more, .rail-caret, .rail-home-new-chat):hover { color: var(--text); }
+#canvasHeader .bn-tool { color: var(--icon); }
+#canvasHeader .bn-tool:active, .chat-starters button:active { background: var(--bg-pressed); }
+/* One selection per path. Keep the project and its recent alias readable. */
+.rail-proj[data-home], .rail-recent.active { background: transparent; }
+.rail-proj[data-home]:hover, .rail-recent.active:hover { background: var(--bg-hover); }
+.rail-term { margin-left: 16px; padding-left: 15px; }
+.rail-term::before { content: ''; position: absolute; left: -1px; inset-block: 0; width: 1px; background: var(--border-strong); }
+.rail-term.active::before { background: var(--text); inset-block: 7px; width: 2px; border-radius: var(--r-pill); }
+.rail-foot { border-top: 1px solid var(--border); padding: 8px; }
+.rail-foot-btn { font-size: var(--fs-md); }
 .right-dock, html.light .right-dock { background: var(--bg-2); }
-#previews.constrained, html.light #previews.constrained { background: var(--bg-2); }
-#preview { background: var(--bg-2); box-shadow: none; }
-#canvasHeader, #browserNav, #topbar { background: var(--bg); }
-.tool-panel, .panel-dock { background: var(--canvas-surface); }
+#previews.constrained, html.light #previews.constrained, #preview { background: var(--preview-canvas); box-shadow: none; }
+#browserNav, #topbar { background: var(--bg-2); }
+.tool-panel { background: var(--canvas-surface); }
+.panel-dock { background: var(--bg-2); }
 .btn { box-shadow: none; }
+body:not(.layout-legacy) #terminalPanel.homed > .tp-head, body:not(.layout-legacy) #panelDock .pd-sections > .pd-sec:first-child > .pd-head {
+  box-sizing: border-box; height: var(--bars-h); padding-block: 0;
+}
+#terminalPanel.homed > .tp-head { padding-inline: 12px; border-bottom: 1px solid var(--border); }
+:is(#terminalPanel.homed, #panelDock) .tpg-tab { height: 26px; border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--muted); }
+:is(#terminalPanel.homed, #panelDock) .tpg-tab.on { color: var(--text); background: var(--btn); }
+:is(#terminalPanel.homed, #panelDock) .tpg-tab:hover { color: var(--text); }
+#canvasHeader .bn-url, #canvasHeader .bn-tools, .native-chat-modes { height: 30px; border-color: var(--border); background: var(--bg-3); }
+#canvasHeader .bn-tool.active, .native-chat-modes button[aria-pressed="true"] { background: var(--btn); box-shadow: none; }
+#canvasHeader #publishBtn { background: var(--btn-primary); color: var(--on-btn-primary); border-color: transparent; border-radius: var(--r-md); }
+#canvasHeader #publishBtn:hover { background: var(--btn-primary-hover); }
 .term-new-menu, .branch-menu, .rail-action-menu, .recent-hover-card {
   background: var(--bg-3); border-color: var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-panel);
 }
 .term-new-menu button, .rail-action-menu button { border-radius: 7px; }
 /* Home is one inset page, with flatter chrome and distinct template surfaces. */
 #homeGrid { inset: 44px 8px 8px; background: var(--bg-2); border-color: var(--border); border-radius: 18px; }
-#homeGrid h1 { font-size: 25px; letter-spacing: -.5px; }
+#homeGrid h1 { font-size: var(--fs-3xl); letter-spacing: -.035em; }
 .hg-search-wrap { border-color: var(--border-strong); background: transparent; }
 .hg-filters button { font-weight: var(--fw-medium); }
-.hg-starter { background: var(--bg-3); border-color: transparent; border-radius: 16px; padding: 20px; }
+.hg-starter { background: var(--bg-3); border-color: transparent; border-radius: var(--r-xl); padding: 20px; }
 .hg-starter:hover { background: var(--btn); border-color: var(--border-strong); }
-.hg-workspace-chat .hg-chat-form { border-radius: 16px; background: var(--bg-3); border-color: var(--border-strong); }
+.hg-workspace-chat .hg-chat-form { border-radius: var(--r-lg); background: var(--bg-3); border-color: var(--border-strong); }
 #homeGrid .hg-card { border-color: var(--border); }
 /* Keep the existing chat controls and state model; make their visual hierarchy
    quieter and give the conversation and composer room to breathe. */
-.native-chat-head { padding: 10px 16px; }
-.native-chat-messages { padding: 28px 20px 12px; }
-.native-chat-empty { padding: 0 4px 48px; }
-.native-chat-empty h2 { font-size: 20px; letter-spacing: -.35px; font-weight: 500; }
-.native-chat-empty p { max-width: 32ch; font-size: var(--fs-md); color: var(--muted); }
-.native-chat-message { margin-bottom: 28px; }
-.native-chat-message.user { margin-left: 20px; padding: 12px 16px; border-radius: 16px; background: var(--bg-3); }
+.native-chat-head { padding: 8px 12px 8px 16px; min-height: 46px; }
+.native-chat-panel, .native-chat-toolbar, #projectsRail { letter-spacing: -.02em; }
+.native-chat-messages { padding: 12px 16px; scrollbar-width: thin; }
+.native-chat-messages strong { font-weight: var(--fw-strong); }
+.native-chat-body :is(pre, code, kbd) { letter-spacing: normal; }
+.native-chat-empty { min-height: min-content; padding: 16px 4px 36px; }
+.native-chat-empty .native-chat-empty-logo { width: 32px; height: 32px; margin-bottom: 16px; color: var(--muted); }
+.native-chat-empty .native-chat-empty-logo path { stroke: none; }
+.native-chat-empty .chat-starters { width: min(100%, 300px); display: grid; gap: 4px; margin-top: 20px; }
+.chat-starters button {
+  display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 10px;
+  background: transparent; border: 0; border-radius: var(--r-md); color: var(--text);
+  font: inherit; font-size: var(--fs-md); cursor: pointer; text-align: left;
+}
+.chat-starters button:is(:hover, :focus-visible) { background: var(--bg-3); }
+.chat-starters button > span { display: flex; color: var(--icon-muted); }
+.chat-starters button > span:last-child { margin-left: auto; opacity: 0; }
+.chat-starters button:is(:hover, :focus-visible) > span:last-child { opacity: 1; }
+.native-chat-empty h2 { font-size: var(--fs-2xl); line-height: 1.3; letter-spacing: -.025em; font-weight: var(--fw-medium); text-wrap: balance; }
+.native-chat-empty p { max-width: 32ch; text-wrap: balance; font-size: var(--fs-md); color: var(--muted); }
+.native-chat-message { margin-bottom: 12px; }
+
 .native-chat-role { font-size: var(--fs-xs); color: var(--faint); }
-.native-chat-body { font-size: var(--fs-md); line-height: 1.7; }
+.native-chat-body { font-size: var(--fs-md); line-height: 1.35; }
 .native-chat-body pre { border-radius: 10px; }
 .native-chat-tool { border-radius: 10px; border-color: var(--border); }
 .native-chat-tool summary { padding: 10px 12px; }
 .native-chat-tool[open] { background: var(--bg-3); }
-.native-chat-form { margin: 8px 12px 12px; padding: 12px; border-radius: 18px; background: var(--bg-3); border-color: var(--border-strong); box-shadow: 0 2px 8px rgb(0 0 0 / 8%); }
+.native-chat-form { margin: 8px 12px 12px; padding: 12px; border-radius: 18px; background: var(--bg-3); border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
 #nativeChatInput { min-height: 64px; padding: 4px 2px 12px; font-size: var(--fs-md); resize: none; }
-#nativeChatInput::placeholder { color: var(--muted); }
+#nativeChatInput::placeholder { color: var(--placeholder); }
 .native-chat-composer-foot { min-height: 30px; padding-left: 2px; }
 #nativeChatSend { width: 30px; height: 30px; border-radius: 50%; }
 #nativeChatStop { display: inline-flex; align-items: center; justify-content: center; height: 30px; flex: none; padding: 0 10px; line-height: 1; border-radius: 8px; background: var(--btn); }
 #nativeChatStop[hidden] { display: none; }
-.native-chat-approval { margin: 0 12px 8px; padding: 14px; border-radius: 14px; background: var(--bg-3); }
-.native-chat-approval .btn { border-radius: 8px; }
-.native-chat-approval [data-decision="accept"] { color: var(--on-btn-primary); background: var(--btn-primary); border-color: transparent; }
 .native-chat-status { padding-inline: 20px; }
 @media (prefers-contrast: more) {
   :root { --border: rgb(255 255 255 / 24%); --border-strong: rgb(255 255 255 / 40%); }
@@ -92,9 +115,11 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; }
 }
 
 /* Transcript: readable messages, compact activity, one place for progress. */
-.native-chat-message.user { margin-left: 28px; margin-bottom: 24px; padding: 12px 14px; border-radius: 14px; }
-.native-chat-message.assistant { margin-bottom: 20px; }
-.native-chat-activity { margin: 0 0 20px; color: var(--muted); }
+.native-chat-message.user { width: fit-content; max-width: 88%; margin: 12px 0 32px auto; padding: 6px 12px; border-radius: 16px; background: var(--chat-bubble); }
+.native-chat-message.user:first-child { margin-top: 0; }
+.native-chat-message.assistant { margin-bottom: 8px; }
+.native-chat-message.assistant + .native-chat-message.assistant { margin-top: 4px; }
+.native-chat-activity { margin: 0 0 4px; color: var(--muted); }
 .native-chat-activity > summary, .native-chat-tool > summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .native-chat-activity > summary { min-height: 28px; width: fit-content; max-width: 100%; padding: 4px 0; font-size: var(--fs-xs); }
 .native-chat-activity summary::-webkit-details-marker { display: none; }
@@ -115,7 +140,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; }
 /* Composer controls share the sidebar's menu surface and keyboard behavior. */
 .native-chat-composer-foot { flex-wrap: wrap; gap: 6px; }
 .native-chat-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; flex: 1; min-width: 0; }
-.native-chat-settings button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; }
+.native-chat-settings button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); line-height: 1; cursor: pointer; }
 .native-chat-settings button > span { overflow: hidden; white-space: nowrap; padding-right: 8px; margin-right: -8px; mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent); }
 .native-chat-settings button > .ic { flex: none; }
 #nativeChatModel { max-width: 70%; }
@@ -127,11 +152,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; }
 .native-chat-composer-foot .native-chat-status { flex-basis: 100%; order: -1; padding: 0 6px 4px; }
 .native-chat-composer-foot .native-chat-status:empty { display: none; }
 
-/* The prompt's optical center sits slightly above the line box's center. */
-.native-chat-message.user { padding-block: 11px 13px; }
-.native-chat-message.user .native-chat-body { line-height: 1.5; }
+
+
+
 /* Give clipped tabs a complete fade and reserve a stable trailing add action. */
-#panelDock .tpg-tabs { flex: 1; }
+#panelDock .tpg-tabs { flex: 1; gap: 2px; }
+#panelDock .tpg-tab { padding-inline: 4px; }
 #panelDock .tpg-tabs.fade-r { mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
 #panelDock .tpg-tabs.fade-l { mask-image: linear-gradient(to right, transparent, #000 20px); }
 #panelDock .tpg-tabs.fade-l.fade-r { mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent); }
@@ -157,7 +183,7 @@ html:not([data-focus-input="pointer"]) #panelDock .pd-head:has(.tpg-tabs):focus-
 #panelDock :is(.pd-head, .tp-head) > :is(.pd-plus, .tp-plus) { order: 2; }
 
 /* Docked tools follow the app theme; canvas overlays retain their own palette. */
-html.light :is(#panelDock, .tool-panel.homed) {
+:is(#panelDock, .pd-fixed.left, .tool-panel.homed) {
   --canvas-surface: var(--bg-2);
   --canvas-text: var(--text);
   --canvas-muted: var(--muted);

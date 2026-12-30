@@ -25,7 +25,7 @@ async function projectFiles(dir: string, rg: string | null = which('rg')): Promi
   const options = { cwd: dir, env: childEnv(), maxBuffer: 4 * 1024 * 1024, timeout: 5000 }, run = promisify(execFile);
   if (rg) {
     const { stdout } = await run(rg, ['--files', '--hidden', '-g', '!.git', '-g', '!node_modules', '-g', '!dist', '-g', '!build', '-g', '!.env*', '-g', '!*.lock'], options).catch((error: unknown) => { if ((error as ExecFileException).code === 1) return { stdout: '' }; throw error; });
-    return stdout.split('\n');
+    return stdout.split(/\r?\n/).map(file => file.split(path.sep).join('/'));
   }
   const git = await run(which('git') || 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], options).catch(() => null);
   if (git) return git.stdout.split('\0');
@@ -48,7 +48,7 @@ class ChatResources {
     let value; try { value = decodeURIComponent(reference); } catch { throw new Error('Invalid file reference.'); }
     const location = value.match(/(?::(\d+)(?::\d+)?|#L(\d+)(?:C\d+)?)$/);
     if (location) value = value.slice(0, location.index);
-    if (/^[a-z][a-z\d+.-]*:/i.test(value)) throw new Error('Use a local project file.');
+    if (!path.isAbsolute(value) && /^[a-z][a-z\d+.-]*:/i.test(value)) throw new Error('Use a local project file.');
     const file = fs.realpathSync(path.resolve(session.repoDir, value));
     const roots = [fs.realpathSync(session.repoDir)];
     if (fs.existsSync(this.root)) roots.push(fs.realpathSync(this.root));

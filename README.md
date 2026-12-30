@@ -8,9 +8,11 @@ This repository is Radial for Mac, the editor that runs on your Mac. It's free a
 
 ## Download
 
-Get the official app at [radial.to/download](https://radial.to/download). It's signed, it updates itself, and it's the quickest way to start.
+Get the official Mac app at [radial.to/download](https://radial.to/download). It's signed, it updates itself, and it's the quickest way to start.
 
-## What you need
+Windows and Linux users can [try the x64 beta candidates](CONTRIBUTING.md#try-windows-or-linux). These are unsigned test builds. The local editor works without a Radial Cloud account.
+
+## What you need on Mac
 
 - A Mac with Apple silicon.
 - An agent you're signed in to on the command line: Claude Code, Codex or Cursor.
@@ -116,9 +118,9 @@ The `radial-cli` package from npm sends anonymous usage events: which commands a
 
 Turn them off with `radial telemetry off`, or set `DO_NOT_TRACK=1`. They're also off whenever `CI` is set. `radial telemetry status` shows whether they're on, and where the local log of every event sent is. The list of events is at [radial.to/docs/usage-data](https://radial.to/docs/usage-data). Copies built from source send nothing.
 
-## Issues
+## Contributing
 
-Found a bug or have an idea? [Open an issue](https://github.com/Radial-to/radial/issues/new/choose). For now we're not taking pull requests: describe the problem or the idea in an issue instead. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
+Found a bug? [Open an issue](https://github.com/Radial-to/radial/issues/new/choose) or send a focused pull request. Have a feature or design idea? [Start a discussion in an issue](https://github.com/Radial-to/radial/issues/new?template=idea.yml) before building it. The [contribution guide](CONTRIBUTING.md) covers local setup, testing, and what to include in a PR.
 
 Please don't report security problems in public issues. See [SECURITY.md](SECURITY.md).
 

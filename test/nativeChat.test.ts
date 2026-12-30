@@ -165,6 +165,33 @@ test('history hydration keeps streamed updates without replaying duplicated delt
   } finally {chat.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('history pages merge live output and changes while refreshing untouched messages', async () => {
+  const dir = tmpDir('radial-chat-pages-');
+  const chat = new NativeChat({ file: path.join(dir, 'chats.json'), context: () => '', emit() {} });
+  try {
+    const s = chat.create(dir);
+    s.threadId = 'thread';
+    s.messages = [
+      { id: 'cmd', role: 'tool', text: 'build', detail: 'working' },
+      { id: 'edit', role: 'tool', text: 'site', changes: [{ path: 'site', diff: 'old' }] },
+      { id: 'answer', role: 'assistant', text: 'old' },
+    ];
+    const request = async (_method: string, params: { cursor?: string }): Promise<NativeChatHistoryPage> => {
+      if (!params.cursor) return { data: [
+        { item: { type: 'commandExecution', id: 'cmd', command: 'build', aggregatedOutput: 'working' } },
+        { item: { type: 'fileChange', id: 'edit', changes: [{ path: 'site', diff: 'old' }] } },
+      ], nextCursor: 'more' };
+      chat.event(s, { method: 'item/commandExecution/outputDelta', params: { itemId: 'cmd', delta: '…done' } });
+      s.messages[1].changes![0].diff = 'live';
+      return { data: [{ item: { type: 'agentMessage', id: 'answer', text: 'updated from history' } }], nextCursor: null };
+    };
+    await chat.hydrate(s, { request } as Pick<NativeChatTransport, 'request'>);
+    assert.equal(s.messages[0].detail, 'working…done');
+    assert.equal(s.messages[1].changes![0].diff, 'live');
+    assert.equal(s.messages[2].text, 'updated from history');
+  } finally { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('history compatibility reads only matching rollout items and excludes system instructions', async () => {
   const {readRollout}=require('../src/main/nativeChat') as typeof import('../src/main/nativeChat');
   const dir=tmpDir('radial-rollout-'),file=path.join(dir,'thread.jsonl');

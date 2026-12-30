@@ -88,5 +88,9 @@ test('restart restores open projects and selected Claude/Codex conversations wit
     await started(page,saved[2].id);
     assert.equal((await page.evaluate(id=>window.radial.nativeChatGet(id),saved[2].id)).threadId,saved[2].threadId);
     assert.equal(await page.evaluate(()=>tabs.length),2);
-  } finally {await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+  } finally {
+    await app.close();
+    // The ephemeral terminal process can finish writing after the app closes.
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
 });

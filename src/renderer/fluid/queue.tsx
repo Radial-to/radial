@@ -3,7 +3,7 @@ import { Reorder, useReducedMotion } from 'framer-motion';
 import { QueuedRow, type QueuedMessage } from './components/ui/input-message';
 import { Button } from './components/ui/button';
 
-type QueueItem = { id: string; text: string; displayText?: string; attachments?: unknown[] };
+type QueueItem = { id: string; text: string; displayText?: string; attachments?: unknown[]; visuals?: { label: string }[] };
 export type QueueProps = {
   items: QueueItem[]; paused: boolean;
   reorder: (ids: string[]) => Promise<boolean>;
@@ -49,11 +49,12 @@ export function Queue({ items, paused, reorder, edit, remove, resume }: QueuePro
     setRows(next); commit(next);
   }
   return <div ref={host} className="fluid-queue" aria-busy={busy} inert={busy || undefined}>
-    <div className="fluid-queue-heading"><span>{paused ? 'Queued messages · paused' : 'Queued for after this response'}</span>
+    <div className="fluid-queue-heading"><span>{paused ? 'Up next · Paused' : 'Up next'}</span>
       {paused && <Button type="button" variant="ghost" onClick={() => void run(resume)}>Resume queue</Button>}
     </div>
     <Reorder.Group axis="y" values={order} onReorder={next => { if (!pending.current) setRows(next); }} aria-label="Queued messages" className="fluid-queue-list">
       {order.map((item, index) => <QueuedRow key={item.id} item={item} index={index} total={order.length}
+        contextLabel={items.find(row => row.id === item.id)?.visuals?.map(ref => ref.label).join(', ')}
         attachmentCount={items.find(row => row.id === item.id)?.attachments?.length || 0}
         reduceMotion={!!reducedMotion} isTouch={true}
         onEdit={() => void run(() => edit(item.id))} onRemove={() => void run(() => remove(item.id))} onMove={move}

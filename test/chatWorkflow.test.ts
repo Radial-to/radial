@@ -13,9 +13,9 @@ interface TurnRequest extends SentRequest { method: 'turn/start'; params: SentPa
 type TextPart = Extract<NativeChatInput, { type: 'text' }>;
 /** An image attached to a prompt. */
 type ImagePart = Extract<NativeChatInput, { type: 'localImage' }>;
-function fixture() {
+function fixture(initialize: () => Promise<void> = async () => {}) {
   const dir = tmpDir('radial-chat-workflow-'), calls: Call[] = [];
-  const options: NativeChatOptions = { file: path.join(dir, 'chats.json'), context: () => '', emit() {}, transport: () => ({ initialize: async () => {}, close() {}, write: value => calls.push(value), request: async (method, params) => { calls.push({ method, params }); return method.startsWith('thread/') ? { thread: { id: 'thread' } } : { turn: { id: 'turn-' + calls.length } }; } }) as FakeTransport<'initialize' | 'close' | 'write'> as NativeChatTransport };
+  const options: NativeChatOptions = { file: path.join(dir, 'chats.json'), context: () => '', emit() {}, transport: () => ({ initialize, close() {}, write: value => calls.push(value), request: async (method, params) => { calls.push({ method, params }); return method.startsWith('thread/') ? { thread: { id: 'thread' } } : { turn: { id: 'turn-' + calls.length } }; } }) as FakeTransport<'initialize' | 'close' | 'write'> as NativeChatTransport };
   const chat = new NativeChat(options); return { dir, calls, chat, options, cleanup() { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 160));
@@ -31,6 +31,50 @@ test('queued follow-ups run only after successful completion, pause on Stop, and
     f.chat.close(); const loaded = new NativeChat(f.options); const resumed = loaded.get(s.id);
     assert.equal(resumed.queuePaused, true); assert.equal(resumed.queue![0].text, 'Third'); await tick(); assert.equal(resumed.messages.length, 2);
     loaded.resumeQueue(s.id); await tick(); assert.equal(resumed.messages.at(-1)!.text, 'Third'); loaded.close();
+  } finally { f.cleanup(); }
+});
+test('a failed local startup preserves the accepted prompt and pauses later work', async () => {
+  let fail!: (reason: Error) => void;
+  const f = fixture(() => new Promise<void>((_, reject) => { fail = reject; }));
+  try {
+    const s = f.chat.create(f.dir);
+    const submit = (text: string) => f.chat.send(s.id, text, text, [], 'composer');
+    await submit('Adjust spacing');
+    await submit('Check narrow windows');
+    assert.equal(s.state, 'working');
+    fail(new Error('Agent failed to start'));
+    await tick();
+    assert.equal(s.state, 'error');
+    assert.equal(s.error, 'Agent failed to start');
+    assert.equal(s.queuePaused, true);
+    assert.deepEqual(s.messages.map(m => m.text), ['Adjust spacing']);
+    assert.deepEqual(s.queue?.map(m => m.text), ['Check narrow windows']);
+    assert.equal(f.calls.length, 0);
+  } finally { f.cleanup(); }
+});
+test('quick edits queue during startup and keep their place between turns', async () => {
+  const f = fixture();
+  try {
+    const s = f.chat.create(f.dir);
+    const quick = (text: string) => f.chat.send(s.id, 'Selected #hero\n' + text, text, [], 'queueIfBusy');
+    await Promise.all([quick('First'), quick('Second')]);
+    assert.deepEqual(s.messages.map(m => m.text), ['First']);
+    assert.deepEqual(s.queue?.map(m => m.displayText), ['Second']);
+    await assert.rejects(f.chat.send(s.id, 'Direct send'), /Wait for this turn/);
+    f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'completed' } } });
+    await quick('Third');
+    assert.deepEqual(s.queue?.map(m => m.displayText), ['Second', 'Third']);
+    await tick();
+    assert.deepEqual(s.messages.map(m => m.sourceText), ['Selected #hero\nFirst', 'Selected #hero\nSecond']);
+    f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'failed' } } });
+    assert.equal(s.queuePaused, true, 'failure without an error message pauses the queue');
+    await quick('New request');
+    await quick('Fourth');
+    assert.equal(s.queuePaused, true, 'adding to a paused queue does not release earlier work');
+    assert.deepEqual(s.queue?.map(m => m.displayText), ['Third', 'Fourth']);
+    f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'completed' } } });
+    await tick();
+    assert.equal(s.messages.length, 3);
   } finally { f.cleanup(); }
 });
 test('attachments reach the provider and display metadata without storing base64 in history', async () => {

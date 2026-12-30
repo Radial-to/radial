@@ -10,7 +10,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import { childEnv, which } from './env';
+import { childEnv, cliCommand, which } from './env';
 import type { CliAuth } from '../shared/radialApi';
 
 /** checkAuth()'s answer: ok = signed in, hasCli = the binary is present. radialApi's CliAuth CLI member without `method` (it crosses IPC as agent:checkAuth). */
@@ -36,7 +36,8 @@ function checkAuth(): CursorAuth {
   const b = bin();
   if (!b) return { ok: false, hasCli: false, hasNode: true };
   try {
-    const out = execFileSync(b, ['status'], { env: childEnv(), timeout: 8000, encoding: 'utf8' });
+    const run = cliCommand(b, ['status']);
+    const out = execFileSync(run.bin, run.args, { windowsHide: true, env: childEnv(), timeout: 8000, encoding: 'utf8' });
     return { ok: /logged in/i.test(out) && !/not logged in/i.test(out), hasCli: true, hasNode: true };
   } catch (e) {
     if (e && (e as NodeJS.ErrnoException).code === 'ENOENT') return { ok: false, hasCli: false, hasNode: true };

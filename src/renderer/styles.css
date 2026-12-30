@@ -28,38 +28,44 @@ html.light .adjust-undo {
   color-scheme: dark;
   --scrollbar-thumb: oklch(1 0 0 / 0.16);
   --scrollbar-thumb-hover: oklch(1 0 0 / 0.3);
-  /* Layered near-black surfaces, warm greys (hue 48/85 tracks the marketing-site warm redesign: dark bg #161210, ink #f4f2ee) — oklch so the
-     ladder steps and derived tints stay perceptually honest. */
-  --bg: oklch(0.144 0.004 48);      /* window canvas */
-  --bg-rail: #1c1815;
-  --bg-2: oklch(0.19 0.007 48);     /* sidebar, topbar, panels, drawers */
-  --bg-3: oklch(0.237 0.008 48);    /* cards, inputs, raised surfaces */
-  --bg-hover: oklch(0.215 0.007 48);/* list hover */
-  --btn: oklch(0.266 0.009 48);     /* button fill */
-  --border: oklch(1 0 0 / 0.06);
+  /* Workspace, pages and controls form the same three steps in both themes. */
+  --bg: oklch(0.165 0 0);
+  --bg-rail: var(--bg);
+  --bg-2: oklch(0.215 0 0);
+  --bg-3: oklch(0.255 0 0);
+  --preview-canvas: oklch(0.19 0 0);
+  --btn: oklch(0.275 0 0);
+  --bg-hover: oklch(1 0 0 / 0.06);
+  --bg-pressed: oklch(1 0 0 / 0.1);
+  --chat-bubble: oklch(1 0 0 / 0.1);
+  --border: oklch(1 0 0 / 0.08);
   --border-strong: oklch(1 0 0 / 0.1);
-  --text: oklch(1 0 0 / 0.9);
-  /* Text alphas sit at AA on --bg-2: muted 6.0:1, faint 4.7:1 (was 0.5/0.3 —
-     faint text at 2.7:1 failed WCAG on every label it was used for). */
-  --muted: oklch(1 0 0 / 0.56);
-  --faint: oklch(1 0 0 / 0.46);
-  --btn-primary: oklch(0.95 0.006 85);      /* site language: white primary on dark */
-  --btn-primary-hover: oklch(0.88 0.006 85);
-  --on-btn-primary: oklch(0.2 0.007 48);
+  --text: oklch(1 0 0 / 0.95);
+  --muted: oklch(1 0 0 / 0.75);
+  --faint: var(--muted);
+  --placeholder: oklch(1 0 0 / 0.55);
+  --disabled: oklch(1 0 0 / 0.35);
+  --icon: oklch(1 0 0 / 0.85);
+  --icon-muted: oklch(1 0 0 / 0.65);
+  --btn-primary: oklch(0.95 0 0);
+  --btn-primary-hover: oklch(0.89 0 0);
+  --on-btn-primary: var(--bg-2);
   --accent: var(--btn-primary);
   --accent-hover: var(--btn-primary-hover);
   --on-accent: var(--on-btn-primary);
   --accent-2: oklch(0.757 0.179 154.225);
   --danger: oklch(0.677 0.176 18.127);
-  --focus-ring: color-mix(in oklch, var(--text) 24%, transparent);
+  --focus-ring: var(--placeholder);
   --img-outline: oklch(1 0 0 / 0.1); /* hairline on content images — pure white in dark */
   --shadow-sm: 0 1.5px 3px oklch(0 0 0 / 0.05), 0 0 2px oklch(0 0 0 / 0.1), 0 0 1px oklch(0 0 0 / 0.1);
   --shadow-panel: 0 12px 32px oklch(0 0 0 / 0.45);
   --shadow-dialog: 0 20px 60px oklch(0 0 0 / 0.35);
-  --btn-hover: oklch(0.286 0.01 48);
-  --canvas-surface: #161311;
-  --canvas-text: #e9e8e6;
-  --canvas-muted: rgba(232,232,234,0.56);
+  --btn-hover: oklch(0.34 0 0);
+  --canvas-selection: #6b97ff;
+  --selection-tint: color-mix(in srgb, var(--canvas-selection) 12%, transparent);
+  --canvas-surface: oklch(0.215 0 0);
+  --canvas-text: oklch(1 0 0 / 0.95);
+  --canvas-muted: oklch(1 0 0 / 0.75);
   --canvas-border: oklch(1 0 0 / 0.09);
   --success: var(--accent-2);
   --warning: #e0a93a;
@@ -69,8 +75,8 @@ html.light .adjust-undo {
   --r-sm: 6px;   /* small controls: tool buttons, segmented-control items */
   --r-md: 8px;   /* default control: buttons, inputs, chips, the page dropdown */
   --r-lg: 10px;  /* containers: cards, popovers, list rows */
-  --r-xl: 12px;  /* large surfaces: panels */
-  --r-2xl: 14px; /* hero surfaces: modals, the agent composer */
+  --r-xl: 14px;  /* large surfaces: panels */
+  --r-2xl: 18px; /* hero surfaces: modals, the agent composer */
   --r-float: 22px; /* cards floating over content: quick-edit pill family (canvas toolbar, a tool strip, stays --r-xl) */
   --r-pill: 999px;
   /* Type scale — single source of truth, same collapse as --r-* (was 18 ad-hoc
@@ -78,15 +84,16 @@ html.light .adjust-undo {
   --fs-2xs: 10px;  /* tiny badges, keycaps */
   --fs-xs: 11px;   /* captions, hints, routes */
   --fs-sm: 12px;   /* secondary UI: menus, buttons, inputs */
-  --fs-md: 13px;   /* default UI + chat body */
-  --fs-lg: 14px;   /* emphasis, section titles */
+  --fs-md: 13px;   /* default UI */
+  --fs-lg: 14px;   /* chat body, emphasis, section titles */
+  --fs-composer: 15px;
   --fs-xl: 16px;   /* page headings */
   --fs-2xl: 19px;  /* modal titles */
   --fs-3xl: 24px;  /* hero (empty states) */
   /* Weight stops — collapsed from 11 ad-hoc values. Inter is variable, so
      these are real files, not synthesized. */
-  --fw-regular: 490;
-  --fw-medium: 520;
+  --fw-regular: 480;
+  --fw-medium: 500;
   --fw-strong: 560;
   --fw-semibold: 600;
   --fw-bold: 700;
@@ -100,32 +107,38 @@ html.light,
   color-scheme: light;
   --scrollbar-thumb: oklch(0 0 0 / 0.22);
   --scrollbar-thumb-hover: oklch(0 0 0 / 0.36);
-  --bg: oklch(0.954 0.005 75);      /* page / canvas (light gray) */
-  --bg-rail: #eceae6;
-  --bg-2: oklch(0.982 0.003 75);    /* sidebar, topbar, panels */
-  --bg-3: oklch(1 0 0);                  /* cards, inputs, raised surfaces */
-  --bg-hover: oklch(0.93 0.006 75); /* list hover */
-  --btn: oklch(0.96 0.005 75);
-  --border: oklch(0 0 0 / 0.10);
-  --border-strong: oklch(0 0 0 / 0.16);
-  --text: oklch(0 0 0 / 0.85);
-  /* AA on white: muted 5.9:1, faint 4.5:1 (faint was 0.40 → 2.8:1). */
-  --muted: oklch(0 0 0 / 0.64);
-  --faint: oklch(0 0 0 / 0.54);
-  --btn-primary: oklch(0.245 0.007 48);   /* site .cta ink pill on light */
-  --btn-primary-hover: oklch(0.31 0.007 48);
-  --on-btn-primary: oklch(0.99 0 0);
+  --bg: oklch(0.925 0 0);
+  --bg-rail: var(--bg);
+  --bg-2: oklch(0.965 0 0);
+  --bg-3: oklch(1 0 0);
+  --preview-canvas: oklch(0.935 0 0);
+  --btn: oklch(0.94 0 0);
+  --bg-hover: oklch(0.216 0 0 / 0.05);
+  --bg-pressed: oklch(0.216 0 0 / 0.1);
+  --chat-bubble: oklch(0.216 0 0 / 0.05);
+  --border: oklch(0.216 0 0 / 0.05);
+  --border-strong: oklch(0.216 0 0 / 0.1);
+  --text: oklch(0.216 0 0 / 0.95);
+  --muted: oklch(0.216 0 0 / 0.8);
+  --faint: var(--muted);
+  --placeholder: oklch(0.216 0 0 / 0.55);
+  --disabled: oklch(0.216 0 0 / 0.35);
+  --icon: oklch(0.216 0 0 / 0.85);
+  --icon-muted: oklch(0.216 0 0 / 0.65);
+  --btn-primary: oklch(0.216 0 0 / 0.92);
+  --btn-primary-hover: oklch(0.31 0 0);
+  --on-btn-primary: var(--bg-3);
   --accent: var(--btn-primary);
   --accent-hover: var(--btn-primary-hover);
   --on-accent: var(--on-btn-primary);
   --accent-2: oklch(0.627 0.17 154.225); /* dark theme's green, same hue, lower L */
   --danger: oklch(0.577 0.215 27.325);
-  --focus-ring: color-mix(in oklch, var(--text) 24%, transparent);
+  --focus-ring: var(--placeholder);
   --img-outline: oklch(0 0 0 / 0.1); /* pure black hairline in light */
   --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.06), 0 1px 1px oklch(0 0 0 / 0.04);
   --shadow-panel: 0 12px 32px oklch(0 0 0 / 0.12);
   --shadow-dialog: 0 20px 60px oklch(0 0 0 / 0.18);
-  --btn-hover: var(--bg-hover);
+  --btn-hover: oklch(0.90 0 0);
   --warning: oklch(0.49 0.1 75);
 }
 /* Fixes for surfaces/text that were hardcoded white-on-dark. */
@@ -171,7 +184,7 @@ strong, b { font-weight: var(--fw-semibold); }
    via :focus-visible so a plain click never flashes it. Components with their own
    focus treatment (border-color shifts, etc.) override this by specificity. */
 :focus { outline: none; }
-:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 /* Native selects and text fields may retain :focus-visible after a mouse click.
    Pointer interactions stay quiet; keyboard interactions retain component rings. */
 html[data-focus-input="pointer"] :focus { outline: none !important; }
@@ -476,8 +489,8 @@ html.light .btn-danger { color: #fff; }
    but never shouting. Appears only once an update has downloaded. */
 #publishBtn:hover:not(:disabled) { background: color-mix(in oklch, var(--text) 13%, transparent); color: var(--text); }
 .btn-toggle.on { background: var(--accent-2); border-color: transparent; color: #04210f; font-weight: var(--fw-strong); }
-/* Select-element toggle: amber, matching the in-page highlight. */
-#selectBtn.on { background: #f59e0b; color: #3a2500; }
+/* The element picker matches the selection outline inside the page. */
+#selectBtn.on { background: var(--canvas-selection); color: var(--canvas-surface); }
 #selectBtn .ic { margin-right: 1px; }
 /* Inline keyboard-shortcut badge inside a button. */
 .kbd { font-size: var(--fs-2xs); font-weight: var(--fw-semibold); line-height: 1; padding: 2px 4px; border-radius: var(--r-xs); background: oklch(1 0 0 / 0.12); color: inherit; opacity: 0.85; }
@@ -1300,7 +1313,7 @@ body.home-active #canvasHeader, body.focus-mode #canvasHeader { display: none !i
 body:not(.layout-legacy) #canvasHeader {
   display: flex; position: fixed; top: 0; height: var(--bars-h);
   left: calc(var(--rail-w) + var(--rdock-w, 440px)); right: var(--pdock-w, 0px);
-  align-items: center; gap: 10px; padding: 0 10px; z-index: 30;
+  align-items: center; gap: 8px; padding: 0 8px; z-index: 30;
   /* Chrome surface, same family as the dock rows — the raw canvas black read
      as a mismatched slab. The border is the seam to the preview. */
   background: var(--bg-2); border-bottom: 1px solid var(--border);
@@ -1534,14 +1547,12 @@ body:not(.rail-collapsed) #railReopen, body.focus-mode #railReopen { display: no
 .rail-section-toggle[aria-expanded="true"] > .rail-chevron { transform: rotate(90deg); }
 .rail-proj .rail-caret:hover { color: var(--text); }
 /* Project titles use the full row until the trailing controls appear. */
-@media (min-width: 1101px) {
-  .rail-proj[data-id] { position: relative; }
-  .rail-proj[data-id] > .rail-more, .rail-proj[data-id] > .rail-caret { position: absolute; top: 50%; transform: translateY(-50%); pointer-events: none; }
-  .rail-proj[data-id] > .rail-more { right: 30px; }
-  .rail-proj[data-id] > .rail-caret { right: 8px; }
-  .rail-proj[data-id]:is(:hover, :focus-within, .menu-open) { padding-right: 58px; }
-  .rail-proj[data-id]:is(:hover, :focus-within, .menu-open) > :is(.rail-more, .rail-caret) { opacity: 1; pointer-events: auto; }
-}
+.rail-proj[data-id] { position: relative; }
+.rail-proj[data-id] > .rail-more, .rail-proj[data-id] > .rail-caret { position: absolute; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.rail-proj[data-id] > .rail-more { right: 30px; }
+.rail-proj[data-id] > .rail-caret { right: 8px; }
+.rail-proj[data-id]:is(:hover, :focus-within, .menu-open) { padding-right: 58px; }
+.rail-proj[data-id]:is(:hover, :focus-within, .menu-open) > :is(.rail-more, .rail-caret) { opacity: 1; pointer-events: auto; }
 
 /* The same chat row in both sections; indentation alone conveys the project. */
 .rail-thread, .rail-term-add { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; box-sizing: border-box; padding: 4px 4px 4px 8px; border-radius: var(--r-md); color: var(--muted); font-size: var(--fs-sm); line-height: 16px; cursor: pointer; -webkit-app-region: no-drag; }
@@ -1615,18 +1626,11 @@ body:not(.rail-collapsed) #railReopen, body.focus-mode #railReopen { display: no
 .confirm-pop .tnm-danger .ic { color: var(--danger); flex-shrink: 0; }
 .confirm-pop .tnm-danger:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .confirm-pop .tnm-danger:hover .ic { color: var(--danger); }
-/* Narrow windows: slim the projects rail to favicons so the browser keeps room. */
+/* Keep chat names and their menu separate on smaller displays. At icon
+   width, hovering a recent chat put the menu over the middle of the row.
+   The collapse button still gives the canvas the full width. */
 @media (max-width: 1100px) {
-  :root { --rail-w: 52px; }
-  .rail-head { display: none; }
-  #railProjects { padding: 8px 6px; }
-  .rail-proj { justify-content: center; padding: 7px 6px; }
-  .rail-proj .rail-name, .rail-proj .rail-caret, .rail-caret-spacer { display: none; }
-  /* Favicon-only rail: hide the nested agents too (no room for labels). */
-  .rail-term { display: none; }
-  .rail-foot-btn { justify-content: center; }
-  .rail-foot-btn .sf-label { display: none; }
-  .rail-foot-btn .sf-dot { position: absolute; top: 4px; right: 6px; margin: 0; }
+  :root { --rail-w: 156px; }
 }
 .right-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 6px; border-bottom: 1px solid var(--border); }
 .right-tab { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 0; color: var(--muted);
@@ -1930,12 +1934,12 @@ html.light .preview-loading { background: var(--bg-2); }
 @keyframes fs00111001000 { 0% { opacity: 0; } 18.17% { opacity: 0; } 18.18% { opacity: 1; } 45.44% { opacity: 1; } 45.45% { opacity: 0; } 63.63% { opacity: 0; } 63.64% { opacity: 1; } 72.72% { opacity: 1; } 72.73% { opacity: 0; } 100% { opacity: 0; } }
 /* Selected-element context chips above the agent input (one per element). */
 .agent-context { flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 10px; padding: 8px 0 2px; }
-.agent-ctx-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 8px; background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.4); border-radius: var(--r-md); font-size: var(--fs-xs); color: var(--text); }
-.agent-ctx-ic { display: flex; align-items: center; color: #f59e0b; flex-shrink: 0; }
+.agent-ctx-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 8px; background: var(--selection-tint); border: 1px solid var(--border-strong); border-radius: var(--r-md); font-size: var(--fs-xs); color: var(--text); }
+.agent-ctx-ic { display: flex; align-items: center; color: var(--canvas-selection); flex-shrink: 0; }
 .agent-ctx-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; }
 .agent-ctx-x { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: var(--fs-xs); padding: 0 1px; flex-shrink: 0; }
 .agent-ctx-x:hover { color: var(--text); }
-.msg-selected { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: oklch(1 0 0 / 0.85); background: rgba(245,158,11,0.22); border-radius: var(--r-sm); padding: 2px 6px; margin-bottom: 5px; font-family: ui-monospace, monospace; }
+.msg-selected { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--text); background: var(--selection-tint); border-radius: var(--r-sm); padding: 2px 6px; margin-bottom: 5px; font-family: ui-monospace, monospace; }
 
 /* Images attached to a sent message — visible proof they reached the agent. */
 .msg-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
@@ -2398,7 +2402,7 @@ body.dock-drop-l::after { content: ''; position: fixed; top: var(--bars-h, 84px)
 .ct-group { padding: 8px 10px 3px; font-size: var(--fs-2xs); font-weight: var(--fw-medium); color: var(--canvas-muted); border-top: 1px solid rgba(255,255,255,0.06); margin-top: 6px; }
 .ct-group:first-of-type { border-top: 0; margin-top: 0; }
 .ct-field { padding: 0 10px 0 8px; margin: 0 0 7px; border-left: 2px solid transparent; }
-.ct-field.ct-current { border-left-color: #f1a874; background: rgba(241,168,116,0.06); border-radius: 0 6px 6px 0; }
+.ct-field.ct-current { border-left-color: var(--canvas-selection); background: var(--selection-tint); border-radius: 0 6px 6px 0; }
 .ct-img { display: flex; gap: 8px; align-items: flex-start; }
 .ct-thumbwrap { position: relative; width: 56px; height: 42px; flex: none; margin-top: 2px; border-radius: 6px; overflow: hidden; }
 .ct-thumb { display: block; width: 56px; height: 42px; object-fit: scale-down; border-radius: 6px; /* fits big images down, never blows a small icon up */ background: var(--bg-3); border: 1px solid var(--border); box-sizing: border-box; }
@@ -2498,8 +2502,8 @@ body.dock-drop-l::after { content: ''; position: fixed; top: var(--bars-h, 84px)
    won't place a caret in a text field that inherits it. */
 .tool-panel input, .tool-panel textarea, .panel-dock input, .panel-dock textarea { user-select: text; -webkit-user-select: text; }
 .tp-text { width: 100%; box-sizing: border-box; field-sizing: content; min-height: 28px; max-height: 76px; resize: none; overflow-y: auto;
-  background: oklch(1 0 0 / 0.055); border: 0; border-radius: 3px; padding: 6px 7px; font-family: inherit;
-  font-size: var(--fs-xs); line-height: 1.45; color: var(--canvas-text); display: block; }
+  background: oklch(1 0 0 / 0.055); border: 0; border-radius: var(--r-sm); padding: 6px 7px; font-family: inherit;
+  font-size: var(--fs-sm); line-height: 1.45; color: var(--canvas-text); display: block; }
 .tp-text:hover { background: oklch(1 0 0 / 0.1); }
 /* Scroll fades: overflowing content dissolves at the clipped edge rather than
    cutting off — text fields, float bodies, the dock scroller, swap lists. */
@@ -2906,7 +2910,7 @@ body.home-active.home-agent.rail-collapsed.is-fullscreen .native-chat-head { pad
 .ax-ok { color: var(--success); font-weight: var(--fw-semibold); }
 .ax-bad { color: rgba(255,140,110,0.95); font-weight: var(--fw-semibold); }
 /* Layers rows */
-.ly-row { display: flex; flex: none; align-items: center; gap: 5px; padding: 3px 10px; cursor: pointer; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; border-left: 2px solid transparent; } /* room for the current marker, the Content field's warm bar */
+.ly-row { display: flex; flex: none; align-items: center; gap: 5px; padding: 3px 10px; cursor: pointer; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; border-left: 2px solid transparent; } /* room for the current marker, the Content field's selection bar */
 /* Deep trees run past the column. The list scrolls sideways on its own (never
    the whole sidebar) and rows size to their content, at least as wide as the
    list, so the hover and selection tints span the scrolled width. */
@@ -2924,13 +2928,13 @@ body.home-active.home-agent.rail-collapsed.is-fullscreen .native-chat-head { pad
 /* A full page is thousands of rows — the list scrolls, never squeezes. */
 .tp-body > .ly-row:first-of-type ~ .ly-row { min-height: 0; }
 .ly-row:hover { background: oklch(1 0 0 / 0.05); }
-.ly-row.current { border-left-color: #f1a874; background: rgba(241,168,116,0.08); } /* the selected layer reads like the selected Content field: warm bar + tint, not the hover shade */
+.ly-row.current { border-left-color: var(--canvas-selection); background: var(--selection-tint); }
 .ly-tag { color: var(--canvas-text); font-family: ui-monospace, monospace; flex: none; }
 .ly-cls { color: rgba(110,168,255,0.85); font-family: ui-monospace, monospace; flex: none; overflow: hidden; text-overflow: ellipsis; max-width: 280px; } /* a cap in px, not a share of a row that now sizes to content */
 .ly-text { color: rgba(232,232,234,0.4); overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 240px; }
 .panel-dock .ly-row:hover { background: var(--bg-hover); }
-.panel-dock .ly-row.current { background: rgba(241,168,116,0.08); }
-.panel-dock .ly-row.current:hover { background: rgba(241,168,116,0.12); }
+.panel-dock .ly-row.current { background: var(--selection-tint); }
+.panel-dock .ly-row.current:hover { background: color-mix(in srgb, var(--canvas-selection) 18%, transparent); }
 .ly-row.current .ly-tag { color: var(--text); }
 .panel-dock .ly-tag { color: var(--text); }
 .panel-dock .ly-cls { color: var(--accent); }
@@ -2980,7 +2984,7 @@ body.home-active .panel-dock, body.focus-mode .panel-dock, body.context-mode .pa
 .pd-fixed-resize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: row-resize; z-index: 3; }
 .pd-fixed-resize:hover { background: var(--bg-hover); }
 /* The left sidebar's top slot: the same strip, above the agent window. */
-.pd-fixed.left { background: #161312; border-bottom: 1px solid var(--border); }
+.pd-fixed.left { background: var(--bg-2); border-bottom: 1px solid var(--border); }
 .pd-fixed.left .pd-head .tp-title { color: var(--canvas-muted); }
 body.home-active .pd-fixed.left { display: none; } /* Home shows the agent alone */
 .pd-sections > .pd-sec:first-child > .pd-head { box-sizing: content-box; padding-top: 6px; } /* the breathing room lives INSIDE the first head, so it sits at the same spot at rest and when stuck (a section margin made it jump 6px on the first scroll) */
@@ -3881,3 +3885,14 @@ body.rail-collapsed:not(.home-active).sb-left-hidden.is-fullscreen #canvasHeader
 #projectsRail .rail-section-toggle:disabled { cursor: default; color: var(--muted); }
 
 .rail-projects-empty { padding: 8px; color: var(--faint); font-size: var(--fs-sm); line-height: 1.6; }
+
+#canvasHeader #inspectorToggle { flex: none; order: 10; width: 28px; height: 28px; }
+#inspectorToggle .ic { transform: scaleX(-1); }
+#inspectorToggle[aria-expanded="true"] { color: var(--text); }
+@container (max-width: 510px) {
+  body:not(.layout-legacy) #canvasHeader .bn-url { min-width: 0; }
+  #canvasHeader #deviceSwitch { display: none; }
+}
+@container (max-width: 400px) {
+  body:not(.layout-legacy) #canvasHeader .bn-tools { display: none; }
+}

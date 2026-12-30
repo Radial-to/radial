@@ -33,7 +33,7 @@ import * as agentSleep from '../main/agentSleep';
 import type { CoreHost, CoreOptions } from './host';
 import { bindHost, desktopOptions, options, platform } from './host';
 import { activitySnapshot, checkDevMemory, checkExternalServers, checkIdle, configSet, getSiteUrl, isOpen, listPages, markUsed, moveProject, openProjects, openRepo, previewNow, pullVercelComments, pullVercelCommentsOnFocus, reapAllOrphans, refreshProject, restartDevServer, runLaunchCheck, setActive, setHiddenPages, setPageGroups, stopAll, stopSession, suspendSession, vcStatus, wake } from './sessions';
-import { autoCommitEnabled, doRedo, doUndo, jumpTo, jumpToLatest, notifyMomentCreated, revertHere } from './history';
+import { autoCommitEnabled, doRedo, doUndo, jumpTo, jumpToLatest, notifyMomentCreated, recordEdit, revertHere } from './history';
 import { discardSleptRecord, homeCwd, homeInfo, initTerminalDaemon, mergeDaemonReaps, parkIdleAgents, reapExpiredAgents, setKeepAwake, startTerminal, syncKeepAwake } from './agents';
 import { sessionAsking } from './questions';
 import { applyStyleEdit, applyTextEdit, insertElement, metaAddTag, metaSetTagValue, moveElement, removeElement, swapImageFile, tokensSet, unwrapElement, wrapElement } from './edits';
@@ -67,7 +67,7 @@ export function createCore(host: CoreHost, opts: Partial<CoreOptions> = {}) {
     // Hosting (hosting.ts).
     vercelLinkState, vercelProjectInfo, vercelStatus, vercelConnect, vercelDeployStaging,
     // Edit history and moments (history.ts).
-    doUndo, doRedo, jumpTo, jumpToLatest, revertHere, autoCommitEnabled, notifyMomentCreated,
+    recordEdit, doUndo, doRedo, jumpTo, jumpToLatest, revertHere, autoCommitEnabled, notifyMomentCreated,
     // Agent terminals (agents.ts), and whether one's CLI asks a question of its own (questions.ts).
     homeCwd, homeInfo, startTerminal, discardSleptRecord, setKeepAwake, sessionAsking,
     // The window's edits (edits.ts).

@@ -39,7 +39,7 @@ const until = async <T,>(label: string, ms: number, check: () => Promise<T>): Pr
   }
 };
 
-test('quick input sends element context to the chosen native conversation and preserves blocked drafts', { timeout: 60000 }, async () => {
+test('quick edits queue with their own page context while a chat waits for approval', { timeout: 60000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-quick-chat-'));
   const repo = path.join(root, 'site'); fs.mkdirSync(repo);
   fs.writeFileSync(path.join(repo, 'index.html'), '<html><body><h1 id="hero">Marketing site</h1></body></html>');
@@ -76,19 +76,93 @@ test('quick input sends element context to the chosen native conversation and pr
       assert.equal(await page.locator('#nativeChatInput').inputValue(), 'Keep this separate unsent draft');
       assert.equal(await page.evaluate(async dir => (await window.radial.nativeChatList(dir)).length, repo), 2, 'no extra conversation created');
       assert.equal(await page.evaluate(() => (activeTab()!.terminals || []).filter(t => !t._exited).length), 0, 'no unrelated terminal launched');
-      const retry = await choose(pinned); await retry.fill('Keep this blocked request');
-      await retry.press('Enter'); await page.waitForFunction(() => !quickEditSending);
-      assert.equal(await retry.inputValue(), 'Keep this blocked request');
-      assert.match(await page.evaluate(() => quickEdit!.sels[0].selector), /#hero$/);
-      await page.locator('#nativeChatApproval [data-decision="accept"]').click();
+      const accept = page.locator('#nativeChatApproval [data-decision="accept"]');
+      await accept.waitFor();
+      const followUp = await choose(pinned);
+      const request = 'Keep this on one line on mobile';
+      await followUp.fill(request);
+      await page.evaluate(image => { quickEdit!.images = [{ abs: image }]; }, image);
+      await followUp.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true });
+      assert.equal(await page.evaluate(() => quickEditSending), false, 'IME confirmation is not a submission');
+      await followUp.press('Enter');
+      await page.waitForFunction(() => !quickEdit && !quickEditSending);
+      const row = page.locator('[data-queue-id]');
+      await row.waitFor();
+      assert.equal((await row.innerText()).trim(), request);
+      const waiting = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+      assert.equal(waiting.state, 'approval');
+      assert.equal(waiting.queue?.length, 1);
+      assert.equal(waiting.messages.filter(m => m.role === 'user').length, pinned ? 3 : 1);
+      assert.match(waiting.queue![0].text, /#hero/);
+      assert.ok(waiting.queue![0].text.includes(image));
+      assert.equal(await page.locator('#nativeChatInput').inputValue(), 'Keep this separate unsent draft');
+      if (!pinned) {
+        // A full queue must leave the next selection available to retry.
+        const extra = await page.evaluate(async id => {
+          let session = await window.radial.nativeChatGet(id);
+          for (let i = 0; i < 4; i++) session = await window.radial.nativeChatQueue(id, 'Later ' + i);
+          return session.queue!.slice(1).map(item => item.id);
+        }, id);
+        const blocked = await choose(false);
+        await blocked.fill('Keep this request');
+        await blocked.press('Enter');
+        await page.waitForFunction(() => !quickEditSending);
+        assert.equal(await blocked.inputValue(), 'Keep this request');
+        assert.match(await page.evaluate(() => quickEdit!.sels[0].selector), /#hero$/);
+        await blocked.press('Escape');
+        await page.evaluate(async ({ id, extra }) => {
+          for (const item of extra) await window.radial.nativeChatRemoveQueued(id, item);
+        }, { id, extra });
+      }
+      await accept.click();
+      await until('the queued selection to reach the same chat', 10000, () => page.evaluate(async id => {
+        const session = await window.radial.nativeChatGet(id);
+        return session.state === 'approval' && !session.queue?.length && session.messages.filter(m => m.role === 'user').at(-1);
+      }, id).then(message => message && message.sourceText === waiting.queue![0].text));
+      await row.waitFor({ state: 'hidden' });
+      await accept.click();
       await until('the chat to finish its turn', 10000, () => page.evaluate(async id => !['working', 'approval'].includes((await window.radial.nativeChatGet(id)).state), id));
     }
+    const lastMessage = page.locator('.native-chat-message.user').last();
+    assert.deepEqual(await lastMessage.locator('.chat-visual').allTextContents(), ['Marketing site', 'reference.png']);
     const staged = await choose(false); await staged.fill('Stage this visual change');
     await staged.press('Meta+Enter');
-    await page.waitForFunction(() => !quickEdit);
+    // Moving focus can dismiss the floating input before the chat IPC finishes.
+    await page.waitForFunction(() => !quickEdit && document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!.value.includes('Stage this visual change'));
     const draft = await page.locator('#nativeChatInput').inputValue();
-    assert.match(draft, /Keep this separate unsent draft/); assert.match(draft, /Stage this visual change/); assert.match(draft, /#hero/);
-    assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), id)).messages.filter(m => m.role === 'user').length, 2, 'stage does not submit');
+    assert.match(draft, /Keep this separate unsent draft/); assert.match(draft, /Stage this visual change/); assert.doesNotMatch(draft, /#hero|Rendered HTML/);
+    const form = page.locator('#nativeChatForm');
+    await form.getByRole('button', { name: 'Remove Marketing site' }).click();
+    assert.equal(await page.locator('#nativeChatInput').inputValue(), draft);
+    assert.equal(await form.locator('.chat-visual').count(), 0);
+    assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), id)).messages.filter(m => m.role === 'user').length, 4, 'two requests per selection, staging does not submit');
+    const input = page.locator('#nativeChatInput');
+    await input.fill('');
+    await lastMessage.getByRole('button', { name: 'Edit and resend' }).click();
+    assert.equal(await input.inputValue(), 'Keep this on one line on mobile');
+    assert.deepEqual(await form.locator('.chat-visual > span').allTextContents(), ['Marketing site', 'reference.png']);
+    await form.getByRole('button', { name: 'Remove reference.png' }).click();
+    await input.fill('Only change this heading');
+    await input.press('Enter');
+    await page.locator('#nativeChatApproval [data-decision="accept"]').waitFor();
+    const edited = (await page.evaluate(id => window.radial.nativeChatGet(id), id)).messages.filter(m => m.role === 'user').at(-1)!;
+    assert.equal(edited.text, 'Only change this heading');
+    assert.match(edited.sourceText!, /#hero/);
+    assert.ok(!edited.sourceText!.includes(image));
+    assert.equal(await form.locator('.chat-visual').count(), 0);
+    const queued = await choose(false);
+    await queued.fill('Change the line height');
+    await queued.press('Enter');
+    await page.locator('[data-queue-id]').press('Enter');
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!.value === 'Change the line height');
+    assert.equal(await form.locator('.chat-visual > span').textContent(), 'Marketing site');
+    await input.fill('Use a shorter line height');
+    await input.press('Enter');
+    await page.locator('[data-queue-id]').waitFor();
+    const next = (await page.evaluate(id => window.radial.nativeChatGet(id), id)).queue![0];
+    assert.equal(next.displayText, 'Use a shorter line height');
+    assert.match(next.text, /#hero/);
+    assert.equal(next.visuals?.[0].label, 'Marketing site');
     assert.deepEqual(errors, []);
   } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

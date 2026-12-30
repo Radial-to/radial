@@ -266,6 +266,7 @@ interface QueuedRowProps {
   onEdit: (item: QueuedMessage) => void;
   onRemove: (item: QueuedMessage) => void;
   onMove: (item: QueuedMessage, dir: -1 | 1) => void;
+  contextLabel?: string;
   attachmentCount?: number;
   onDragStart?: () => void;
   onDragEnd?: () => void;
@@ -281,6 +282,7 @@ function QueuedRow({
   onRemove,
   onMove,
   attachmentCount,
+  contextLabel,
   onDragStart,
   onDragEnd,
 }: QueuedRowProps) {
@@ -288,6 +290,7 @@ function QueuedRow({
   const EditIcon = useIcon("pencil");
   const ImageIcon = useIcon("image");
   const compactStep = useSize().variant === "compact";
+  const ContextIcon = useIcon("square-library");
   const fileCount = attachmentCount ?? item.files.length;
   const label =
     item.text || `${fileCount} attachment${fileCount === 1 ? "" : "s"}`;
@@ -340,6 +343,11 @@ function QueuedRow({
       )}
       style={{ fontVariationSettings: fontWeights.normal }}
     >
+      {contextLabel && (
+        <span className="shrink-0 text-muted-foreground" title={contextLabel} role="img" aria-label={contextLabel}>
+          <ContextIcon size={14} />
+        </span>
+      )}
       {fileCount > 0 && (
         <span className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
           <ImageIcon size={13} />

@@ -42,6 +42,7 @@
 .ui-library .ui-static.tool-panel::after { display: none; }
 .ui-library .ui-static.publish-menu { width: 320px; }
 .ui-canvas { background: var(--canvas-surface); color: var(--canvas-text); padding: 20px; border-radius: var(--r-lg); display: flex; gap: 10px; }
+.ui-picker-example { position: static; width: min(100%, 320px); }
 .ui-composer { width: min(100%, 400px); }
 .ui-preview .settings-pattern { width: 100%; }
 .ui-preview .settings-pattern .set-section { margin: 0; }

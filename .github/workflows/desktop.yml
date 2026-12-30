@@ -1,0 +1,118 @@
+name: Desktop
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/desktop.yml'
+      - 'bin/**'
+      - 'build/**'
+      - 'package*.json'
+      - '.nvmrc'
+      - 'scripts/**'
+      - 'src/**'
+      - 'test/**'
+      - 'tsconfig*.json'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        id: install
+      - name: Test local chat under Xvfb
+        if: runner.os == 'Linux'
+        run: npm run test:chat
+      - name: Package and open a temporary site on Linux
+        if: runner.os == 'Linux'
+        run: |
+          npm run pack:linux
+          xvfb-run -a node scripts/smoke.mts
+      - name: Exercise a packaged Node project and terminal
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: |
+          RADIAL_E2E_FOREGROUND=1 RADIAL_APP_PATH="$PWD/dist/linux-unpacked/radial-desktop" xvfb-run -a node --test --test-concurrency=1 test/desktopPlatform.e2e.mts test/projectSwitchInstant.e2e.mts
+          tar -C dist/linux-unpacked -czf dist/radial-linux-x64.tar.gz .
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: radial-linux-x64
+          path: dist/radial-linux-x64.tar.gz
+          retention-days: 7
+      - name: Verify Mac update and release contracts with fixtures
+        if: runner.os == 'macOS'
+        run: node --import tsx --test --test-concurrency=1 test/releaseCheck.test.ts test/updateCheck.test.ts test/updater.test.ts
+      - name: Test local chat on Apple silicon
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          # The hosted VM has its own display for keyboard and focus tests.
+          RADIAL_E2E_FOREGROUND=1 npm run test:chat
+      - name: Build the unsigned app
+        id: pack
+        if: "!cancelled() && runner.os == 'macOS' && steps.install.outcome == 'success'"
+        run: npm run pack -- --publish never
+      - name: Open the packaged app and exercise a temporary site
+        if: "!cancelled() && steps.pack.outcome == 'success'"
+        run: node scripts/smoke.mts
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run pack:windows
+      - name: Check a packaged site and the bundled CLI
+        run: |
+          & '.\dist\win-unpacked\resources\bin\radial.cmd' --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/smoke.mts
+      - name: Exercise a packaged Node project and terminal
+        timeout-minutes: 3
+        run: |
+          $env:RADIAL_E2E_FOREGROUND = '1'
+          $env:RADIAL_APP_PATH = (Resolve-Path 'dist/win-unpacked/Radial.exe').Path
+          node --test test/desktopPlatform.e2e.mts
+      - name: Check packaged chat
+        timeout-minutes: 3
+        run: |
+          $env:RADIAL_E2E_FOREGROUND = '1'
+          $env:RADIAL_APP_PATH = (Resolve-Path 'dist/win-unpacked/Radial.exe').Path
+          node --test --test-concurrency=1 test/chatReading.e2e.mts test/desktopWorkspace.e2e.mts test/projectNavigation.e2e.mts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radial-windows-x64
+          path: dist/win-unpacked/
+          include-hidden-files: true
+          retention-days: 7

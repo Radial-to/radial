@@ -1,7 +1,10 @@
 name: Idea
-description: Suggest something Radial for Mac could do, or do better.
+description: Discuss an idea for Radial Desktop before starting a pull request.
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: Thanks for sharing your idea. If you want to build it, please wait until a maintainer agrees on the scope here.
   - type: textarea
     id: goal
     attributes:

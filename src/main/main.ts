@@ -41,7 +41,8 @@ import type { FolderDeps } from './dialogFolders';
 // project state, and the safeStorage keychain scope. So `electron .` runs as
 // "Radial Dev" with its own userData; only a packaged build is "Radial".
 // RADIAL_USERDATA points either flavor at a throwaway dir (smoke tests, e2e).
-const APP_FLAVOR = app.isPackaged ? 'Radial' : process.env.RADIAL_CHAT_EXPERIMENT === '1' ? 'Radial Chat Lab' : 'Radial Dev';
+// The Linux headless service already owns ~/.config/Radial and its sockets.
+const APP_FLAVOR = app.isPackaged ? (process.platform === 'darwin' ? 'Radial' : 'Radial Desktop') : process.env.RADIAL_CHAT_EXPERIMENT === '1' ? 'Radial Chat Lab' : 'Radial Dev';
 app.setName(APP_FLAVOR); // menu bar, About/Hide/Quit labels (esp. in dev)
 app.setPath('userData', process.env.RADIAL_USERDATA || path.join(app.getPath('appData'), APP_FLAVOR)); // the core opens its per-project data store there (createCore)
 // The desktop e2e suites' background mode (e2eBackground.ts): nothing on screen,
@@ -179,7 +180,7 @@ const core = createCore({
     get home() { return app.getPath('home'); },
     get osVersion() { return process.getSystemVersion(); }, // macOS's own version ("27.0.0"), never os.release()'s Darwin
     get electronVersion() { return process.versions.electron; },
-    get cliBin() { return app.isPackaged ? path.join(process.resourcesPath, 'bin', 'radial') : path.join(app.getAppPath(), 'bin', 'radial'); },
+    get cliBin() { return app.isPackaged ? path.join(process.resourcesPath, 'bin', process.platform === 'win32' ? 'radial.cmd' : 'radial') : path.join(app.getAppPath(), 'bin', 'radial'); },
     keepAwake(want: boolean) {
       if (want && awakeBlockerId == null) { try { awakeBlockerId = powerSaveBlocker.start('prevent-app-suspension'); } catch { awakeBlockerId = null; } }
       else if (!want && awakeBlockerId != null) { try { powerSaveBlocker.stop(awakeBlockerId); } catch {} awakeBlockerId = null; }
@@ -372,20 +373,33 @@ ipcMain.handle('nativeChat:setClaudeDefault', (_event, mode: ClaudePermissionMod
 ipcMain.handle('nativeChat:list', (_event, dir?: string | null, includeClosed?: boolean): ChatSummary[] => chatExperiment().list(dir, includeClosed === true));
 ipcMain.handle('nativeChat:models', (_event, dir: string, engine?: ChatEngine): Promise<ChatModel[]> => chatExperiment().models(dir, engine));
 ipcMain.handle('nativeChat:configure', (_event, id: string, model: string, effort?: string | null): Promise<ChatSession> => chatExperiment().configure(id, model, effort));
+ipcMain.handle('nativeChat:undoEdit', (_event, id: string, toolId: string, file: string) => {
+  const chat = chatExperiment().get(id);
+  if (chat.home || chat.archived || !core.isOpen(chat.repoDir) || !['idle', 'error'].includes(chat.state)) throw new Error('Open the project and wait for the chat to finish.');
+  const edits = chat.messages.filter(m => m.id === toolId && m.role === 'tool');
+  if (edits.length !== 1) throw new Error('This change could not be identified.');
+  const { undoChatEdit } = require('./chat/review') as typeof import('./chat/review');
+  core.recordEdit(chat.repoDir, undoChatEdit(chat.repoDir, edits[0], file));
+  return { ok: true };
+});
 ipcMain.handle('nativeChat:get', (_event, id: string): ChatSession => chatExperiment().get(id));
 ipcMain.handle('nativeChat:create', (_event, dir: string, home?: boolean, engine?: ChatEngine): ChatSession => chatExperiment().create(dir, !!home, engine));
-ipcMain.handle('nativeChat:send', (_event, id: string, text: string, displayText?: string, attachments?: Parameters<RadialApi['nativeChatSend']>[3]): Promise<ChatSession> => chatExperiment().send(id, text, displayText, attachments));
+ipcMain.handle('nativeChat:send', (_event, ...args: Parameters<RadialApi['nativeChatSend']>): Promise<ChatSession> => {
+  const [id, text, displayText, attachments, delivery, visuals] = args;
+  // Only main can dispatch a queued item through a terminal handoff.
+  const mode = delivery === 'composer' || delivery === 'queueIfBusy' ? delivery : 'direct';
+  return chatExperiment().send(id, text, displayText, attachments, mode, visuals);
+});
 ipcMain.handle('nativeChat:update', (_event, id: string, patch: ChatUpdate): ChatSession | Promise<ChatSession> => chatExperiment().update(id, patch));
 ipcMain.on('nativeChat:savePreview', (_event, id: string, preview: PreviewView, previewSelectedAt: number) => { try { chatExperiment().update(id, { preview, previewSelectedAt }); } catch {} });
 ipcMain.handle('nativeChat:archive', (_event, id: string): Promise<ChatSession> => chatExperiment().archive(id));
 ipcMain.handle('nativeChat:discard', (_event, id: string): Promise<boolean> => chatExperiment().discard(id));
 ipcMain.handle('nativeChat:stop', (_event, id: string): Promise<ChatSession> => chatExperiment().stop(id));
-ipcMain.handle('nativeChat:queue', (_event, id: string, text: string, displayText?: string, attachments?: Parameters<RadialApi['nativeChatQueue']>[3]): ChatSession => chatExperiment().enqueue(id, text, displayText, attachments));
+ipcMain.handle('nativeChat:queue', (_event, ...args: Parameters<RadialApi['nativeChatQueue']>): ChatSession => chatExperiment().enqueue(...args));
 ipcMain.handle('nativeChat:removeQueued', (_event, id: string, messageId: string): ChatSession => chatExperiment().removeQueued(id, messageId));
 ipcMain.handle('nativeChat:reorderQueue', (_event, id: string, messageIds: string[]): ChatSession => chatExperiment().reorderQueue(id, messageIds));
 ipcMain.handle('nativeChat:resumeQueue', (_event, id: string): ChatSession => chatExperiment().resumeQueue(id));
 ipcMain.handle('nativeChat:respond', (_event, id: string, response: ChatResponse): ChatSession => chatExperiment().respond(id, response));
-app.on('before-quit', () => { nativeChat?.close(); syncNativeChatAwake(); });
 ipcMain.handle('workspace:activity', async (): Promise<WorkspaceActivity> => {
   const terminals = await terminal.list(null);
   const agents = terminals.filter(agent => !agent.meta?.nativeChatId || !nativeChat?.live.has(agent.meta.nativeChatId));
@@ -403,7 +417,7 @@ ipcMain.handle('project:resolveTarget', async (_e, text: string): Promise<Resolv
 // few seconds so a slow disk can't tax boot; failure only costs the shortcut,
 // `open -a Radial <folder>` still works without it.
 function installCliShim(): void {
-  if (!app.isPackaged || process.env.RADIAL_USERDATA) return; // dev / e2e / smoke
+  if (process.platform !== 'darwin' || !app.isPackaged || process.env.RADIAL_USERDATA) return; // portable builds leave PATH alone
   setTimeout(() => {
     try {
       const r = cliInstall.ensureInstalled(cliInstall.shimPath(process.resourcesPath));
@@ -774,7 +788,7 @@ function createWindow(): void {
     vibrancy: 'sidebar',
     visualEffectState: 'followWindow',
     roundedCorners: true,
-    titleBarStyle: 'hidden',
+    titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
     trafficLightPosition: { x: 11, y: 12 },
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
@@ -1961,9 +1975,36 @@ ipcMain.handle('perf:boot', (): AnswerTo<'perfBoot'> => ({ ...BOOT_PERF.marks })
 app.whenReady().then(() => { perfMark('ready'); core.start(); initUpdater(); installCliShim(); registerProvisionedTools(); recents.markRunning(); buildMenu(); createWindow(); perfMark('window-created'); try { core.migrationPlaybook(); } catch (e) { console.log('[migrate] playbook install failed:', (e as Error).message); } startDevelopmentReload();
   core.startSweeps(); });
 
-app.on('window-all-closed', async () => { await core.stopAll(); recents.markCleanExit(); if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', async () => {
+  if (process.platform !== 'darwin') { app.quit(); return; }
+  await core.stopAll();
+  recents.markCleanExit();
+});
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-app.on('before-quit', async () => {
+// Electron does not wait for async listeners. On Windows and Linux keep
+// the event loop alive while owned dev servers stop, even for File > Quit.
+// A second quit must not start a second teardown. Leave Squirrel on the Mac
+// its native quit sequence.
+let quitting = false, readyToQuit = false;
+app.on('before-quit', event => {
+  if (readyToQuit) return;
+  if (process.platform === 'darwin') { void stopForQuit(); return; }
+  event.preventDefault();
+  if (quitting) return;
+  quitting = true;
+  const finish = () => {
+    if (readyToQuit) return;
+    readyToQuit = true;
+    clearTimeout(timeout);
+    app.quit();
+  };
+  const timeout = setTimeout(finish, 6000);
+  void stopForQuit().then(finish, finish);
+});
+
+async function stopForQuit(): Promise<void> {
+  nativeChat?.close();
+  syncNativeChatAwake();
   // Electron does not await async lifecycle listeners. Persist accepted UI
   // state before the first await; parking agents can outlast process exit.
   try { projectState.flush(); } catch {}
@@ -1979,4 +2020,4 @@ app.on('before-quit', async () => {
   if (terminal.ephemeral()) { try { await terminal.killAll(); } catch {} }
   await core.stopAll();
   recents.markCleanExit();
-});
+}

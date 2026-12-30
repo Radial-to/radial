@@ -2,6 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { isDeepStrictEqual } from 'node:util';
 import * as taskTitle from '../renderer/taskTitle';
 import { spawn } from 'child_process';
 import readline from 'readline';
@@ -17,10 +18,10 @@ import type { InteractiveOptions, InteractiveResults, InteractiveTerminal } from
 import * as permissions from '../shared/chatPermissions';
 import type { ChatEngine, CodexPermissions, CodexSandboxPolicy, PermissionMode } from '../shared/chatPermissions';
 import { ChatResources } from './chat/resources';
-import { childEnv, which } from './env';
+import { childEnv, cliCommand, which } from './env';
 import { cliSocket } from './dataDirs';
 import type { PtyInfo } from './terminal';
-import type { ChatApproval, ChatApprovalMethod, ChatApprovalParams, ChatEvent, ChatFile, ChatMessage, ChatModel, ChatResponse, ChatSession, ChatState, ChatSummary, ChatUpdate, ChatView } from '../shared/radialApi';
+import type { ChatApproval, ChatApprovalMethod, ChatApprovalParams, ChatEvent, ChatFile, ChatMessage, ChatModel, ChatResponse, ChatSession, ChatState, ChatSummary, ChatUpdate, ChatView, ChatVisualMark } from '../shared/radialApi';
 
 // ── Conversation items (Codex app-server's ThreadItem shape), as itemMessage renders them ──
 /** A file a file change touched, and its diff (a ChatMessage's changes). */
@@ -368,13 +369,17 @@ class CodexTransport {
     if (!bin) throw new Error('Install Codex CLI and sign in to start a chat.');
     this.startedAt = Date.now(); this.bin = bin; this.clients = new Set(); this.canTerminalReply = canTerminalReply; this.allowTerminalRequest = allowTerminalRequest; this.terminalParams = terminalParams;
     this.pending = new Map(); this.seq = 0; this.stderr = '';
-    if (shared) {
+    // Codex's unix:// needs a socket file. Node serves a named pipe on Windows, so
+    // there a chat talks to the CLI over stdio alone, with no terminal view.
+    const socket = shared && process.platform !== 'win32';
+    if (socket) {
       this.socketDir = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-codex-'));
       fs.chmodSync(this.socketDir, 0o700);
       this.socketPath = path.join(this.socketDir, 'control.sock');
       this.endpoint = 'unix://' + this.socketPath;
     }
-    this.child = spawn(bin, ['app-server', '--stdio'], { cwd, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const run = cliCommand(bin, ['app-server', '--stdio']);
+    this.child = spawn(run.bin, run.args, { cwd, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.child.stderr.on('data', (chunk: Buffer) => { this.stderr = (this.stderr + chunk).slice(-3000); });
     const receive = (line: string) => {
       let message: CodexLine; try { message = JSON.parse(line); } catch { return; }
@@ -389,7 +394,7 @@ class CodexTransport {
       }
     };
     this.lines = readline.createInterface({ input: this.child.stdout }); this.lines.on('line', receive);
-    if (shared) this.ready = this.openTerminalSocket();
+    if (socket) this.ready = this.openTerminalSocket();
     const fail = (error: Error) => {
       for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
       this.pending.clear();
@@ -796,13 +801,19 @@ class NativeChat {
     })();
     try { await transport.connected; return transport; } catch (error) { transport.close(); this.live.delete(s.id); throw error; }
   }
-  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], fromQueue = false): Promise<ChatSession> {
+  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession> {
     await this.restoring;
     const s = this.get(id);
     if (s.archived) throw new Error('Reopen this conversation before sending.');
-    if ((!fromQueue && s.viewMode === 'terminal') || this.handoffs.has(id)) throw new Error('Switch this conversation to Chat before sending.');
+    if ((delivery !== 'fromQueue' && s.viewMode === 'terminal') || this.handoffs.has(id)) throw new Error('Switch this conversation to Chat before sending.');
     if (s.nativeTerminal && s.terminalHasInput) throw new Error('Your unsent Terminal draft is still there. Finish or clear it in Terminal before sending this message.');
-    if (this.stopping.has(id) || this.starting.has(id) || s.state === 'working' || s.state === 'approval') throw new Error('Wait for this turn or stop it before sending another message.');
+    // Decide here, after restore and in the same turn that claims the session.
+    // A renderer snapshot can miss a new turn or jump ahead of a scheduled follow-up.
+    const busy = this.starting.has(id) || s.state === 'working' || s.state === 'approval';
+    if ((delivery === 'composer' || delivery === 'queueIfBusy') && !this.stopping.has(id) && (busy || (s.queue?.length && !s.queuePaused && s.state === 'idle'))) {
+      return this.enqueue(id, text, displayText, attachments, visuals);
+    }
+    if (this.stopping.has(id) || busy) throw new Error('Wait for this turn or stop it before sending another message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
     if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
     const files = attachments.map(item => { const file = this.resources.describe(s, item.path); if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.'); return file; });
@@ -811,29 +822,45 @@ class NativeChat {
     s.recovery = ''; s.unsupportedRequest = null;
     const token = Symbol(); this.starting.set(id, token);
     s.pendingUserId = randomUUID();
-    s.messages.push({ id: s.pendingUserId, role: 'user', text: typeof displayText === 'string' ? displayText : text, sourceText: text, attachments: files });
+    s.messages.push({ id: s.pendingUserId, role: 'user', text: typeof displayText === 'string' ? displayText : text, sourceText: text, attachments: files, ...(visuals?.length ? { visuals } : {}) });
     this.nameFromMessage(s, displayText);
     s.lastSubmittedAt = Date.now(); s.state = 'working'; s.error = ''; this.changed(s);
+    // The local transcript owns this message now. Let the person type or queue
+    // the next one during CLI startup. Callers awaiting delivery still wait.
+    const started = this.startChatTurn(s, token, input);
+    if (delivery !== 'composer') await started;
+    return s;
+  }
+  private async startChatTurn(s: ChatSession, token: symbol, input: NativeChatInput[]): Promise<void> {
+    const id = s.id;
     try {
       await this.applyPendingSettings(s);
       const transport = await this.connect(s);
-      if (this.starting.get(id) !== token) return s; // Stop while connecting.
+      if (this.starting.get(id) !== token) return; // Stop while connecting.
       s.state = 'working';
       const policy = s.engine === 'codex' && this.codexPermissions(s, transport);
       const result = await transport.request('turn/start', { threadId: s.threadId, input, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandboxPolicy: policy.sandboxPolicy } : {}), ...(s.model ? { model: s.model, effort: s.effort } : {}) });
-      s.turnId = result.turn.id; this.changed(s);
-    } catch (error) { if (this.starting.get(id) === token) { s.state = 'error'; s.error = (error as Error).message; this.changed(s); } }
-    finally { if (this.starting.get(id) === token) this.starting.delete(id); }
-    return s;
+      if (this.starting.get(id) === token && s.state === 'working') { s.turnId = result.turn.id; this.changed(s); }
+    } catch (error) { if (this.starting.get(id) === token) { s.state = 'error'; s.error = (error as Error).message; s.queuePaused = true; this.changed(s); } }
+    finally {
+      if (this.starting.get(id) === token) {
+        this.starting.delete(id);
+        // A fast CLI may finish before the turn/start response.
+        if (s.state === 'idle' && s.queue?.length) this.scheduleQueue(s);
+      }
+    }
   }
-  enqueue(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = []): ChatSession {
+  enqueue(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], visuals?: ChatVisualMark[]): ChatSession {
     const s = this.get(id);
     if (s.archived || s.viewMode === 'terminal' || this.handoffs.has(id)) throw new Error('Switch to Chat before queuing a message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
     if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
     const files = attachments.map(item => { const file = this.resources.describe(s, item.path); if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.'); return file; });
     if ((s.queue || []).length >= 5) throw new Error('You can queue up to 5 messages.');
-    s.queue ||= []; s.queue.push({ id: randomUUID(), text, displayText, attachments: files }); s.queuePaused = false; this.changed(s);
+    s.queue ||= [];
+    // Adding a follow-up must never release earlier work paused by Stop or recovery.
+    if (!s.queue.length) s.queuePaused = false;
+    s.queue.push({ id: randomUUID(), text, displayText, attachments: files, ...(visuals?.length ? { visuals } : {}) }); this.changed(s);
     if (s.state === 'idle') this.scheduleQueue(s);
     return s;
   }
@@ -858,12 +885,20 @@ class NativeChat {
       this.queueTimers.delete(s.id);
       if (this.closing || s.queuePaused || !s.queue?.length || s.state !== 'idle' || s.error || s.archived || (s.nativeTerminal && s.terminalHasInput) || this.handoffs.has(s.id) || this.starting.has(s.id) || this.stopping.has(s.id)) return;
       const next = s.queue.shift()!; this.changed(s); // the queue isn't empty: checked above
-      try { await this.send(s.id, next.text, next.displayText, next.attachments, true); if ((s.state as ChatState) === 'error') { /* send changed it: TypeScript still has it 'idle' from the check above */ s.queuePaused = true; this.changed(s); } }
+      try { await this.send(s.id, next.text, next.displayText, next.attachments, 'fromQueue', next.visuals); if ((s.state as ChatState) === 'error') { /* send changed it: TypeScript still has it 'idle' from the check above */ s.queuePaused = true; this.changed(s); } }
       catch (error) { s.queue.unshift(next); s.queuePaused = true; s.error = (error as Error).message; this.changed(s); }
     }, 100));
   }
   async hydrate(s: ChatSession, transport: Pick<NativeChatTransport, 'request' | 'nativeTerminal'>): Promise<void> {
-    const before = new Map(s.messages.map(message => [message.id, JSON.stringify(message)]));
+    // Snapshot mutable fields while sharing immutable strings. Serializing
+    // every command's output and diff twice can stall the main process.
+    const before = new Map(s.messages.map(message => {
+      const copy = { ...message };
+      if (message.changes) copy.changes = message.changes.map(change => ({ ...change }));
+      if (message.attachments) copy.attachments = message.attachments.map(file => ({ ...file }));
+      if (message.visuals) copy.visuals = message.visuals.map(mark => ({ ...mark }));
+      return [message.id, copy] as const;
+    }));
     const items: NativeChatItemEntry[] = [], cursors = new Set<string | null | undefined>(); let cursor: string | null | undefined = null;
     do {
       let page: NativeChatHistoryPage;
@@ -898,10 +933,10 @@ class NativeChat {
         // Older Radial chats predate canonical item IDs. Preserve their clean
         // display prompt while the CLI retains the full visual-context input.
         if (!previous && candidate && (candidate.sourceText === message.text || message.text.includes(candidate.text))) previous = candidate;
-        if (previous) { message.cliId = message.id; message.id = previous.id; message.text = previous.text; message.sourceText = previous.sourceText; message.attachments = previous.attachments; }
+        if (previous) { message.cliId = message.id; message.id = previous.id; message.text = previous.text; message.sourceText = previous.sourceText; if (previous.visuals?.length) message.visuals = previous.visuals; message.attachments = previous.attachments; }
       }
       const latest = old.get(message.cliId || message.id);
-      messages.push(latest && before.get(latest.id) !== JSON.stringify(latest) ? latest : message);
+      messages.push(latest && !isDeepStrictEqual(before.get(latest.id), latest) ? latest : message);
     }
     // A locally submitted prompt may be waiting for turn/start persistence.
     const pending = s.messages.find(message => message.id === s.pendingUserId);
@@ -944,6 +979,7 @@ class NativeChat {
   async changeView(s: ChatSession, view: ChatView, cols: number, rows: number): Promise<ChatSession> {
     if (s.archived) throw new Error('This conversation is closed.');
     if (s.engine !== 'codex') return this.changeProviderView(s, view);
+    if (view === 'terminal' && process.platform === 'win32') throw new Error('Codex chats have no terminal view on Windows yet. Continue in Chat, or open a new Codex terminal.');
     if (view === 'chat' && s.awaitingTerminalThread) throw new Error('Finish opening the terminal before switching back to Chat.');
     if (view === 'terminal' && !s.threadId) s.awaitingTerminalThread = true;
     const transport = await this.connect(s, view === 'terminal' && !s.threadId);
@@ -1040,7 +1076,7 @@ class NativeChat {
       if (message.role === 'user' && !existing) { s.lastSubmittedAt = Date.now(); this.nameFromMessage(s, message.text); }
       if (existing && message.role !== 'user') { Object.assign(existing, message); this.touch(s, existing); } else if (!existing) s.messages.push(message);
     } else if (method === 'turn/started') { s.turnId = params.turn!.id; s.state = 'working'; } // turn events carry their turn
-    else if (method === 'turn/completed') { if (s.turnId && params.turn!.id && params.turn!.id !== s.turnId) return; s.state = params.turn!.status === 'failed' || s.error ? 'error' : 'idle'; s.error = params.turn!.error?.message || s.error || ''; if (params.turn!.status === 'interrupted' || s.error) s.queuePaused = true; s.approval = null; s.approvals = []; s.turnId = null; s.pendingUserId = null;
+    else if (method === 'turn/completed') { if (s.turnId && params.turn!.id && params.turn!.id !== s.turnId) return; s.error = params.turn!.error?.message || s.error || ''; s.state = params.turn!.status === 'failed' || s.error ? 'error' : 'idle'; if (params.turn!.status === 'interrupted' || s.state === 'error') s.queuePaused = true; s.approval = null; s.approvals = []; s.turnId = null; s.pendingUserId = null;
       this.idleTimers ||= new Map();
       if (!s.keepAwake && !s.terminalId) this.idleTimers.set(s.id, setTimeout(() => { this.live.get(s.id)?.close(); this.live.delete(s.id); this.idleTimers!.delete(s.id); }, 60000)); // made just above, never unset
     }

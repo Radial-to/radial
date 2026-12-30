@@ -107,18 +107,19 @@ function injectStyles(): void {
     .radial-img-hover { outline: 2px solid #a855f7 !important; outline-offset: 0 !important; cursor: pointer !important; }
     .radial-editing { outline: 2px solid #22c55e !important; outline-offset: 0 !important; }
     .radial-select-hover { cursor: crosshair !important; } /* outline drawn by the floating #__radial_select_hl box */
-    /* Selected: a real frame, not a hairline — selection has to stay legible
+    /* Keep the isolated outline in sync with --canvas-selection in styles.css.
+       Selected: a real frame, not a hairline — selection has to stay legible
        while the parent button re-targets it (offset separates it from the
        element's own borders; outline only, so site box-shadows are untouched). */
-    .radial-selected { outline: 2px solid #f59e0b !important; outline-offset: 1px !important; }
+    .radial-selected { outline: 2px solid #6b97ff !important; outline-offset: 1px !important; }
     /* Layer-row hover: a thinner preview line so you can see WHICH element a
        layer is before committing to select it — distinct from the 2px select. */
-    .radial-layer-hover { outline: 1px solid #f59e0b !important; outline-offset: 1px !important; }
+    .radial-layer-hover { outline: 1px solid #6b97ff !important; outline-offset: 1px !important; }
     .radial-selected.radial-selected-inset { outline-offset: -3px !important; }
     /* Live select-hover highlight: one floating box that transitions its bounds, so
        the outline grows/shrinks snappily as the pointer moves between elements. */
     #__radial_select_hl { position: fixed; pointer-events: none; z-index: 2147483644;
-      outline: 1.5px solid #f59e0b; outline-offset: 0; opacity: 0;
+      outline: 1.5px solid #6b97ff; outline-offset: 0; opacity: 0;
       transition: left .06s cubic-bezier(.22,1,.36,1), top .06s cubic-bezier(.22,1,.36,1),
         width .06s cubic-bezier(.22,1,.36,1), height .06s cubic-bezier(.22,1,.36,1), opacity .1s ease-out; }
     @media (prefers-reduced-motion: reduce) { #__radial_select_hl { transition: opacity .1s ease-out; } }

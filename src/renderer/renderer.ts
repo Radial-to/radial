@@ -129,7 +129,7 @@ function startSpinLoader(spinEl: Element | null | undefined, iconEl?: Element | 
 }
 
 // --- theme (light / dark) --------------------------------------------------
-const THEME_BG: { light: string; dark: string; [theme: string]: string | undefined } = { light: '#f2efed', dark: '#0b0a09' };
+const THEME_BG: { light: string; dark: string; [theme: string]: string | undefined } = { light: '#e6e6e6', dark: '#0e0e0e' };
 function currentTheme(): string { try { return localStorage.getItem('radial.theme') || 'dark'; } catch { return 'dark'; } }
 function applyTheme(theme: string): void {
   const light = theme === 'light';
@@ -859,10 +859,6 @@ function renderHomeStarters(): void {
   }
 }
 
-function renderHomeGridFirstRun(cards: HTMLElement): void {
-  cards.innerHTML = `<div class="hg-no-results"><h2>Your projects will live here</h2><p>Choose a template above, or open a website you already have.</p><button class="btn" id="hgFirstOpen">Open project</button></div>`;
-  $('hgFirstOpen')!.onclick = (event) => openNewSiteMenu(event.currentTarget as HTMLElement);
-}
 let homeMenu: OpenMenu | null = null;
 function openHomeMenu(anchor: HTMLElement, items: MenuAction[], last = false): void {
   const same = homeMenu?.anchor === anchor;
@@ -884,7 +880,7 @@ function openHomeMenu(anchor: HTMLElement, items: MenuAction[], last = false): v
     if (restore) anchor.focus();
   };
   const outside = (e: PointerEvent) => { if (!menu.contains(e.target as Node | null) && !anchor.contains(e.target as Node | null)) close(); };
-  const dismiss = () => close();
+  const dismiss = (event: Event) => { if (event.target !== menu) close(); };
   items.forEach((item) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -968,13 +964,19 @@ function renderHomeGrid(): void {
   $('hgWorkspaceChat').hidden = hgFilter !== 'all' || choosingCopy || !!$('hgSearch').value.trim();
   $('hgGithub').hidden = !githubHome || choosingCopy;
   cards.hidden = githubHome || choosingCopy || activityHome;
-  $('hgSort').hidden = githubHome || activityHome;
-  document.querySelector<HTMLElement>('.hg-view')!.hidden = githubHome || activityHome;
+  const firstVisit = !anySites && hgFilter === 'all' && !choosingCopy && !$('hgSearch').value.trim();
+  grid.classList.toggle('hg-start', !anySites);
+  projectNavigation.onboarding(firstVisit);
+  // Lead with templates on the first visit, keeping keyboard order in sync.
+  const starters = $('hgStarters');
+  const next = anySites ? $('hgListHead') : $('hgWorkspaceChat');
+  if (starters.nextElementSibling !== next) grid.insertBefore(starters, next);
+  $('hgSort').hidden = githubHome || activityHome || !anySites;
+  document.querySelector<HTMLElement>('.hg-view')!.hidden = githubHome || activityHome || !anySites;
   $('hgListHead').hidden = !anySites || hgViewMode !== 'list';
   grid.dataset.view = hgViewMode;
   cards.classList.toggle('hg-first-run', !anySites);
-  // @ts-expect-error -- textContent takes the count and writes it as text
-  $('hgCount').textContent = items.length;
+  $('hgCount').textContent = String(items.length);
   document.querySelectorAll<HTMLButtonElement>('[data-hg-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.hgFilter === hgFilter)));
   document.querySelectorAll<HTMLButtonElement>('[data-hg-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.hgView === hgViewMode)));
   if (!showGrid) return;
@@ -987,7 +989,12 @@ function renderHomeGrid(): void {
     if (githubHome && !choosingCopy) window.RadialProjectLibrary.renderGithub($('hgGithub'), $('hgSearch').value.trim());
     return;
   }
-  if (!anySites) { $('hgSummary').textContent = ''; renderHomeGridFirstRun(cards); return; }
+  if (firstVisit) {
+    $('hgSummary').textContent = '';
+    cards.replaceChildren();
+    cards.hidden = true;
+    return;
+  }
 
   const q = ($('hgSearch').value || '').trim().toLowerCase();
   let list = q ? items.filter((i) => i.name.toLowerCase().includes(q) || (i.path || '').toLowerCase().includes(q) || (window.RadialProjectLibrary.metadata(i.path)?.slug || '').toLowerCase().includes(q)) : items;
@@ -1538,11 +1545,31 @@ function createTab(res: import('../shared/radialApi').OpenedProject, openSeq: nu
   // (SDK chat transcripts used to be restored here — removed 2026-07-27; old
   // per-project chat state in projectState is simply ignored.)
 
+  mountPreview(tab);
+  tabs.push(tab);
+  // Keep request order: a tab whose open was asked for earlier goes before one asked for later.
+  tab._openSeq = openSeq || ++_openSeq;
+  const later = tabs.findIndex((t) => t !== tab && t._openSeq! > tab._openSeq!);
+  if (later !== -1) { tabs.splice(tabs.indexOf(tab), 1); tabs.splice(later, 0, tab); }
+  $('emptyState').style.display = 'none';
+  renderTabBar();
+  // During a session restore, don't focus each tab as it loads (switching to a
+  // sleeping tab would WAKE it — defeating the cold restore); the restore
+  // handler focuses the active project once, at the end.
+  if (restoringSession) renderProjectsRail();
+  else switchTab(id);
+  // A sleeping tab has no server to load from — its first loadRoute happens on
+  // wake (session:setActive → resumed → loadRoute).
+  if (!tab.suspended) loadRoute(tab.currentRoute || (tab.pages[0] ? tab.pages[0].route : '/'), null, tab);
+}
+
+function mountPreview(tab: Tab): void {
   const wv = document.createElement('webview');
   wv.className = 'tab-webview';
   wv.setAttribute('allowpopups', '');
   wv.setAttribute('preload', window.radial.overlayPreloadUrl);
   wv.setAttribute('webpreferences', 'sandbox=no,contextIsolation=no');
+  wv.classList.toggle('active', tab.id === activeId);
   $('previews').appendChild(wv);
   tab.webview = wv;
 
@@ -1573,6 +1600,7 @@ function createTab(res: import('../shared/radialApi').OpenedProject, openSeq: nu
   wv.addEventListener('ipc-message', (e) => handleWebviewMessage(tab, e));
   // Main reports the crash, with its reason and exit code (processWatch.ts); the window only recovers from it.
   wv.addEventListener('render-process-gone', () => {
+    if (!wv.isConnected || tab.webview !== wv) return;
     // Recover at actual size so the reloaded page is easy to orient in.
     tab.vz = 1; tab.vtx = 0; tab.vty = 0;
     applyWidth(tab);
@@ -1595,6 +1623,7 @@ function createTab(res: import('../shared/radialApi').OpenedProject, openSeq: nu
     if (tab._loadRetries > 15) { toast('Dev server isn’t responding. Check the Log (⌘⇧L).', 'err'); return; }
     const nav = tab._nav;
     setTimeout(() => {
+      if (tab.webview !== wv || !wv.isConnected || tab.suspended) return;
       if (nav && tab._nav === nav) loadDocumentForNavigation(tab, nav);
       else { try { wv.loadURL(joinUrl(tab.baseUrl!, tab.currentRoute || '/')); } catch {} }
     }, 600);
@@ -1602,22 +1631,67 @@ function createTab(res: import('../shared/radialApi').OpenedProject, openSeq: nu
   wv.addEventListener('did-finish-load', () => { tab._loadRetries = 0; if (tab.id === activeId) applyWidth(tab); if (tab.animPaused) { try { wv.send('radial:set-animations-paused', true); } catch {} } if (!window.__firstPreviewMarked) { window.__firstPreviewMarked = true; try { window.radial.perfMark('first-preview'); } catch {} } setTimeout(() => captureTabThumb(tab), 600); });
   wv.addEventListener('did-start-loading', () => setPreviewLoading(true, tab));
   wv.addEventListener('did-stop-loading', () => { tab._documentUrl = null; setPreviewLoading(false, tab); });
+}
 
-  tabs.push(tab);
-  // Keep request order: a tab whose open was asked for earlier goes before one asked for later.
-  tab._openSeq = openSeq || ++_openSeq;
-  const later = tabs.findIndex((t) => t !== tab && t._openSeq! > tab._openSeq!);
-  if (later !== -1) { tabs.splice(tabs.indexOf(tab), 1); tabs.splice(later, 0, tab); }
-  $('emptyState').style.display = 'none';
-  renderTabBar();
-  // During a session restore, don't focus each tab as it loads (switching to a
-  // sleeping tab would WAKE it — defeating the cold restore); the restore
-  // handler focuses the active project once, at the end.
-  if (restoringSession) renderProjectsRail();
-  else switchTab(id);
-  // A sleeping tab has no server to load from — its first loadRoute happens on
-  // wake (session:setActive → resumed → loadRoute).
-  if (!tab.suspended) loadRoute(tab.currentRoute || (tab.pages[0] ? tab.pages[0].route : '/'), null, tab);
+// The server already sleeps after five idle minutes. Drop its browser process
+// too, unless the page holds input or is playing media. Never disturb a live tab.
+async function releaseSleepingPreview(tab: Tab): Promise<void> {
+  const wv = tab.webview;
+  if (!tab.suspended || inFront(tab) || !wv.isConnected || tab._nav || tab._documentLoading) return;
+  try {
+    const pos = await wv.executeJavaScript(`(() => {
+      if (document.querySelector('[contenteditable]:not([contenteditable="false"])')) return 'draft';
+      for (const field of document.querySelectorAll('input, textarea, option')) {
+        if (field.tagName === 'OPTION' ? field.selected !== field.defaultSelected && (field.defaultSelected || field.index > 0)
+          : field.value !== field.defaultValue || field.checked !== field.defaultChecked) return 'draft';
+      }
+      if (document.querySelector('iframe') || [...document.querySelectorAll('video,audio')].some(el => !el.paused)) return null;
+      return [scrollX, scrollY];
+    })()`) as number[] | 'draft' | null;
+    if (!tab.suspended || inFront(tab) || tab._closed || tab.webview !== wv || tab._nav || tab._documentLoading) return;
+    tab._previewHasDraft = pos === 'draft';
+    if (!Array.isArray(pos) || pos.length !== 2 || !pos.every(Number.isFinite)) return;
+    tab._previewScroll = { x: pos[0], y: pos[1] };
+    tab._previewReady = false;
+    tab._documentUrl = null; tab._committedUrl = null;
+    wv.remove();
+  } catch { /* If the page cannot be checked, leave it intact. */ }
+}
+
+// Never copy field values into the host or across origins. Let the user
+// finish with the original document before reconnecting to a new port.
+function renderSavedPreview(): void {
+  document.getElementById('savedPreviewNotice')?.remove();
+  const tab = activeTab();
+  if (!tab || !inFront(tab) || !tab._previewOffline || tab.suspended) return;
+  const notice = document.createElement('div');
+  notice.className = 'bottom-pill';
+  notice.id = 'savedPreviewNotice';
+  notice.setAttribute('role', 'status');
+  notice.textContent = 'Preview paused. Copy any unfinished work before reloading.';
+  const reload = document.createElement('button');
+  reload.className = 'bb-act';
+  reload.textContent = 'Reload preview';
+  reload.onclick = () => loadRoute(tab._previewLocation || tab.currentRoute, null, tab);
+  notice.append(reload);
+  document.body.append(notice);
+}
+
+function wakePreview(tab: Tab): void {
+  if (tab.webview.isConnected && tab._previewHasDraft) {
+    tab._previewOffline = true;
+    setPreviewLoading(false, tab);
+    renderSavedPreview();
+    return;
+  }
+  const route = tab._previewLocation || tab.currentRoute;
+  if (tab.webview.isConnected) { loadRoute(route, null, tab); return; }
+  const scroll = tab._previewScroll;
+  mountPreview(tab);
+  const request = tab._threadScrollRequest = (tab._threadScrollRequest || 0) + 1;
+  loadRoute(route, null, tab, () => {
+    if (scroll && request === tab._threadScrollRequest && (scroll.x || scroll.y)) void restorePreviewScroll(tab, scroll.x, scroll.y, request);
+  });
 }
 
 async function closeTab(id: string | null, { confirm = false, force = false, anchor = null }: { confirm?: boolean; force?: boolean; anchor?: HTMLElement | null } = {}): Promise<void> { // force: the CLI already required --yes for live terminals
@@ -1720,7 +1794,11 @@ async function switchTabNow(id: string): Promise<void> {
   setSidebarHomeMode(false);
   $('rightDock').style.display = 'flex';
 
-  tabs.forEach((t) => t.webview && t.webview.classList.toggle('active', t.id === id));
+  tabs.forEach((t) => {
+    const leaving = t.webview.classList.contains('active') && t.id !== id;
+    t.webview.classList.toggle('active', t.id === id);
+    if (leaving && t.suspended) void releaseSleepingPreview(t);
+  });
   shownAgain(tab); // a session's view that waited behind another project (whenShown) comes back now
   // A sleeping project's preview shows the spinner for the seconds its wake takes:
   // a cold tab's webview is otherwise blank.
@@ -1767,9 +1845,10 @@ async function switchTabNow(id: string): Promise<void> {
 
   const r = await waking;
   if (r && r.resumed && r.url && inFront(tab)) {
+    const needsLoad = tab.suspended || tab.baseUrl !== r.url || !tab.webview.isConnected;
     tab.suspended = false;
     tab.baseUrl = r.url;
-    loadRoute(tab.currentRoute, null, tab);
+    if (needsLoad) wakePreview(tab);
     renderTabBar();
   } else if (wasAsleep && (!r || !r.ok)) {
     setPreviewLoading(false, tab);
@@ -1811,6 +1890,7 @@ function wakeOver(tab: Tab): void {
 }
 
 function renderTabBar(): void {
+  renderSavedPreview();
   // Single source of truth for the no-project state (home/empty): drives the
   // Cursor-layout home treatment (hide browser bars, expand the home content).
   document.body.classList.toggle('home-active', homeActive || !activeId);
@@ -2139,6 +2219,7 @@ function railSectionHeading(section: RailSection, label: string): string {
 }
 
 function renderProjectsRail(): void {
+  projectNavigation.render();
   const rail: RailProjectsElement = $('railProjects'); if (!rail) return;
   // Async title/status updates replace the rail's DOM. Keep the same action
   // focused so a keyboard activation cannot be lost between redraws.
@@ -2172,13 +2253,13 @@ function renderProjectsRail(): void {
   // append the folder name to the duplicates so they stay tellable-apart.
   const dispCounts: Partial<Record<string, number>> = {};
   tabs.forEach((t) => { const d = t.pageTitle || t.name; dispCounts[d] = (dispCounts[d] || 0) + 1; });
-  let html = `<div class="rail-proj${homeActive ? ' active' : ''}" data-home="1" role="button" tabindex="0"><span class="rail-name">Radial</span><button class="rail-home-new-chat" aria-label="New workspace chat" title="New chat" aria-haspopup="menu" aria-expanded="false">${icon('IconEditBig', 14)}</button></div>`;
+  let html = `<div class="rail-proj${homeActive ? ' active' : ''}" data-home="1" role="button" tabindex="0"><span class="rail-brand" aria-hidden="true">${brandLogo('radial', 18)}</span><span class="rail-name">Radial</span><button class="rail-home-new-chat" aria-label="New workspace chat" title="New chat" aria-haspopup="menu" aria-expanded="false">${icon('IconEditBig', 14)}</button></div>`;
   if (homeTab.repoDir) html += railAgentRowsHtml(homeTab); // the Home terminal's agents live under Home
   html += railSectionHeading('projects', 'Projects') + `<div id="railSection-projects"${railSectionCollapsed('projects') ? ' hidden' : ''}>`;
   tabs.forEach((t) => {
     const isActiveProj = !homeActive && t.id === activeId;
     const collapsed = !!t._railCollapsed;
-    const selectedProject = isActiveProj && (collapsed || !termOpen || !t.activeTerminalId);
+    const selectedProject = isActiveProj && (collapsed || !termOpen || (!t.activeTerminalId && !window.RadialNativeChat.visibleId()));
     const disp = t.pageTitle || t.name;
     const dup = dispCounts[disp]! > 1 && t.pageTitle && t.pageTitle !== t.name; // the loop above counted every tab's disp
     // Project row: favicon · name · hover "more" (the right-click menu, made
@@ -2477,6 +2558,7 @@ async function restartProjectDevServer(tab: Tab | null | undefined): Promise<voi
 // (everything is offset by --rail-w); its header control stays in place.
 // Persisted across launches.
 function setRailCollapsed(on: boolean): void {
+  if (projectNavigation.toggleSidebar(on)) return;
   document.body.classList.toggle('rail-collapsed', on);
   try { localStorage.setItem('railCollapsed', on ? '1' : '0'); } catch {}
   (on ? $('railReopen') : $('railCollapse')).focus({ preventScroll: true });
@@ -4235,6 +4317,10 @@ function handleNavigationAttempt(tab: Tab | null | undefined, result: import('..
 function loadRoute(route: string, li?: HTMLElement | null, tab?: Tab | null, onComplete?: () => void): void {
   tab = tab || activeTab();
   if (!tab || !tab.baseUrl) return;
+  if (tab._previewOffline) {
+    tab._previewOffline = tab._previewHasDraft = false;
+    renderSavedPreview();
+  }
   // Navigating to a page leaves any canvas-area view (context/settings/etc.) —
   // they're peer "windows", so opening a page replaces them. They are the project
   // in front's: a page that loads behind it (a wake's, an agent's) leaves them be.
@@ -4678,6 +4764,8 @@ function wireRightDockDrops(): void {
 document.addEventListener('paste', async (e) => {
   const dock = $('rightDock');
   if (!dock || !dock.contains(e.target as Node | null)) return;
+  // Chat imports clipboard files as attachments and keeps the typed draft.
+  if (e.target instanceof Element && e.target.closest('#nativeChatForm')) return;
   const tab = activeTab(); if (!tab) return;
   const imgs = clipboardImages(e);
   if (!imgs.length) return; // text pastes into the PTY as usual
@@ -5263,7 +5351,8 @@ function renderGlobalSettings(body: HTMLElement, s: SetupCheck | null | undefine
         <span><span class="appearance-title" id="appearance-sidebar-title">Transparent sidebar</span><span class="appearance-description" id="appearance-sidebar-description">Let your desktop show through the projects sidebar.</span></span>
         <input id="appearance-sidebar" type="checkbox" role="switch" aria-labelledby="appearance-sidebar-title" aria-describedby="appearance-sidebar-description" ${transparentSidebar() ? 'checked' : ''} />
       </label>
-    </div></div>`;
+    </div>
+    ${projectNavigation.picker(false)}</div>`;
 
   const af = autoFixAfterSync();
   const tb = devToolbarsOn();
@@ -5324,6 +5413,7 @@ function renderGlobalSettings(body: HTMLElement, s: SetupCheck | null | undefine
     group.setAttribute('aria-label', group.closest('.set-item')!.querySelector('.set-item-title')!.textContent!);
   });
 
+  projectNavigation.bindPicker(body);
   body.querySelectorAll<HTMLInputElement>('[name="appearance-theme"]').forEach((input) => { input.onchange = () => applyTheme(input.value); });
   body.querySelector<HTMLInputElement>('#appearance-sidebar')!.onchange = (e) => applySidebarTransparency((e.target as HTMLInputElement).checked);
   [...body.querySelectorAll<HTMLButtonElement>('.theme-seg button[data-af]')].forEach((b) => { b.onclick = () => { setAutoFixAfterSync(b.dataset.af === '1'); renderSettings(); }; });
@@ -6705,6 +6795,7 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
   syncExpand();
   input.oninput = () => { syncExpand(); askDraftSync(input); };
   input.onkeydown = (e) => {
+    if (e.isComposing) return;
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); quickEditToComposer(); }
     else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitQuickEdit(); } // ⇧⏎ = newline
     else if (e.key === 'Escape') { e.preventDefault(); hideQuickEdit(true); }
@@ -6914,7 +7005,7 @@ async function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPr
     if (!window.RadialNativeChat.selected(id)) await window.RadialNativeChat.select(id);
     if (tab !== agentTab() || !window.RadialNativeChat.selected(id)) { toast('That chat is unavailable. Choose another chat.', 'err'); return false; }
     const session = await window.radial.nativeChatGet(id);
-    if (session.repoDir !== tab.repoDir) return false;
+    if (session.repoDir !== tab.repoDir || tab !== agentTab() || !window.RadialNativeChat.selected(id)) return false;
     if (session.viewMode === 'terminal') {
       // The terminal and rich UI share this native CLI conversation. When the
       // CLI has exited or the chat was parked, main clears terminalId but
@@ -6923,16 +7014,18 @@ async function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPr
       return quickEditToTerminal(tab, session.terminalId, payload);
     }
     setRightTab('terminal');
-    if (payload.submit === false) {
-      const draft = $('nativeChatInput').value;
-      return window.RadialNativeChat.stage([draft, prompt].filter(Boolean).join('\n\n'));
-    }
-    // Send the visual prompt without consuming the main composer's unsent draft
-    // or attachments. Native chat events render the turn in the same session.
+    const refs: ChatVisualRef[] = [];
+    const selections = payload.selections || [];
+    if (selections.length) refs.push({
+      label: selections.length === 1 ? chipLabel(selections[0]) : selections.length + ' selected elements',
+      prompt: selectionPreamble(selections),
+    });
+    for (const path of payload.images || []) refs.push({
+      label: path.split('/').pop() || 'Reference image', image: true,
+      prompt: 'Reference image (read for visual context): ' + path + '\n\n',
+    });
     try {
-      const result = await window.radial.nativeChatSend(id, prompt, payload.text || prompt, []);
-      if (result.state === 'error') throw new Error(result.error || 'Could not send. Your quick input is kept.');
-      return true;
+      return await window.RadialNativeChat.quickEdit(id, payload.text || '', refs, payload.submit !== false);
     } catch (error) { toast((error as Error).message || 'Could not send. Your quick input is kept.', 'err'); return false; }
   }
   if (termId === 'new') {
@@ -8565,7 +8658,9 @@ function sidebarHidden(side: ToolPanelDockSide): boolean {
 }
 function setSidebarHidden(side: ToolPanelDockSide, hide: boolean): void {
   document.body.classList.toggle(side === 'right' ? 'sb-right-hidden' : 'sb-left-hidden', hide);
-  try { localStorage.setItem(side === 'right' ? 'radial.sbRightHidden' : 'radial.sbLeftHidden', hide ? '1' : '0'); } catch {}
+  if (side === 'right') updateInspectorToggle();
+  const key = side === 'left' ? 'radial.sbLeftHidden' : compactWorkspace.matches ? 'radial.compactInspectorHidden' : 'radial.sbRightHidden';
+  try { localStorage.setItem(key, hide ? '1' : '0'); } catch {}
   const tab = activeTab(); if (tab) applyWidth(tab); // the canvas reclaims/returns the column
 }
 function toggleSidebarHidden(side: ToolPanelDockSide): void { setSidebarHidden(side, !sidebarHidden(side)); }
@@ -11412,7 +11507,7 @@ function bindPanelBody(root: HTMLElement): void {
     tpaIn.oninput = () => { grow(); askDraftSync(tpaIn); };
     tpaIn.onkeydown = (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); tpQuickAskSubmit(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); tpQuickAskSubmit(); }
     };
   }
   const tpaMore = root.querySelector<HTMLButtonElement>('[data-tpa-more]');
@@ -14235,7 +14330,7 @@ function maybeContinueBuildFix(tab: Tab | null | undefined): void {
 // so we refresh it after the agent edits files (dev servers HMR anyway, but a
 // reload is harmless and guarantees the change shows).
 function reloadPreview(tab: Tab | null | undefined): void {
-  if (tab && tab.webview) { try { tab.webview.reload(); } catch { /* webview may be suspended */ } }
+  if (tab && tab.webview && !tab._previewOffline) { try { tab.webview.reload(); } catch { /* webview may be suspended */ } }
 }
 
 
@@ -15430,8 +15525,10 @@ function threadPreviewFor(tab: Tab): ThreadPreview<TermSession> {
     },
     read: () => readThreadPreview(tab),
     persist: term => {
-      if (term._nativeChatId) { window.RadialNativeChat.persistPreview(term); return; }
-      if (!term._slept) window.radial.termSetMeta(term.id, { preview: term.preview, previewSelectedAt: term.previewSelectedAt });
+      if (term._nativeChatId) window.RadialNativeChat.persistPreview(term);
+      // A cold project reattaches live terminals before it loads chat history.
+      // Keep the daemon's copy in sync for chat-backed terminals too.
+      if (!term._slept && (!term._nativeChatId || tab.terminals?.includes(term))) window.radial.termSetMeta(term.id, { preview: term.preview, previewSelectedAt: term.previewSelectedAt });
     },
     restore: async (view, current) => {
       // A waking project's preview has no server yet: the session's view comes back once its wake is over (and
@@ -16899,7 +16996,7 @@ window.radial.onMenuCommand(({ command, arg }) => {
       switchSidePane(arg); break;
     case 'open-pages': if (activeTab()) togglePagesPanel(true); break;
     case 'toggle-chrome-layout': setChromeLayout(chromeLayout() === 'classic' ? 'strip' : 'classic'); break;
-    case 'toggle-rail': setRailCollapsed(!document.body.classList.contains('rail-collapsed')); break;
+    case 'toggle-rail': setRailCollapsed(document.body.classList.contains('pn-sidebar') || (!document.body.dataset.projectNav && !document.body.classList.contains('rail-collapsed'))); break;
     case 'toggle-layout-legacy': {
       const next = localStorage.getItem('radial.layoutLegacy') === '1' ? '0' : '1';
       try { localStorage.setItem('radial.layoutLegacy', next); } catch {}
@@ -17404,6 +17501,51 @@ window.RadialNativeChat.configure({
   icon, providerLogo, radialLogo: () => brandLogo('radial', 48), moreIcon: RAIL_DOTS, markdown: renderMarkdown, confirm: confirmAction,
   canPreview: url => { const tab = activeTab(); try { return !homeActive && !!tab?.baseUrl && new URL(url).origin === new URL(tab.baseUrl).origin; } catch { return false; } },
   openPreview: url => { const tab = activeTab(); if (tab && !homeActive) { if (url && new URL(url).origin === new URL(tab.baseUrl!).origin) navigateWebview(tab, url); tab.webview?.focus(); } },
+  capturePreview: async repoDir => {
+    const tab = activeTab();
+    if (!tab || tab.repoDir !== repoDir || !inFront(tab) || !tab._previewReady || tab._documentLoading || tab.suspended || !tab.baseUrl) return null;
+    try {
+      const wv = tab.webview, url = new URL(wv.getURL());
+      if (url.origin !== new URL(tab.baseUrl).origin) return null;
+      const image = await wv.capturePage();
+      if (!inFront(tab) || tab.webview !== wv || wv.getURL() !== url.href || image.isEmpty()) return null;
+      const { width, height } = image.getSize();
+      const frame = Math.max(width, height) <= 1100 ? image : image.resize(width >= height ? { width: 1100 } : { height: 1100 });
+      return { route: url.pathname + url.search + url.hash, src: frame.toDataURL() };
+    } catch { return null; }
+  },
+  showEdit: async (repoDir, patch) => {
+    const tab = activeTab();
+    if (!tab || !inFront(tab) || tab.repoDir !== repoDir || !tab.baseUrl || tab.suspended) return false;
+    try {
+      if (new URL(tab.webview.getURL()).origin !== new URL(tab.baseUrl).origin) return false;
+      const lines = patch.slice(0, 32000).split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1).trim());
+      // Send only literal text or simple selectors to the existing review overlay.
+      // A repeated match could point to the wrong element, so leave it alone.
+      const hints: { selector?: string; text?: string }[] = [];
+      for (const line of lines) {
+        const id = line.match(/\bid=["']([\w-]+)["']/);
+        const selector = line.match(/^([.#]?[a-zA-Z][\w-]*)\s*\{/);
+        const text = line.match(/>([^<>{}]{2,200})<\//);
+        if (id) hints.push({ selector: '#' + CSS.escape(id[1]) });
+        if (text && text[1].trim().length >= 3) hints.push({ text: text[1].trim() });
+        if (selector) hints.push({ selector: selector[1] });
+        if (hints.length >= 8) break;
+      }
+      if (!hints.length) return false;
+      const match = await tab.webview.executeJavaScript(`(() => {
+        for (const hint of ${JSON.stringify(hints)}) {
+          const nodes = hint.selector ? document.querySelectorAll(hint.selector) :
+            [...document.body.querySelectorAll('*')].filter(n => n.childElementCount === 0 && n.textContent.trim() === hint.text);
+          if (nodes.length === 1 && nodes[0].getClientRects().length) return hint;
+        }
+        return null;
+      })()`) as { selector?: string; text?: string } | null;
+      if (!match || !inFront(tab)) return false;
+      tab.webview.send('radial:highlight', { ...match, selector: match.selector || '' });
+      return true;
+    } catch { return false; }
+  },
   reviewChanges: () => openCollaboration('changes'),
   openTerminal: async (session, wanted) => {
     const tab = agentTab();
@@ -17424,10 +17566,14 @@ window.RadialNativeChat.configure({
   defaultEngine: async () => { const avail = await engineAvailability(); return avail.claude ? 'claude' : avail.codex ? 'codex' : avail.cursor ? 'cursor' : null; },
   renderRail: () => renderProjectsRail(), menu: openHomeMenu,
   selectPreview: (session): Promise<void> | void => { const tab = tabByRepo(session.repoDir); if (!tab || session.home) return; const term = window.RadialNativeChat.terms(tab).find(t => t._nativeChatId === session.id); if (term) return threadPreviewFor(tab).select(term); },
-  notify: message => toast(message, 'err'),
+  notify: (message, kind = 'err') => toast(message, kind),
   openContext: async session => {
     if (session.home) { showHome(); await initHomeTab(); showHomeDock(); return true; }
-    if (!tabByRepo(session.repoDir) && !await confirmAction(`Reopen “${projName(session.repoDir)}” and start its preview to continue this conversation? Your saved chat will be restored.`, { title: 'Reopen project?', okLabel: 'Open project', danger: false })) return false;
+    // The conversation owns its preview. Reopening its active project here
+    // flashes the loading screen and resets the canvas before selectPreview.
+    const tab = tabByRepo(session.repoDir);
+    if (tab && inFront(tab) && !tab.suspended) return true;
+    if (!tab && !await confirmAction(`Reopen “${projName(session.repoDir)}” and start its preview to continue this conversation? Your saved chat will be restored.`, { title: 'Reopen project?', okLabel: 'Open project', danger: false })) return false;
     const result = await openProjectPath(session.repoDir);
     return !!result?.ok;
   },
@@ -17991,7 +18137,33 @@ $('railReopen').onclick = () => setRailCollapsed(false);
 // Restore the collapsed state from last launch.
 try { if (localStorage.getItem('railCollapsed') === '1') document.body.classList.add('rail-collapsed'); } catch {}
 try { if (localStorage.getItem('radial.sbLeftHidden') === '1') document.body.classList.add('sb-left-hidden'); } catch {}
-try { if (localStorage.getItem('radial.sbRightHidden') === '1') document.body.classList.add('sb-right-hidden'); } catch {}
+// A temporary resize must never overwrite the person's wide layout.
+const compactWorkspace = matchMedia('(max-width: 1180px)');
+const inspectorToggle = document.createElement('button');
+inspectorToggle.id = 'inspectorToggle';
+inspectorToggle.className = 'bn-btn';
+inspectorToggle.setAttribute('aria-controls', 'panelDock');
+inspectorToggle.innerHTML = sidebarIcon(15);
+inspectorToggle.onclick = () => toggleSidebarHidden('right');
+$('canvasHeader').append(inspectorToggle);
+function updateInspectorToggle(): void {
+  const open = !sidebarHidden('right');
+  inspectorToggle.setAttribute('aria-expanded', String(open));
+  inspectorToggle.setAttribute('aria-label', open ? 'Hide inspector' : 'Show inspector');
+  inspectorToggle.title = inspectorToggle.getAttribute('aria-label')!;
+}
+function fitInspector(): void {
+  let hidden = compactWorkspace.matches;
+  try {
+    const saved = localStorage.getItem(hidden ? 'radial.compactInspectorHidden' : 'radial.sbRightHidden');
+    if (saved !== null) hidden = saved === '1';
+  } catch {}
+  document.body.classList.toggle('sb-right-hidden', hidden);
+  updateInspectorToggle();
+  applyDockLayout();
+}
+compactWorkspace.addEventListener('change', fitInspector);
+fitInspector();
 // Right-click on either sidebar's chrome → hide it (interactive spots — heads,
 // tabs, layer rows, the terminal — keep their own menus via stopPropagation).
 $('panelDock').addEventListener('contextmenu', (e) => {
@@ -18258,7 +18430,7 @@ window.radial.onWatcherDegraded(() => {
 
 window.radial.onSessionSuspended(({ repoDir }) => {
   const tab = tabByRepo(repoDir);
-  if (tab) { tab.suspended = true; renderTabBar(); }
+  if (tab) { tab.suspended = true; renderTabBar(); void releaseSleepingPreview(tab); }
 });
 
 // The first time a server goes over the memory limit Radial restarts it: say so
@@ -18307,7 +18479,7 @@ window.radial.onSessionResumed(({ repoDir, url }) => {
   // The server came back on a NEW port (ports are per-run), so the webview's
   // current document — loaded from the dead one — can never hot-reload again.
   // Repoint it, or the preview silently shows the pre-crash render forever.
-  if (moved && tab.webview) loadRoute(tab.currentRoute, null, tab);
+  if (moved || !tab.webview.isConnected) wakePreview(tab);
   // The project is awake again — bring back the agents that slept with it.
   relaunchSleptForTab(tab);
   window.radial.nativeChatRestore(repoDir).catch(() => {});
@@ -18363,6 +18535,7 @@ window.radial.onAgentsKeepAwake(({ id, on }) => {
 window.radial.onDevStaticChanged(({ repoDir }) => {
   const tab = tabByRepo(repoDir);
   if (!tab || !tab.webview) return;
+  if (tab._previewOffline) return;
   // Mid inline text edit: the reload waits until the edit finishes.
   if (tab._inlineEditing) { tab._pendingStaticReload = true; return; }
   // Our own just-written structural edit: the optimistic DOM already shows it,

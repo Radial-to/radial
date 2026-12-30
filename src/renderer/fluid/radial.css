@@ -1,5 +1,6 @@
 /* Radial's integration tokens; only Fluid islands and their portals use them. */
 .fluid-chat {
+  --focus-ring: var(--placeholder);
   --foreground: var(--text);
   --background: var(--bg);
   --muted-foreground: var(--muted);
@@ -12,10 +13,13 @@
 .fluid-chat :where(svg) { display: block; }
 .fluid-central-icon { display: inline-flex; flex: none; }
 .fluid-central-icon svg { width: 100%; height: 100%; }
-#nativeChatForm.fluid-chat { padding: 0; background: transparent; border: 0; box-shadow: none; border-radius: 12px; }
-#nativeChatForm.fluid-chat #nativeChatInput { min-height: 72px; padding: 6px; font-size: var(--fs-md); line-height: 1.5; }
-#nativeChatForm.fluid-chat .native-chat-settings { flex-wrap: wrap; gap: 2px; }
-#nativeChatForm.fluid-chat .native-chat-settings button { height: 28px; border-radius: 8px; }
+#nativeChatForm.fluid-chat { padding: 0; background: transparent; border: 0; box-shadow: none; border-radius: var(--r-lg); }
+#nativeChatForm.fluid-chat .bg-surface-2 { padding: 10px 8px 8px 12px; gap: 8px; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+#nativeChatForm.fluid-chat .bg-surface-2 > div:first-child:not(:has(.chat-visual, .chat-attachment)) { display: none; }
+#nativeChatForm.fluid-chat:focus-within { box-shadow: 0 0 0 2px var(--placeholder); }
+#nativeChatForm.fluid-chat #nativeChatInput { display: block; min-height: 40px; padding: 0; font-size: var(--fs-composer); line-height: 20px; letter-spacing: -.02em; font-weight: var(--fw-regular); }
+#nativeChatForm.fluid-chat .native-chat-settings { flex-wrap: wrap; gap: 4px; }
+#nativeChatForm.fluid-chat .native-chat-settings button { height: 28px; font-size: var(--fs-sm); border-radius: 8px; }
 #nativeChatForm.fluid-chat #nativeChatSend, #nativeChatForm.fluid-chat #nativeChatStop { height: 28px; flex: none; }
 #nativeChatForm.fluid-chat #nativeChatSend { width: 28px; border-radius: 50%; }
 .fluid-settings-slot { min-width: 0; }
@@ -29,7 +33,8 @@
 }
 
 /* Real tool events remain inspectable inside Fluid's compact activity rows. */
-.native-chat-activity.fluid-chat { min-width: 0; margin-bottom: 20px; }
+.native-chat-activity.fluid-chat { min-width: 0; margin: 0 0 4px -10px; }
+.native-chat-activity.fluid-chat button[aria-expanded] { max-width: 100%; }
 .fluid-chat .native-chat-tool { margin: 2px 0 4px; }
 .fluid-chat .native-chat-tool summary { padding: 6px 8px; min-width: 0; }
 .fluid-chat .native-chat-tool summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -41,7 +46,8 @@
   .fluid-chat .shimmer-text { background: none; color: var(--muted); }
 }
 
-.chat-message-actions.fluid-chat { gap: 2px; }
+.chat-message-actions.fluid-chat { gap: 2px; margin-top: 4px; }
+.native-chat-message.user .chat-message-actions.fluid-chat { margin-top: 0; }
 .chat-message-actions.fluid-chat button { padding: 0; }
 .chat-message-actions.fluid-chat button:hover { background: none; }
 
@@ -62,12 +68,30 @@
 .fluid-chat .chat-attachment-remove { flex: none; width: 20px; height: 20px; padding: 0; }
 .fluid-chat .chat-attachment-visual .chat-attachment-remove { position: absolute; top: 2px; right: 2px; border-radius: 50%; background: var(--bg-3); box-shadow: 0 0 0 1px var(--border); }
 
-.chat-queue.fluid-chat { padding: 8px; }
+.chat-queue.fluid-chat { padding: 0; border: 0; margin: 4px 12px 10px; }
+.chat-queue.fluid-chat .fluid-queue-heading { color: var(--muted); padding-inline: 8px; }
+.chat-queue.fluid-chat .fluid-queue-list > li { background: var(--bg-3); color: var(--text); min-height: 34px; }
+.chat-queue.fluid-chat .fluid-queue-list > li:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .chat-queue.fluid-chat > .fluid-queue { display: block; padding: 0; }
 .fluid-queue-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px 6px; font-size: var(--fs-xs); }
 .fluid-queue-heading > span { min-width: 0; }
 .fluid-queue-list { display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .fluid-queue-list > li { min-width: 0; touch-action: pan-x; }
-.chat-queue.fluid-chat .fluid-queue-list button { width: 20px; height: 20px; padding: 0; background: none; }
-.chat-queue.fluid-chat button:hover { background: var(--hover); }
+.chat-queue.fluid-chat .fluid-queue-list button { width: 24px; height: 24px; padding: 0; background: none; color: var(--muted); }
+.chat-queue.fluid-chat .fluid-queue-list button:hover { background: var(--hover); color: var(--text); }
 .chat-queue.fluid-chat .fluid-queue-heading button { flex-shrink: 0; padding: 0 6px; background: none; }
+
+/* The project dock is resizable independently of the window. */
+#nativeChatForm.fluid-chat { container-type: inline-size; }
+#nativeChatForm.fluid-chat #nativeChatStop { width: 28px; padding: 0; border-radius: 50%; }
+#nativeChatForm.fluid-chat #nativeChatStop:hover { background: var(--hover); }
+#nativeChatForm.fluid-chat #nativeChatEffort .ic,
+#nativeChatForm.fluid-chat #nativeChatPermissions:not([data-mode="full"]) .ic { display: none; }
+@container (max-width: 480px) {
+  #nativeChatForm.fluid-chat .native-chat-settings { flex-wrap: nowrap; }
+  #nativeChatForm.fluid-chat #nativeChatAttach { flex: none; }
+  #nativeChatForm.fluid-chat #nativeChatEffort .ic,
+  #nativeChatForm.fluid-chat #nativeChatPermissions:not([data-mode="full"]) .ic { display: block; }
+  #nativeChatForm.fluid-chat #nativeChatEffort span,
+  #nativeChatForm.fluid-chat #nativeChatPermissions:not([data-mode="full"]) span { display: none; }
+}

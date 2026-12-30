@@ -1,4 +1,4 @@
-/* Home and settings share the app's warm surface and control tokens. */
+/* Home and settings share the app's surface and control tokens. */
 body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { visibility: hidden; }
 #homeGrid {
   inset: 44px 8px 8px; padding: clamp(24px, 4vw, 56px); border: 1px solid var(--border);
@@ -6,18 +6,23 @@ body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { vis
 }
 #homeGrid .hg-head { justify-content: space-between; gap: 24px; margin-block-end: 28px; }
 #homeGrid h1 { color: var(--text); font-size: var(--fs-3xl); font-weight: var(--fw-medium); letter-spacing: -.6px; }
+#homeGrid.hg-start > * { max-width: 960px; margin-inline: auto; }
+#homeGrid.hg-start .hg-head { flex-wrap: wrap; }
+#homeGrid.hg-start .hg-toolbar { margin-bottom: 20px; }
+#homeGrid.hg-start .hg-starters { margin-block: 32px; }
+.hg-start :is(#hgCount, .hg-activity-summary.idle, [data-hg-filter="pinned"], [data-hg-filter="open"]) { display: none; }
 .hg-head-actions { display: flex; align-items: center; gap: 12px; min-width: 0; }
-#hgNew { min-height: 36px; padding-inline: 16px; gap: 10px; flex-shrink: 0; background: var(--text); border: 1px solid transparent; border-radius: 999px; color: var(--bg-2); }
+#hgNew { min-height: 36px; padding-inline: 16px; gap: 10px; flex-shrink: 0; background: var(--text); border: 1px solid transparent; border-radius: var(--r-md); color: var(--bg-2); }
 #hgNew:hover { opacity: .88; }
-.hg-search-wrap { display: flex; align-items: center; gap: 8px; width: clamp(180px, 23vw, 300px); height: 36px; padding-inline: 12px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--muted); }
+.hg-search-wrap { display: flex; align-items: center; gap: 8px; width: clamp(180px, 23vw, 300px); height: 36px; padding-inline: 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); color: var(--muted); }
 #hgSearchIcon, #hgNewIcon { display: flex; flex-shrink: 0; }
 .hg-search-wrap:focus-within { border-color: var(--focus-ring); }
 .hg-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-block-end: 32px; }
 .hg-filters { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.hg-filters button { color: var(--muted); background: none; border: 0; padding: 9px 14px; border-radius: 999px; font: inherit; font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
+.hg-filters button { color: var(--muted); background: none; border: 0; padding: 9px 14px; border-radius: var(--r-md); font: inherit; font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
 .hg-filters button:hover { color: var(--text); }
 .hg-filters button[aria-pressed="true"] { color: var(--text); background: var(--btn); }
-#hgCount { display: inline-block; margin-inline-start: 5px; padding: 0; background: transparent; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+#hgCount { display: inline-block; margin-inline-start: 5px; padding: 0; background: transparent; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .hg-tools { display: flex; align-items: center; gap: 8px; }
 #homeGrid .hg-search { flex: 1; width: 100%; min-width: 0; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: var(--fs-sm); }
 #homeGrid .hg-search:focus-visible { outline: none; }
@@ -127,15 +132,16 @@ body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { vis
 .hg-activity-summary:hover { color: var(--text); }
 .hg-workspace-chat { margin-bottom: 32px; }
 .hg-chat-heading h2, .hg-activity-heading h2 { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-medium); }
-.hg-chat-heading p { margin: 6px 0 14px; font-size: var(--fs-xs); color: var(--muted); }
+.hg-chat-heading p { margin: 6px 0 14px; font-size: var(--fs-md); color: var(--muted); }
 .hg-chat-form { display: flex; align-items: flex-end; padding: 10px; gap: 10px; background: var(--bg-3); border: 1px solid var(--border-strong); border-radius: var(--r-xl); }
-.hg-chat-form:focus-within { border-color: var(--focus-ring); }
-#hgChatInput { flex: 1; min-width: 0; min-height: 108px; max-height: 240px; field-sizing: content; resize: none; padding: 7px 4px; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); line-height: 1.5; }
+.hg-chat-form:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
+#hgChatInput { flex: 1; min-width: 0; min-height: 108px; max-height: 240px; field-sizing: content; resize: none; padding: 7px 4px; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-composer); line-height: 20px; letter-spacing: -.02em; }
+#hgChatInput::placeholder { color: var(--placeholder); }
 :root #hgChatInput:focus-visible { outline: none; }
 #hgChatSend { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border: 0; border-radius: 50%; background: var(--text); color: var(--bg-2); cursor: pointer; }
 #hgChatSend:disabled { opacity: .3; cursor: default; }
 .hg-chat-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.hg-chat-suggestions button { padding: 6px 9px; background: none; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.hg-chat-suggestions button { padding: 8px 10px; background: var(--btn); border: 0; border-radius: var(--r-sm); color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .hg-chat-suggestions button:hover { color: var(--text); background: var(--bg-hover); }
 .hg-chat-status { margin: 10px 0 0; color: var(--muted); font-size: var(--fs-xs); }
 .hg-chat-status:empty { display: none; }
@@ -205,14 +211,14 @@ body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { vis
 :is(#settingsView, .settings-pattern) .set-kv dd { overflow-wrap: anywhere; }
 #settingsView #licAct { flex-wrap: wrap; }
 #settingsView [data-settings-page][hidden] { display: none; }
-#homeGrid :is(button, input, select):focus-visible, #settingsView :is(button, input):focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
+#homeGrid :is(button, input, select):focus-visible, #settingsView :is(button, input):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 /* Last in the app cascade: component outline resets must not hide keyboard focus. */
-:root :is(button, input, textarea, select, [tabindex], [role="button"]):focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
-.tool-panel :is(button, input, textarea, select, [tabindex]):focus-visible { outline-color: color-mix(in oklch, var(--canvas-text) 24%, transparent); }
+:root :is(button, input, textarea, select, [tabindex], [role="button"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.tool-panel :is(button, input, textarea, select, [tabindex]):focus-visible { outline-color: color-mix(in oklch, var(--canvas-text) 55%, transparent); }
 .panel-dock :is(button, input, textarea, select, [tabindex]):focus-visible { outline-color: var(--focus-ring); }
 /* The floating quick input uses its rounded shell as the focus indicator. */
 :root #qeInput:focus-visible { outline: none; }
-#quickEdit:has(#qeInput:focus-visible) { border-color: color-mix(in oklch, var(--canvas-text) 24%, transparent); }
+#quickEdit:has(#qeInput:focus-visible) { border-color: color-mix(in oklch, var(--canvas-text) 55%, transparent); }
 @media (forced-colors: active) {
   :root :is(button, input, textarea, select, [tabindex], [role="button"]):focus-visible { outline-color: Highlight; }
   #quickEdit:has(#qeInput:focus-visible) { border-color: Highlight; }
@@ -253,3 +259,88 @@ body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { vis
 @media (max-width: 700px) {
   #settingsView { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 }
+
+/* Optional first-run choice, also available under General → Appearance. */
+.pn-picker { border: 0; padding: 0; min-width: 0; margin: 20px 0; container-type: inline-size; }
+.pn-picker legend { padding: 0; margin-bottom: 12px; font-size: var(--fs-md); font-weight: var(--fw-medium); }
+.pn-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.pn-options label { display: flex; align-items: flex-start; padding: 15px; gap: 10px; border-radius: var(--r-xl); background: var(--bg-3); border: 1px solid var(--border); cursor: pointer; }
+.pn-options label:hover { background: var(--btn); }
+.pn-options label:has(:checked) { border-color: var(--text); }
+.pn-options input { margin: 3px 0 0; flex: none; accent-color: var(--text); }
+.pn-options strong { display: block; color: var(--text); margin-bottom: 4px; font-weight: var(--fw-medium); font-size: var(--fs-md); }
+.pn-options span, .pn-picker p { line-height: 1.5; font-size: var(--fs-sm); color: var(--muted); text-wrap: pretty; }
+.pn-picker p { margin: 10px 0 0; }
+
+/* Project navigation is confined to the editor. The sidebar can still be
+   opened for its full set of actions without changing the saved layout. */
+#projectNav, #projectChats { display: none; }
+body.pn-sidebar.rail-collapsed { --rail-w: 200px; }
+body.pn-sidebar.rail-collapsed #projectsRail { display: flex; }
+body.pn-sidebar #railReopen, body[data-project-nav] :is(#projectsRail, #railReopen, #nativeChatTitle) { display: none; }
+body[data-project-nav] { --rail-w: 0px; --pn-inset: 10px; }
+body[data-project-nav]:not(.is-fullscreen):has(#projectNav.mac) { --pn-inset: 78px; }
+body[data-project-nav]:where(:not(.focus-mode, .settings-open, .home-active)) #projectNav {
+  position: fixed; inset: 0 0 auto 0; height: 38px; padding-inline: var(--pn-inset) 8px;
+  display: flex; gap: 4px; align-items: center; background: var(--bg); z-index: 44;
+  overflow-x: auto; scrollbar-width: none; -webkit-app-region: drag;
+}
+#projectNav button, #projectChats button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 28px; min-width: 0; padding: 0 8px; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-medium); border-radius: var(--r-sm); cursor: pointer; -webkit-app-region: no-drag; }
+#projectNav button:hover, #projectChats button:hover { color: var(--text); background: var(--bg-hover); }
+:is(#projectNav, #projectChats) button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+:is(#projectNav, #projectChats) button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#projectNav, #projectChats) button > svg { flex: none; }
+.pn-tab, .pn-chat { display: flex; align-items: center; min-width: 0; border-radius: var(--r-md); }
+.pn-tab { flex: none; max-width: 200px; }
+.pn-tab[aria-current], .pn-chat.active { background: var(--btn); }
+#projectNav .pn-tab[aria-current] button, #projectChats .pn-chat.active button { color: var(--text); }
+#projectNav button[data-nav=close], #projectChats button[data-nav^="hide-"] { width: 20px; padding: 0; height: 20px; margin-right: 4px; flex: none; }
+#projectNav img, .hg-menu .tnm-ic img, .pn-initial { width: 16px; height: 16px; flex: none; border-radius: var(--r-xs); }
+.pn-initial { display: grid; place-items: center; background: var(--bg-pressed); color: var(--text); text-transform: uppercase; font-size: var(--fs-xs); }
+#projectNav [data-nav=projects] { flex: none; }
+body[data-project-nav=tabs], body[data-project-nav=compact].sb-left-hidden { --pn-top: 38px; }
+body[data-project-nav=compact] { --pn-agent: 42px; }
+body[data-project-nav=compact]:not(.sb-left-hidden) #projectNav { width: var(--rdock-w); height: var(--pn-agent); gap: 2px; border-right: 1px solid var(--border); }
+body[data-project-nav=compact] #projectNav .pn-tab { max-width: 98px; }
+body[data-project-nav=compact] #projectNav .pn-tab[aria-current] { flex-shrink: 1; min-width: 54px; }
+body[data-project-nav=compact] #projectNav [data-nav=projects] { position: sticky; right: 0; background: var(--bg); }
+body[data-project-nav=compact] #projectNav button { padding-inline: 6px; }
+body[data-project-nav=solo] #projectNav { width: 82px; left: var(--pn-inset); height: 44px; padding: 0; background: transparent; -webkit-app-region: no-drag; }
+body[data-project-nav=solo] #projectNav [data-nav=projects] { max-width: 100%; color: var(--text); }
+body[data-project-nav=solo].sb-left-hidden #canvasHeader { padding-left: calc(var(--pn-inset) + 100px); }
+body[data-project-nav]:not(.home-active) #rightDock { top: var(--pn-agent, var(--pn-top, 0px)); }
+body[data-project-nav]:not(.home-active) :is(#canvasHeader, #panelDock, .panel-dock.left, #topbar) { top: var(--pn-top, 0px); }
+body[data-project-nav]:not(.home-active) #browserNav { top: calc(44px + var(--pn-top, 0px)); }
+body[data-project-nav]:not(.home-active) :is(#preview, #toolStrip) { top: calc(var(--bars-h) + var(--pn-top, 0px)); }
+body[data-project-nav]:not(.home-active) #rightDock:not(:has(> #pdFixedL .pd-sec)) > #rp-terminal > .tool-panel.homed > .tp-head {
+  height: 44px; min-height: 44px; padding-left: 12px;
+}
+body[data-project-nav=solo]:not(.home-active) #rightDock:not(:has(> #pdFixedL .pd-sec)) > #rp-terminal > .tool-panel.homed > .tp-head {
+  padding-left: calc(var(--pn-inset) + 84px); -webkit-app-region: no-drag;
+}
+body[data-project-nav=solo] #rightDock:has(> #pdFixedL .pd-sec) { top: 44px; }
+body[data-project-nav]:not(.home-active) #rightDock > .side-tabs { display: none; }
+body[data-project-nav] #nativeChatToolbar[hidden] { display: flex; }
+body[data-project-nav] #nativeChatToolbar[hidden] :is(.native-chat-modes, #nativeChatViewStatus) { display: none; }
+body[data-project-nav] #projectChats { display: flex; gap: 4px; align-items: center; min-width: 0; flex: 1; }
+#projectChats [data-nav=history] { padding: 0 4px; color: var(--text); }
+#projectChats [data-nav=new] { margin-left: auto; padding: 0 5px; flex: none; }
+#projectChats .pn-chat { flex: 1; }
+#projectChats .pn-chat button:first-child { padding-inline: 6px; justify-content: start; flex: 1; }
+#projectChats .pn-chat + [data-nav=history] { flex: none; }
+body[data-project-nav] .hg-menu { max-height: min(56vh, 420px); max-width: min(340px, 90vw); overflow-y: auto; }
+body[data-project-nav] .hg-menu button { overflow-wrap: anywhere; white-space: normal; }
+body[data-project-nav] .hg-menu [aria-checked=true] { background: var(--btn); }
+
+#projectChats [data-nav=history] span, #projectChats .pn-chat button:first-child span {
+  white-space: normal; text-align: left; line-height: 16px; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere;
+}
+#projectChats [data-nav=history]:has(span), #projectChats .pn-chat button:first-child { height: auto; min-height: 28px; padding-block: 2px; }
+body[data-project-nav] .native-chat-head { padding: 6px 10px; gap: 5px; }
+#projectChats .pn-chat { position: relative; }
+@media (hover: hover) and (pointer: fine) {
+  #projectChats .pn-chat [data-nav^="hide-"] { position: absolute; right: 0; opacity: 0; pointer-events: none; }
+  #projectChats .pn-chat:is(:hover, :focus-within) [data-nav^="hide-"] { opacity: 1; pointer-events: auto; background: var(--btn); box-shadow: var(--shadow-sm); }
+}
+body[data-project-nav] #settingsView .settings-sidebar { padding-top: 44px; }

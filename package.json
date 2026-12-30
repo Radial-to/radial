@@ -16,6 +16,7 @@
     "ui:audit": "node scripts/ui-audit.mts",
     "test": "node scripts/build.mts && node --import tsx --test test/*.test.*",
     "test:e2e": "node scripts/build.mts && node --test test/*.e2e.mts",
+    "test:chat": "node scripts/build.mts && sh scripts/test-chat.sh",
     "test:headless": "node scripts/build.mts && node --test test/headless.e2e.mts",
     "test:headless:browser": "node scripts/build.mts && RADIAL_BROWSER_REQUIRED=1 node --test test/headlessBrowser.e2e.mts",
     "test:headless:remote": "node scripts/build.mts && RADIAL_BROWSER_REQUIRED=1 node --test test/headlessRemote.e2e.mts",
@@ -24,6 +25,8 @@
     "find-icon": "node scripts/find-icon.mts",
     "icons": "node --env-file-if-exists=.env scripts/build-icons.mts",
     "icons:open": "node scripts/build-icons.mts --set open --out src/renderer/icons.open.gen.js",
+    "pack:windows": "node scripts/build.mts && electron-builder --win dir --x64 --publish never -c.productName=Radial -c.appId=to.radial.desktop -c.win.signAndEditExecutable=false -c.electronDist=node_modules/electron/dist -c.npmRebuild=false",
+    "pack:linux": "node scripts/build.mts && electron-builder --linux dir --publish never -c.electronDist=node_modules/electron/dist -c.npmRebuild=false",
     "pack": "CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/build.mts && electron-builder --dir",
     "dist": "node scripts/build.mts && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg zip",
     "test:corpus": "tsx scripts/corpus-check.mts",
@@ -79,6 +82,7 @@
     "@xterm/headless": "^6.0.0",
     "@xterm/xterm": "^6.0.0",
     "cuelume": "^0.1.2",
+    "diff": "9.0.0",
     "electron-updater": "6.8.10",
     "node-pty": "^1.1.0",
     "posthog-node": "^5.46.0",
@@ -115,6 +119,11 @@
         "to": "bin"
       }
     ],
+    "linux": {
+      "executableName": "radial-desktop",
+      "category": "Development",
+      "icon": "build/icon.png"
+    },
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
