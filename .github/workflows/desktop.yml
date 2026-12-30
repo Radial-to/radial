@@ -63,6 +63,9 @@ jobs:
           name: radial-linux-x64
           path: dist/radial-linux-x64.tar.gz
           retention-days: 7
+      - name: Verify Mac update and release contracts with fixtures
+        if: runner.os == 'macOS'
+        run: node --import tsx --test --test-concurrency=1 test/releaseCheck.test.ts test/updateCheck.test.ts test/updater.test.ts
       - name: Test local chat on Apple silicon
         if: runner.os == 'macOS'
         run: |

@@ -43,7 +43,7 @@ Some end-to-end tests work on a real site on your Mac and skip when it isn't the
 
 After `npm ci`, run `npm run test:chat` on macOS or Linux. The tests use temporary projects and stand-ins for the local agents. They need no agent login or Radial Cloud account. On macOS, the windows stay in the background. Linux needs Xvfb, xauth, and Electron’s system libraries.
 
-The Desktop workflow runs the same checks on Apple silicon and Linux when you push changes to the app or its tests. It also builds an unsigned app and opens a temporary site in it. It does not publish a build.
+The Desktop workflow runs the same checks on Apple silicon and Linux when you push changes to the app or its tests. The Mac job also tests the update feed and release package checks using fixtures. The workflow builds an unsigned app and opens a temporary site in it. It does not sign or publish a release.
 
 ## Try Windows or Linux
 
