@@ -1453,8 +1453,8 @@ body.rail-collapsed:not(.home-active):not(.layout-legacy) .right-dock .side-tabs
 #toolStrip .bn-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 :is(#canvasHeader, #browserNav, #toolStrip, .composer-modes) .bn-tool.active {
   color: var(--text);
-  background: color-mix(in srgb, var(--text) 16%, transparent);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 #toolStrip .bn-btn.active { background: var(--btn-primary); color: var(--on-btn-primary); }
 #toolStrip .ts-sep { width: 24px; height: 1px; background: var(--border); margin: 4px 0; flex-shrink: 0; }
