@@ -880,7 +880,7 @@ function openHomeMenu(anchor: HTMLElement, items: MenuAction[], last = false): v
     if (restore) anchor.focus();
   };
   const outside = (e: PointerEvent) => { if (!menu.contains(e.target as Node | null) && !anchor.contains(e.target as Node | null)) close(); };
-  const dismiss = () => close();
+  const dismiss = (event: Event) => { if (event.target !== menu) close(); };
   items.forEach((item) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -966,6 +966,7 @@ function renderHomeGrid(): void {
   cards.hidden = githubHome || choosingCopy || activityHome;
   const firstVisit = !anySites && hgFilter === 'all' && !choosingCopy && !$('hgSearch').value.trim();
   grid.classList.toggle('hg-start', !anySites);
+  projectNavigation.onboarding(firstVisit);
   // Lead with templates on the first visit, keeping keyboard order in sync.
   const starters = $('hgStarters');
   const next = anySites ? $('hgListHead') : $('hgWorkspaceChat');
@@ -2218,6 +2219,7 @@ function railSectionHeading(section: RailSection, label: string): string {
 }
 
 function renderProjectsRail(): void {
+  projectNavigation.render();
   const rail: RailProjectsElement = $('railProjects'); if (!rail) return;
   // Async title/status updates replace the rail's DOM. Keep the same action
   // focused so a keyboard activation cannot be lost between redraws.
@@ -2556,6 +2558,7 @@ async function restartProjectDevServer(tab: Tab | null | undefined): Promise<voi
 // (everything is offset by --rail-w); its header control stays in place.
 // Persisted across launches.
 function setRailCollapsed(on: boolean): void {
+  if (projectNavigation.toggleSidebar(on)) return;
   document.body.classList.toggle('rail-collapsed', on);
   try { localStorage.setItem('railCollapsed', on ? '1' : '0'); } catch {}
   (on ? $('railReopen') : $('railCollapse')).focus({ preventScroll: true });
@@ -5348,7 +5351,8 @@ function renderGlobalSettings(body: HTMLElement, s: SetupCheck | null | undefine
         <span><span class="appearance-title" id="appearance-sidebar-title">Transparent sidebar</span><span class="appearance-description" id="appearance-sidebar-description">Let your desktop show through the projects sidebar.</span></span>
         <input id="appearance-sidebar" type="checkbox" role="switch" aria-labelledby="appearance-sidebar-title" aria-describedby="appearance-sidebar-description" ${transparentSidebar() ? 'checked' : ''} />
       </label>
-    </div></div>`;
+    </div>
+    ${projectNavigation.picker(false)}</div>`;
 
   const af = autoFixAfterSync();
   const tb = devToolbarsOn();
@@ -5409,6 +5413,7 @@ function renderGlobalSettings(body: HTMLElement, s: SetupCheck | null | undefine
     group.setAttribute('aria-label', group.closest('.set-item')!.querySelector('.set-item-title')!.textContent!);
   });
 
+  projectNavigation.bindPicker(body);
   body.querySelectorAll<HTMLInputElement>('[name="appearance-theme"]').forEach((input) => { input.onchange = () => applyTheme(input.value); });
   body.querySelector<HTMLInputElement>('#appearance-sidebar')!.onchange = (e) => applySidebarTransparency((e.target as HTMLInputElement).checked);
   [...body.querySelectorAll<HTMLButtonElement>('.theme-seg button[data-af]')].forEach((b) => { b.onclick = () => { setAutoFixAfterSync(b.dataset.af === '1'); renderSettings(); }; });
@@ -16991,7 +16996,7 @@ window.radial.onMenuCommand(({ command, arg }) => {
       switchSidePane(arg); break;
     case 'open-pages': if (activeTab()) togglePagesPanel(true); break;
     case 'toggle-chrome-layout': setChromeLayout(chromeLayout() === 'classic' ? 'strip' : 'classic'); break;
-    case 'toggle-rail': setRailCollapsed(!document.body.classList.contains('rail-collapsed')); break;
+    case 'toggle-rail': setRailCollapsed(document.body.classList.contains('pn-sidebar') || (!document.body.dataset.projectNav && !document.body.classList.contains('rail-collapsed'))); break;
     case 'toggle-layout-legacy': {
       const next = localStorage.getItem('radial.layoutLegacy') === '1' ? '0' : '1';
       try { localStorage.setItem('radial.layoutLegacy', next); } catch {}

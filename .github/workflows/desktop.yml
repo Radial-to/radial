@@ -106,7 +106,7 @@ jobs:
         run: |
           $env:RADIAL_E2E_FOREGROUND = '1'
           $env:RADIAL_APP_PATH = (Resolve-Path 'dist/win-unpacked/Radial.exe').Path
-          node --test --test-concurrency=1 test/chatReading.e2e.mts test/desktopWorkspace.e2e.mts
+          node --test --test-concurrency=1 test/chatReading.e2e.mts test/desktopWorkspace.e2e.mts test/projectNavigation.e2e.mts
       - uses: actions/upload-artifact@v4
         with:
           name: radial-windows-x64

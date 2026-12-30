@@ -16,6 +16,7 @@
   <!-- Launch splash: the brand mark with a sweeping shimmer; fades out once the app is ready. -->
   <div id="appSplash" class="app-splash"><div class="splash-logo"></div></div>
   <div id="app">
+    <nav id="projectNav" aria-label="Open projects"></nav>
     <!-- Projects rail — open projects as a persistent vertical list. -->
     <aside id="projectsRail">
       <div class="rail-chrome"><button id="railCollapse" class="rail-collapse" aria-controls="projectsRail" aria-expanded="true" aria-label="Hide projects sidebar" data-tip="Hide sidebar (⌘⇧A)" data-tip-below></button></div>
@@ -160,6 +161,7 @@
               </div>
             </div>
             <button id="hgActivitySummary" class="hg-activity-summary" aria-label="View workspace activity">Checking workspace activity…</button>
+            <section id="hgNavigation" hidden></section>
             <section id="hgWorkspaceChat" class="hg-workspace-chat" aria-labelledby="hgChatTitle">
               <div class="hg-chat-heading"><h2 id="hgChatTitle">Ask your workspace</h2><p>Find a project or check what’s running on this computer.</p></div>
               <form id="hgChatForm" class="hg-chat-form">
@@ -484,6 +486,7 @@
         <!-- Agents are switched from the left sidebar rail; no in-pane launcher bar. -->
         <div id="nativeChatToolbar" class="native-chat-toolbar" hidden>
           <div class="native-chat-head">
+            <div id="projectChats"></div>
             <span id="nativeChatTitle" class="native-chat-title">Codex</span>
             <div class="native-chat-modes" role="group" aria-label="Conversation view"><button type="button" data-chat-view="chat" aria-label="Chat" title="Chat" aria-pressed="true"></button><button type="button" data-chat-view="terminal" aria-label="Terminal" title="Terminal" aria-pressed="false"></button></div>
           </div>
@@ -495,7 +498,7 @@
           <form id="nativeChatForm" class="native-chat-form"><textarea id="nativeChatInput" rows="2" aria-label="Message" placeholder="Ask about this project…"></textarea><div class="native-chat-composer-foot"><div class="native-chat-settings"><button id="nativeChatModel" type="button" aria-label="Choose model" aria-haspopup="menu" aria-expanded="false">Codex</button><button id="nativeChatEffort" type="button" aria-label="Reasoning effort" aria-haspopup="menu" aria-expanded="false" hidden></button><button id="nativeChatPermissions" type="button" aria-label="Permissions" aria-haspopup="menu" aria-expanded="false">Workspace access</button></div><div id="nativeChatStatus" class="native-chat-status" role="status"></div><button id="nativeChatStop" type="button" hidden>Stop</button><button id="nativeChatSend" type="submit" aria-label="Send message"></button></div></form>
         </div>
         <div id="terminals"></div>
-        <div id="termEmpty" class="term-empty" hidden>No chat yet. Use + New chat in the sidebar to start one.</div>
+        <div id="termEmpty" class="term-empty" hidden>No chat yet. Choose New chat to start one.</div>
         <div id="termOpening" class="term-empty" role="status" hidden><span class="shimmer-text"></span></div>
         <div class="agent-input" id="agentInputBar">
           <!-- Quick-actions row (above the input box). -->
@@ -744,6 +747,7 @@
   <script src="chat/composer.js"></script>
   <script src="vendor/fluid/chat.js"></script>
   <script src="nativeChat.js"></script>
+  <script src="projectNavigation.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

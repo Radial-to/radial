@@ -116,3 +116,7 @@ In Chat, keep the command and permission choices together. Only “Allow once”
 Use `confirmAction` for destructive confirmation and `promptText` for a short input request. Focus the safe action, trap focus, support Escape, and return focus. Do not bind Enter at document level to approve deletion regardless of which button is focused.
 
 Use `.composer` + `.composer-text` + `.composer-bar` for message entry. Floating comment/quick-edit surfaces retain their canvas skin. Never turn the terminal itself into a themed app card: its colors and selection are terminal behavior.
+
+### Project navigation
+
+Use the same radio group on first-run Home and in Settings → General → Appearance. Project tabs shows a single project name until a second project opens. Compact keeps project icons above the agent and shows the two most recent chat tabs. Hiding a tab keeps its conversation in history. Settings also offers the existing Sidebar layout. Each choice is local to the app profile. The sidebar remains available on Home and from the project menu.
