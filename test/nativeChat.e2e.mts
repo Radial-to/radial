@@ -253,6 +253,19 @@ test('local CLI chat renders streaming text, tools, approvals, and keeps chats p
     assert.equal(await working.locator('span').evaluate(el => getComputedStyle(el).animationName), 'none');
     await win.locator('#nativeChatStop').click();
     await working.waitFor({ state: 'hidden' });
+    await win.locator('#nativeChatInput').fill('Check the header spacing');
+    await win.locator('#nativeChatSend').click();
+    const row = win.locator('.native-chat-message.assistant + .native-chat-activity:has(+ #nativeChatWorking:not([hidden]))');
+    await row.waitFor();
+    const disclosure = row.getByRole('button', { name: /Ran a command/ });
+    assert.ok(await row.evaluate(el => el.getBoundingClientRect().top - el.previousElementSibling!.querySelector('.native-chat-body')!.getBoundingClientRect().bottom <= 10));
+    assert.equal(await working.evaluate(el => el.getBoundingClientRect().height), 1, 'Working remains accessible without a duplicate row');
+    assert.equal(await disclosure.evaluate(el => getComputedStyle(el, '::before').animationName), 'none');
+    await disclosure.click();
+    await row.getByText('cat index.html', { exact: true }).first().waitFor();
+    await win.locator('#nativeChatStop').click();
+    await working.waitFor({ state: 'hidden' });
+    assert.equal(await row.count(), 0);
     // Provider choice creates an empty native conversation; Shell stays a real terminal.
     await win.evaluate(() => { _engineAvail = { claude: true, codex: true, cursor: true }; });
     for (const [label, engine] of [['Claude Code', 'claude'], ['Cursor', 'cursor']]) {

@@ -41,6 +41,9 @@ body.native-chat #terminals, body.native-chat #termEmpty, body.native-chat #term
 .native-chat-approval > div:has([data-decision]) { gap: 6px; }
 .native-chat-approval .btn[data-decision] { font-size: var(--fs-xs); padding: 7px 8px; justify-content: center; flex: 1 0 auto; max-width: 100%; }
 .native-chat-approval > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.native-chat-approval:has(.chat-provider-choices) { flex: none; max-height: 45vh; overflow-y: auto; }
+.native-chat-approval:has(.chat-provider-choices) pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.45; }
+.native-chat-approval .chat-provider-choices .btn { width: 100%; height: auto; justify-content: flex-start; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 .native-chat-command-rule { display: block; margin-top: 8px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .native-chat-approval label { display: block; line-height: 1.5; }
 .native-chat-approval input { width: 100%; margin: 8px 0 12px; }

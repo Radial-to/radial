@@ -58,8 +58,15 @@ if (args.includes('--remote')) {
       broadcast({method:'turn/started',params:{threadId:thread,turn:{id:'turn-'+turn}}});
       const user={id:'user-'+turn,type:'userMessage',content:m.params.input};history.push(user);
       broadcast({method:'item/completed',params:{threadId:thread,item:user}});
+      const holdAfterTool = m.params.input.some(item => item.text === 'Check the header spacing');
+      if (holdAfterTool) {
+        const note = {id:'note-'+turn,type:'agentMessage',text:'I’ll check the header styles and verify the spacing at a few screen sizes.'};
+        history.push(note);
+        broadcast({method:'item/completed',params:{threadId:thread,item:note}});
+      }
       const tool={id:'tool-'+turn,type:'commandExecution',command:'cat index.html',aggregatedOutput:'<h1>Hello</h1>',status:'completed'};history.push(tool);
       broadcast({method:'item/completed',params:{threadId:thread,item:tool}});
+      if (holdAfterTool) return;
       if (m.params.input.some(item => item.text?.endsWith('Shorten the headline and tighten the spacing'))) {
         const edit = {id:'edit-'+turn, type:'fileChange', status:'completed', changes:[
           {path:'index.html',diff:'@@ -1 +1 @@\n-<h1>Our design studio</h1>\n+<h1>Our studio</h1>\n'},

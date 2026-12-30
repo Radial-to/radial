@@ -34,7 +34,7 @@ for (const engine of ['claude', 'cursor'] satisfies ChatEngine[]) test(`${engine
   const app = await launchApp({
     executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
     args: process.env.RADIAL_APP_PATH ? [] : ['.'],
-    env: { ...process.env, RADIAL_USERDATA: dir, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CURSOR_CONFIG_DIR: path.join(dir, 'cursor'), RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLAUDE: fixture, RADIAL_CHAT_TEST_CURSOR: fixture, RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' },
+    env: { ...process.env, RADIAL_USERDATA: dir, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CURSOR_CONFIG_DIR: path.join(dir, 'cursor'), RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLAUDE: fixture, RADIAL_CHAT_TEST_CURSOR: fixture, RADIAL_NATIVE_FIXTURE_TRUST: '1', RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' },
   });
   try {
     const page = await app.firstWindow();
@@ -51,10 +51,21 @@ for (const engine of ['claude', 'cursor'] satisfies ChatEngine[]) test(`${engine
     }
     await page.locator('#nativeChatInput').fill('Start the native response');
     await page.locator('#nativeChatSend').click();
+    if (engine === 'claude') {
+      const question = page.locator('#nativeChatApproval');
+      await question.getByText(/Accessing workspace/).waitFor();
+      assert.equal(await page.locator('#nativeChatWorking').isVisible(), false);
+      assert.equal(await page.locator('#nativeChatTerminalNotice').isVisible(), false);
+      assert.equal(await page.locator('.native-chat-message.assistant').count(), 0);
+      await question.getByRole('button', { name: 'Yes, I trust this folder' }).click();
+      await question.waitFor({ state: 'hidden' });
+    }
     await page.locator('.native-chat-message.assistant').filter({ hasText: 'Response in progress 1' }).waitFor();
     const initial = await session();
     assert.ok(initial.terminalId, 'Chat starts the real native PTY before switching views');
     const fixtureState = (): FixtureState => JSON.parse(fs.readFileSync(path.join(dir, 'native-fixture', initial.threadId + '.state.json'), 'utf8'));
+    assert.equal(fixtureState().prompts.length, 1);
+    assert.equal(initial.terminalHasInput, false);
     const command = (value: FixtureCommand) => fs.appendFileSync(path.join(dir, 'native-fixture', initial.threadId + '.commands.jsonl'), JSON.stringify(value) + '\n');
     // Observe any confirmation, including a modal that briefly opens and closes.
     await page.evaluate(() => {

@@ -10,7 +10,7 @@ import { Terminal } from '@xterm/headless';
 import { childEnv, cliCommand, windowsHookNode } from '../env';
 import * as projectData from '../projectData';
 import * as permissions from '../../shared/chatPermissions';
-import { asksOwnQuestion } from '../../shared/cliQuestion';
+import { answerQuestion, asksAfterTyping, asksOwnQuestion, readQuestion } from '../../shared/cliQuestion';
 import { binary, claudeItems, linkCursorStore } from './providers';
 import type { ClaudeRecord, ProviderEngine, ProviderItem, ProviderOptions, ProviderRequestParams, ProviderResults, ProviderTurnParams } from './providers';
 import type * as terminalModule from '../terminal';
@@ -23,7 +23,7 @@ export class SavedTerminalExited extends Error {}
  * The chat a native terminal serves (nativeChat's session): read for its thread,
  * title and settings, and updated with the terminal's id, input state and notices.
  */
-export type InteractiveSession = Pick<ChatSession, 'id' | 'threadId' | 'turnId' | 'title' | 'home' | 'state' | 'keepAwake' | 'providerPersisted' | 'terminalId' | 'nativeTerminal' | 'terminalHasInput' | 'nativeInputNotice' | 'nativePendingPrompt' | 'permissionMode' | 'model' | 'resolvedModel' | 'modelName' | 'initialPrompt'>;
+export type InteractiveSession = Pick<ChatSession, 'id' | 'threadId' | 'turnId' | 'title' | 'home' | 'state' | 'keepAwake' | 'providerPersisted' | 'terminalId' | 'nativeTerminal' | 'terminalHasInput' | 'nativeInputNotice' | 'nativeQuestion' | 'nativePendingPrompt' | 'permissionMode' | 'model' | 'resolvedModel' | 'modelName' | 'initialPrompt'>;
 /**
  * The PTY daemon's client as the transport uses it: terminal.ts's own functions
  * (nativeChat passes the module itself). attach is optional: the tests' stand-ins
@@ -160,6 +160,8 @@ class InteractiveTransport {
   declare closed?: boolean;
   declare controlsTimer?: NodeJS.Timeout | null;
   declare controlsDirty?: boolean;
+  private questionKey?: string;
+  private answering = false;
   /** The hook journal (events.jsonl); set by initialize. */
   declare journal: string;
   declare threadId?: string | null;
@@ -352,6 +354,42 @@ class InteractiveTransport {
     const buffer = this.screen.buffer.active;
     return Array.from({ length: this.screen.rows }, (_, i) => buffer.getLine(buffer.viewportY + i)?.translateToString(true) || '').join('\n');
   }
+  private questionScreen(screen = this.screenText()) {
+    return { screen, engine: this.engine, cols: this.screen.cols, alive: !this.closed };
+  }
+  private syncQuestion(text: string, asking: boolean) {
+    const q = asking ? readQuestion(text, this.questionScreen(text)) : null;
+    const visible = q && !q.scrolls && (q.takes === 'option' || q.takes === 'enter') ? q : null;
+    if (visible?.key === this.questionKey) return;
+    this.questionKey = visible?.key;
+    this.session.nativeQuestion = visible ? { id: randomUUID(), text: visible.text, options: visible.options } : undefined;
+    this.event('native/input');
+  }
+  async answerNative(id: string, choice: number | 'continue', active: () => boolean) {
+    const question = this.session.nativeQuestion, expectKey = this.questionKey;
+    const allowed = () => active() && !this.closed && this.session.nativeQuestion?.id === id && !this.pendingPrompt?.delivering;
+    if (!question || !expectKey || !allowed() || this.answering) throw new Error('This question is no longer active.');
+    if (choice === 'continue' ? question.options.length : !question.options.some(o => o.number === choice)) throw new Error('Choose one of the available options.');
+    this.answering = true;
+    try {
+      // Only the already displayed menu can receive navigation and Enter.
+      // Check the screen synchronously at each write, even between redraws.
+      const result = await answerQuestion({
+        id: this.engine, agent: true, read: () => this.questionScreen(), paste: () => 'other-input',
+        press: keys => {
+          const view = this.questionScreen(), now = readQuestion(view.screen, view);
+          if (!allowed() || !this.terminalId || now?.key !== expectKey ||
+              (keys === '\r' && choice !== 'continue' && now.focused !== choice)) return 'other-input';
+          this.terminal.write(this.terminalId, keys);
+          return true;
+        },
+      }, { answer: choice === 'continue' ? null : String(choice), text: null }, { expectKey, deadline: Date.now() + 12000 });
+      if (!result.ok) throw new Error('The provider did not confirm that choice. Check the current question before trying again.');
+    } finally {
+      this.answering = false;
+      if (!this.closed) this.readControls();
+    }
+  }
   readControls(): void {
     // These checks only gate input delivery/show native controls. Task state and
     // completion always come from native records, never a spinner/quiet timer.
@@ -361,11 +399,12 @@ class InteractiveTransport {
     // the chosen option: a message delivered there is lost, and its Enter answers
     // the question for the person.
     const asking = asksOwnQuestion(text);
+    this.syncQuestion(text, asking);
     const prompt = !asking && (this.engine === 'claude' ? /(?:^|\n)\s*❯[ \u00a0]/.test(text) : /(?:^|\n)\s*→ (?:Plan, search, build anything|Add a follow-up)/.test(text));
     this.ready = prompt;
     const input = this.engine === 'claude' ? [...text.matchAll(/(?:^|\n)\s*❯[ \u00a0]([^\n]*)/g)].at(-1)?.[1] : null;
     const empty = this.engine === 'claude' ? input != null && !input.trim() : /(?:^|\n)\s*→ (?:Plan, search, build anything|Add a follow-up)\s*(?:\n|$)/.test(text);
-    if ((this.mayClearDraft || this.setupInput) && empty && this.session.terminalHasInput) {
+    if (prompt && (this.mayClearDraft || this.setupInput) && empty && this.session.terminalHasInput) {
       this.mayClearDraft = false; this.setupInput = false; this.session.terminalHasInput = false; this.event('native/input');
     }
     if (asking || (/trust this (?:folder|workspace)|trust the files|sign in|log in|allow this|approve|run this command|permission required/i.test(text.slice(-2200)) && !prompt)) {
@@ -375,6 +414,9 @@ class InteractiveTransport {
   noteInput(data: string): void {
     if (terminalReply(data)) return;
     this.inputAt = Date.now(); // someone is typing in Terminal: watch for the prompt they submit
+    // Navigating a provider menu is not a message draft. Never clear a real
+    // draft just because the user answered a question over it.
+    if (this.session.nativeQuestion && /^(?:\r|\x1b\[[AB])$/.test(data) && asksOwnQuestion(this.screenText())) return;
     if (!this.ready && this.pendingPrompt && !this.pendingPrompt.delivering) this.setupInput = true;
     if (this.turnId && data === (this.engine === 'claude' ? '\x1b' : '\x03')) {
       this.interruptRequested = true; this.activityAt = Date.now(); this.mayClearDraft = true; return;
@@ -579,8 +621,14 @@ class InteractiveTransport {
     throw new Error('Unsupported native terminal operation: ' + method);
   }
   async deliver(pending: PendingPrompt): Promise<void> {
-    while ((!this.ready || this.session.terminalHasInput) && !this.closed && this.pendingPrompt === pending) {
-      this.nativeStatus(this.ready ? 'Your unsent message is still in Terminal. Finish or clear it there before continuing.' : 'Open Terminal to finish CLI setup. Your message is waiting here.');
+    const waitingSince = Date.now();
+    // The latest screen can be ahead of the throttled controls scan.
+    while (!this.closed && this.pendingPrompt === pending && (!this.ready || this.session.terminalHasInput || asksOwnQuestion(this.screenText()))) {
+      // A cold CLI drawing its first frame isn't asking for a setup action.
+      if (this.ready && this.session.terminalHasInput) this.nativeStatus('Your unsent message is still in Terminal. Finish or clear it there before continuing.');
+      else if (!this.session.nativeInputNotice && !this.session.nativeQuestion && Date.now() - waitingSince >= 10000) {
+        this.nativeStatus('The provider is still starting. Your message is waiting here.');
+      }
       await delay(100);
     }
     if (this.closed || this.pendingPrompt !== pending) return;
@@ -589,10 +637,16 @@ class InteractiveTransport {
     this.terminal.write(this.terminalId!, '\x1b[200~' + pending.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n') + '\x1b[201~'); // initialize sets it before it or turn/start delivers
     await delay(100);
     if (this.closed || this.pendingPrompt !== pending) return;
+    // Never let submission of the draft double as approval of a late dialog.
+    // The paste may already be in the provider editor, so don't replay it.
+    if (asksAfterTyping(this.screenText(), pending.text)) {
+      this.pendingPrompt = null; this.session.nativePendingPrompt = null; this.session.terminalHasInput = true;
+      throw new Error('The provider asked a question before your message could be submitted. Its draft was left untouched.');
+    }
     this.terminal.write(this.terminalId!, '\r'); this.pendingPrompt = null; this.activityAt = Date.now();
   }
   // Detaching the observer does not terminate the terminal or its work.
-  close(): void { this.closed = true; clearInterval(this.timer); clearTimeout(this.controlsTimer as NodeJS.Timeout | undefined); /* a null timer is a no-op; @types/node leaves null out */ this.screen.dispose(); }
+  close(): void { this.closed = true; delete this.session.nativeQuestion; clearInterval(this.timer); clearTimeout(this.controlsTimer as NodeJS.Timeout | undefined); /* a null timer is a no-op; @types/node leaves null out */ this.screen.dispose(); }
   async shutdown(): Promise<never> { throw new Error('Change native CLI settings in Terminal. The running session will be kept.'); }
 }
 
