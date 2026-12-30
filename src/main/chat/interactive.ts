@@ -353,10 +353,27 @@ class InteractiveTransport {
     return args;
   }
   data(data: string): void { if (!this.closed) this.screen.write(data); }
-  resize(cols: number, rows: number): void { if (!this.closed) this.screen.resize(Math.max(20, cols), Math.max(5, rows)); }
+  resize(cols: number, rows: number): void {
+    if (this.closed) return;
+    const width = Math.max(20, cols), height = Math.max(5, rows);
+    if (width === this.screen.cols && height === this.screen.rows) return;
+    this.screen.resize(width, height);
+    // Reflow can hide a question's frame without another write from the CLI.
+    this.readControls();
+  }
   screenText(): string {
     const buffer = this.screen.buffer.active;
-    return Array.from({ length: this.screen.rows }, (_, i) => buffer.getLine(buffer.viewportY + i)?.translateToString(true) || '').join('\n');
+    // A soft wrap can split a divider, word or option. Preserve spaces at
+    // those boundaries and only treat the CLI's own line breaks as new rows.
+    const lines: string[] = [];
+    let row = buffer.getLine(buffer.viewportY), line = '';
+    for (let i = 0; i < this.screen.rows; i++) {
+      const next = i + 1 < this.screen.rows ? buffer.getLine(buffer.viewportY + i + 1) : undefined;
+      line += row?.translateToString(!next?.isWrapped) || '';
+      if (!next?.isWrapped) { lines.push(line); line = ''; }
+      row = next;
+    }
+    return lines.join('\n');
   }
   private questionScreen(screen = this.screenText()) {
     return { screen, engine: this.engine, cols: this.screen.cols, alive: !this.closed };

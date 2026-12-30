@@ -18836,6 +18836,8 @@ async function handTaskToChat(tab: Tab, chat: ChatSession, task: string, label: 
   await showTerminal(tab, term);
   term._spawnedAt ||= chat.createdAt; // so whenTermReady waits out its CLI's first paint
   await whenTermReady(term);
+  // The terminal can already show a question before Chat's next controls update.
+  if (await termAsking(term)) return null;
   const ready = await window.RadialNativeChat.firstChat(tab);
   // A question answered in Chat has no Terminal notice. Let startTaskChat
   // own the pending message so it survives the switch to Chat for approval.

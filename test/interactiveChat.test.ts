@@ -158,6 +158,46 @@ test('a trust choice is not an unsent draft when Claude shows a placeholder afte
   assert.equal(f.writes.filter(w => w.data.includes('Check the header')).length, 1);
 });
 
+test('a trust question survives terminal reflow and a narrower redraw during approval', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  const trust = (cols: number, second: boolean) => [
+    '─'.repeat(cols), ' Accessing workspace:', ' Sample website',
+    ' Quick safety check: Is this a project you created or one you trust?',
+    (second ? '   ' : ' ❯ ') + 'No, exit', (second ? ' ❯ ' : '   ') + 'Yes, I trust this folder',
+    ' Enter to confirm · Esc to cancel',
+  ].join('\r\n');
+  await f.render(trust(80, false));
+  const question = f.session.nativeQuestion!;
+  f.transport.resize(38, 24); // the 80-column rule wraps to 38 + 38 + 4
+  assert.equal(f.session.nativeQuestion?.id, question.id);
+  const answering = f.transport.answerNative(question.id, 2, () => true);
+  await flush(); await f.advance(700);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[B']);
+  await f.render(trust(38, true));
+  assert.equal(f.session.nativeQuestion?.id, question.id);
+  await f.advance(100); await f.advance(700); await f.advance(150);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[B', '\r']);
+  await f.render('❯ ');
+  await f.advance(100); await f.advance(700); await answering;
+  assert.equal(f.session.nativeQuestion, undefined);
+  assert.ok(!f.session.nativeInputNotice);
+});
+
+test('widening the terminal retires an unframed approval before the next write', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  const menu = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n');
+  await f.render(menu);
+  const id = f.session.nativeQuestion!.id;
+  f.transport.resize(120, 24);
+  assert.equal(f.session.nativeQuestion?.id, undefined);
+  assert.ok(f.session.nativeInputNotice);
+  await assert.rejects(f.transport.answerNative(id, 1, () => true), /no longer active/);
+  await f.render(menu.replace('─'.repeat(80), '─'.repeat(120)));
+  assert.ok(f.session.nativeQuestion && f.session.nativeQuestion.id !== id);
+  assert.ok(!f.session.nativeInputNotice);
+  assert.deepEqual(f.writes, []);
+});
+
 test('an answered command resumes in Chat without a Terminal notice or an idle prompt', async t => {
   const f = fixture(t, 'claude'); await f.initialize();
   f.hooks([{ hook_event_name: 'UserPromptSubmit', prompt_id: 'mid-turn' }]); await f.transport.scanHooks();

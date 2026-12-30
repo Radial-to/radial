@@ -100,6 +100,7 @@ function showTrust() {
     (focused === 1 ? ' ❯ ' : '   ') + 'No, exit', (focused === 2 ? ' ❯ ' : '   ') + 'Yes, I trust this folder',
     ' Enter to confirm · Esc to cancel'].join('\r\n'));
 }
+process.stdout.on('resize', () => { if (trust) showTrust(); });
 process.stdin.on('data', data => {
   if (trust) {
     if (data === '\x1b[B' || data === '\x1b[A') { focused = focused === 1 ? 2 : 1; showTrust(); }
