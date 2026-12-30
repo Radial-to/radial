@@ -1324,12 +1324,13 @@
       if ((event.revision || 0) < known) return;
       // Apply message patches only to the visible chat. For a background
       // chat the summary invalidates any cached transcript.
-      const { messagePatch: patch, ...session }: ChatEvent & { messages?: ChatMessage[] } = event;
+      const { messagePatch, ...session }: ChatEvent & { messages?: ChatMessage[] } = event;
       if (session.id === current?.id) {
-        const base = current.messages;
-        if (patch && patch.from === 0) session.messages = patch.messages;
-        else if (patch && Array.isArray(base) && base.length >= patch.from) session.messages = base.slice(0, patch.from).concat(patch.messages);
-        else { session.messages = base || []; resync(session.id); }
+        const messages = cache.applyPatch(current, event);
+        // Keep the sidebar up to date, but don't mark an incomplete
+        // transcript as current or cache it for reuse on the next switch.
+        if (!messages) { remember(session); resync(session.id); return; }
+        session.messages = messages;
       }
       remember(session);
       if (session.id === current?.id) {

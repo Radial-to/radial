@@ -1,10 +1,11 @@
-import type { ChatMessage, ChatSession, ChatSummary } from '../../shared/radialApi';
+import type { ChatEvent, ChatMessage, ChatSession, ChatSummary } from '../../shared/radialApi';
 
 /** Keep all sidebar entries, but only the two most recently viewed transcripts.
  * A background event replaces its chat with a summary, invalidating reuse. */
 export class HistoryCache {
   private readonly records = new Map<string, ChatSummary | ChatSession>();
   private readonly recent = new Set<string>();
+  private readonly streamBuffers = new WeakSet<ChatMessage[]>();
 
   get(id: string) { return this.records.get(id); }
   values() { return this.records.values(); }
@@ -16,6 +17,7 @@ export class HistoryCache {
     this.records.set(id, session);
     this.recent.delete(id);
     if (!('messages' in session)) return;
+    if (session.state !== 'working') this.streamBuffers.delete(session.messages);
     this.recent.add(id);
     if (this.recent.size > 2) {
       const oldest = this.recent.values().next().value!;
@@ -23,6 +25,26 @@ export class HistoryCache {
       const { messages, ...summary } = this.records.get(oldest) as ChatSession;
       this.records.set(oldest, { ...summary, messageCount: messages.length });
     }
+  }
+
+  /** Only write into arrays we made for the live stream. IPC snapshots can be
+   * frozen, and a saved idle transcript may still be in use by the sidebar. */
+  applyPatch(current: ChatSession, event: ChatEvent): ChatMessage[] | undefined {
+    const base = current.messages, patch = event.messagePatch;
+    if (!patch || current.id !== event.id) return undefined;
+    const { from, messages } = patch;
+    if (from === 0) return messages;
+    // A missed event may have changed an earlier row without changing the
+    // length. Wait for a full snapshot before accepting another partial tail.
+    if (from > base.length || (event.revision || 0) > (current.revision || 0) + 1) return undefined;
+    if (from === base.length && !messages.length) return base;
+    const result = this.streamBuffers.has(base) ? base : base.slice(0, from);
+    // A tool finishing can replace several rows. A long tail can exceed
+    // the argument limit of push(...messages).
+    for (let i = 0; i < messages.length; i++) result[from + i] = messages[i];
+    result.length = from + messages.length;
+    this.streamBuffers.add(result);
+    return result;
   }
 
   reuse(summary: ChatSummary): ChatSession | undefined {

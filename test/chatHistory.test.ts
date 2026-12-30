@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HistoryCache, visibleGroups } from '../src/renderer/chat/history';
-import type { ChatMessage, ChatSummary } from '../src/shared/radialApi';
+import type { ChatEvent, ChatMessage, ChatSummary } from '../src/shared/radialApi';
 
 const idle = { home: false, state: 'idle' } as const;
 function summary(id: string, revision = 1): ChatSummary {
@@ -10,6 +10,55 @@ function summary(id: string, revision = 1): ChatSummary {
 const user = (id: string): ChatMessage => ({ id, role: 'user', text: id });
 const reply = (id: string): ChatMessage => ({ id, role: 'assistant', text: id });
 const edit = (id: string): ChatMessage => ({ id, role: 'tool', text: id, status: 'completed', changes: [{ path: id }] });
+
+function update(revision: number, from: number, ...messages: ChatMessage[]): ChatEvent {
+  return { ...summary('a', revision), state: 'working', messageCount: from + messages.length, messagePatch: { from, messages } };
+}
+
+test('streaming a reply only reads the unchanged history once and leaves saved snapshots alone', () => {
+  const cache = new HistoryCache();
+  const messages = Array.from({ length: 10000 }, (_, i) => (i % 2 ? reply : user)(String(i)));
+  Object.freeze(messages);
+  const saved = { ...summary('a'), messages };
+  const first = update(2, 9999, reply('first'));
+  const live = cache.applyPatch(saved, first)!;
+  assert.equal(messages.at(-1)?.text, '9999');
+  assert.equal(live.at(-1)?.text, 'first');
+  Object.defineProperty(live, 0, { get() { throw new Error('copied the old turns again'); } });
+  const working = { ...first, messages: live };
+  cache.remember(working);
+  const next = update(3, 9999, reply('second'));
+  assert.equal(cache.applyPatch(working, next), live);
+  assert.equal(live.at(-1)?.text, 'second');
+  assert.equal(cache.applyPatch({ ...next, messages: live }, update(4, 10000)), live, 'metadata only');
+});
+
+test('a finished stream can be reused without a later turn changing its messages', () => {
+  const cache = new HistoryCache();
+  const saved = { ...summary('a'), messages: [user('question')] };
+  const start = update(2, 1, edit('command'), reply('partial'));
+  const live = cache.applyPatch(saved, start)!;
+  const done = { ...update(3, 1, reply('complete')), state: 'idle' } as const;
+  const final = cache.applyPatch({ ...start, messages: live }, done)!;
+  assert.deepEqual(final, [user('question'), reply('complete')], 'a shorter replacement drops the previous tail');
+  cache.remember({ ...done, messages: final });
+  const reopened = cache.reuse(done)!;
+  const next = cache.applyPatch(reopened, update(4, 2, user('another')))!;
+  assert.equal(next.length, 3);
+  assert.deepEqual(final, [user('question'), reply('complete')]);
+});
+
+test('a delayed snapshot cannot supply a stale prefix after a missed tool completion', () => {
+  const cache = new HistoryCache();
+  const stale = { ...summary('a'), messages: [{ ...edit('tool'), status: 'inProgress' }, reply('partial')] };
+  // Revision 2 finished the tool. Revision 3 only includes the assistant row.
+  const tail = update(3, 1, reply('complete'));
+  assert.equal(cache.applyPatch(stale, tail), undefined);
+  assert.equal(cache.applyPatch(stale, update(2, 3, reply('too far'))), undefined);
+  const snapshot = update(4, 0, edit('tool'), reply('complete'));
+  assert.deepEqual(cache.applyPatch(stale, snapshot), [edit('tool'), reply('complete')]);
+  assert.deepEqual(cache.applyPatch(stale, update(5, 0)), []);
+});
 
 test('switching between two idle chats reuses messages but takes fresh preview metadata', () => {
   const cache = new HistoryCache();
