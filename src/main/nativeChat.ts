@@ -1121,6 +1121,12 @@ class NativeChat {
     transport?.close();
     this.changed(s);
   }
+  private cancelNativePrompt(s: ChatSession): void {
+    s.nativePendingPrompt = null;
+    // Keep the local row for Retry, but never pair the next message typed
+    // in Terminal with a Chat prompt that will no longer be delivered.
+    s.pendingUserId = null;
+  }
   terminalExited(id: string): void {
     if (this.closing) return;
     const s = [...this.sessions.values()].find(session => session.terminalId === id);
@@ -1130,7 +1136,7 @@ class NativeChat {
       // Keep the prompt in chat history for Retry without pasting it again
       // just because the user opens a replacement terminal.
       s.terminalId = null;
-      s.nativePendingPrompt = null;
+      this.cancelNativePrompt(s);
       s.terminalHasInput = false;
       s.nativeInputNotice = '';
       this.disconnected(s, 'The native CLI exited. Send a message to resume this conversation.');
@@ -1369,7 +1375,7 @@ class NativeChat {
       if (transport) { transport.pendingPrompt = null; transport.close(); this.live.delete(id); }
       const terminalId = s.terminalId; s.terminalId = null;
       if (terminalId) this.terminal?.kill(terminalId);
-      s.nativePendingPrompt = null; s.nativeInputNotice = ''; s.terminalHasInput = false;
+      this.cancelNativePrompt(s); s.nativeInputNotice = ''; s.terminalHasInput = false;
       s.state = 'idle'; s.turnId = null; s.approval = null; s.approvals = [];
     } else {
       if (s.terminalId) { const terminalId = s.terminalId; s.terminalId = null; this.terminal?.kill(terminalId); }
@@ -1457,12 +1463,15 @@ class NativeChat {
     return job.finally(() => this.stopping.delete(id));
   }
   async stopTurn(id: string): Promise<ChatSession> {
-    this.starting.delete(id);
+    const starting = this.starting.delete(id);
     clearTimeout(this.queueTimers.get(id)); this.get(id).queuePaused = true;
     const s = this.get(id), transport = this.live.get(id);
-    if (transport?.nativeTerminal && transport.pendingPrompt) {
-      if (transport.pendingPrompt.delivering) s.terminalHasInput = true;
-      transport.pendingPrompt = null; transport.turnId = null; s.nativePendingPrompt = null; s.nativeInputNotice = s.terminalHasInput ? 'Your unsent message is still in Terminal.' : '';
+    // The Chat row exists even while the terminal is opening, before the
+    // transport has a pending prompt of its own.
+    if (transport?.nativeTerminal && (transport.pendingPrompt || (starting && !s.turnId))) {
+      if (transport.pendingPrompt?.delivering) s.terminalHasInput = true;
+      transport.pendingPrompt = null; transport.turnId = null; this.cancelNativePrompt(s);
+      s.nativeInputNotice = s.terminalHasInput ? 'Your unsent message is still in Terminal.' : '';
     } else if (transport && s.turnId) {
       if (s.engine === 'codex') await transport.request('turn/interrupt', { threadId: s.threadId, turnId: s.turnId });
       else await this.interruptProviderTurn(s);

@@ -197,24 +197,59 @@ test('queued Chat messages continue on the same native CLI while Terminal is vis
   assert.equal(f.starts.length, 1); assert.deepEqual(f.kills, []); assert.equal(chat.live.get(s.id), transport);
 });
 
-test('opening a fresh terminal after a crash does not replay a waiting Chat prompt', async t => {
+for (const reason of ['a crash', 'Stop', 'archiving'] as const) test(`after ${reason}, Terminal neither replays a waiting Chat prompt nor hides the next request`, async t => {
   const f = fixture(t), chat = f.chat();
   const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
   await chat.send(s.id, 'Waiting for setup');
   assert.equal(s.nativePendingPrompt?.text, 'Waiting for setup');
   chat.enqueue(s.id, 'Follow-up');
-  f.terminal.list = async () => [];
-  chat.terminalExited('pty');
+  if (reason === 'Stop') await chat.stop(s.id);
+  else {
+    f.terminal.list = async () => [];
+    if (reason === 'a crash') chat.terminalExited('pty');
+    else { await chat.archive(s.id); await chat.update(s.id, { archived: false }); }
+  }
   await chat.setView(s.id, 'terminal');
-  const replacement = chat.live.get(s.id) as Interactive;
-  clearInterval(replacement.timer);
-  await f.render('→ Plan, search, build anything', replacement);
+  const terminal = chat.live.get(s.id) as Interactive;
+  clearInterval(terminal.timer);
+  await f.render('→ Plan, search, build anything', terminal);
   await f.advance(100); await f.advance(100);
-  assert.equal(f.starts.length, 2);
+  assert.equal(f.starts.length, reason === 'Stop' ? 1 : 2);
   assert.deepEqual(f.writes, []);
   assert.deepEqual(s.messages.map(m => m.text), ['Waiting for setup']);
   assert.equal(s.queuePaused, true);
   assert.equal(s.queue?.[0].text, 'Follow-up');
+  f.append([user('A different request', 'new'), answer('New reply'), ended]);
+  await terminal.scan();
+  assert.deepEqual(s.messages.map(m => m.text), ['Waiting for setup', 'A different request', 'New reply']);
+  assert.equal(s.messages[0].cliId, undefined, 'the original prompt was never submitted');
+});
+
+// Once the launch starts, let the test decide when the terminal ID arrives.
+function holdTerminalStart(f: ReturnType<typeof fixture>): Promise<(id: string) => void> {
+  return new Promise(entered => {
+    f.terminal.start = async (_cwd, options) => {
+      f.starts.push(options);
+      return new Promise<string>(release => entered(release));
+    };
+  });
+}
+
+test('Stop while the terminal starts leaves the first typed request separate from the cancelled prompt', async t => {
+  const f = fixture(t), chat = f.chat();
+  const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  const entered = holdTerminalStart(f);
+  const sending = chat.send(s.id, 'Cancelled');
+  const release = await entered;
+  await chat.stop(s.id);
+  release('pty'); await sending;
+  await chat.setView(s.id, 'terminal');
+  const terminal = chat.live.get(s.id) as Interactive;
+  clearInterval(terminal.timer);
+  f.append([user('Typed in Terminal', 'new'), answer('Done'), ended]);
+  await terminal.scan();
+  assert.deepEqual(s.messages.map(m => m.text), ['Cancelled', 'Typed in Terminal', 'Done']);
+  assert.deepEqual(f.writes, []);
 });
 
 test('restart reattaches a running native conversation and replays tool history without relaunching', async t => {
@@ -303,11 +338,9 @@ for (const source of ['busy-status', 'terminal-Escape']) test(`Claude ${source} 
 test('archiving during native CLI startup terminates the late PTY without restoring the archived session', async t => {
   const f = fixture(t), chat = f.chat();
   const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
-  let release!: (id: string) => void, announce!: () => void; // set by the promise just below and by the stand-in start, before the test calls them
-  const entered = new Promise<void>(resolve => { announce = resolve; });
-  f.terminal.start = async (_cwd, options) => { f.starts.push(options); announce(); return new Promise<string>(resolve => { release = resolve; }); };
+  const entered = holdTerminalStart(f);
   const sending = chat.send(s.id, 'Do not survive archive');
-  await entered;
+  const release = await entered;
   const opening = chat.live.get(s.id) as Interactive; // this fixture's chats make native terminal transports
   await chat.archive(s.id);
   assert.equal(opening.closed, true); assert.equal(s.archived, true); assert.equal(chat.live.has(s.id), false);
