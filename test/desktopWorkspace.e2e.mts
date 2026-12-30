@@ -89,7 +89,7 @@ test('compact layout preserves the wide inspector, sleeping previews restore pos
     await focus(one);
     assert.equal(await guest('location.pathname'), '/about.html');
     await page.waitForFunction(async () => (await activeTab().webview.executeJavaScript('scrollY')) === 555);
-    for (const reload of ['#savedPreviewNotice button', '#navReload']) {
+    for (const reload of ['banner', 'menu']) {
       await guest('document.querySelector("input").value = "Keep me"');
       await focus(two);
       assert.ok((await sleep()).ok);
@@ -99,8 +99,18 @@ test('compact layout preserves the wide inspector, sleeping previews restore pos
       await focus(one);
       assert.equal(await guest('document.querySelector("input").value'), 'Keep me');
       await page.locator('#savedPreviewNotice').waitFor();
-      await page.locator(reload).click();
+      if (reload === 'banner') await page.locator('#savedPreviewNotice button').click();
+      else {
+        // A narrow preview hides the toolbar arrows. The menu still runs
+        // the same reload command as the toolbar and Cmd/Ctrl+R.
+        await app.evaluate(({ Menu, BrowserWindow }) => {
+          const item = Menu.getApplicationMenu()!.getMenuItemById('shortcut-reload-preview')!;
+          const win = BrowserWindow.getAllWindows()[0];
+          item.click({ triggeredByAccelerator: false }, win, win.webContents);
+        });
+      }
       await page.waitForFunction(async () => activeTab()._previewReady && !activeTab()._nav && (await activeTab().webview.executeJavaScript('document.querySelector("input")?.value')) === '');
+      assert.equal(await guest('location.pathname'), '/about.html');
       assert.equal(await page.locator('#savedPreviewNotice').count(), 0);
     }
   } finally {
