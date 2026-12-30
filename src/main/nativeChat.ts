@@ -916,7 +916,19 @@ class NativeChat {
     s.queue = messageIds.map(key => queued.find(item => item.id === key)!); // each key was found just above
     this.changed(s); return s;
   }
-  resumeQueue(id: string): ChatSession { const s = this.get(id); if (s.archived || s.viewMode === 'terminal') throw new Error('Switch to Chat before resuming queued messages.'); if (s.state === 'error') { s.state = 'idle'; s.error = ''; } s.queuePaused = false; this.changed(s); this.scheduleQueue(s); return s; }
+  resumeQueue(id: string): ChatSession {
+    const s = this.get(id);
+    if (s.archived || s.viewMode === 'terminal') throw new Error('Switch to Chat before resuming queued messages.');
+    if (!s.queue?.length) return s;
+    // Reopening a failed chat and rejecting a missing attachment can both
+    // leave an idle chat with an error. An explicit Resume retries validation.
+    if (s.state === 'error') s.state = 'idle';
+    if (s.state === 'idle') s.error = '';
+    s.queuePaused = false;
+    this.changed(s);
+    this.scheduleQueue(s);
+    return s;
+  }
   scheduleQueue(s: ChatSession): void {
     clearTimeout(this.queueTimers.get(s.id));
     if (this.closing || s.queuePaused || !s.queue?.length || s.state !== 'idle' || s.error || s.archived) return;
@@ -1080,12 +1092,35 @@ class NativeChat {
     if (s && this.live.get(s.id)?.nativeTerminal) { const had = s.terminalHasInput; this.live.get(s.id)!.noteInput!(data); /* a native terminal, checked just above */ if (s.terminalHasInput !== had) this.changed(s); return; }
     if (s && s.engine !== 'codex' && s.terminalHasInput !== true) { s.terminalHasInput = true; this.changed(s); }
   }
+  private disconnected(s: ChatSession, message: string | undefined): void {
+    // A retry starts a new turn. Follow-ups for the interrupted turn need
+    // an explicit Resume, even if that retry later succeeds.
+    const transport = this.live.get(s.id);
+    this.live.delete(s.id);
+    this.cancelIdleClose(s.id);
+    s.queuePaused = true;
+    s.state = 'error';
+    s.error = message;
+    s.turnId = null;
+    s.approval = null;
+    s.approvals = [];
+    transport?.close();
+    this.changed(s);
+  }
   terminalExited(id: string): void {
     if (this.closing) return;
     const s = [...this.sessions.values()].find(session => session.terminalId === id);
     if (!s || s.archived) return;
     if (s.nativeTerminal) {
-      this.live.get(s.id)?.close(); this.live.delete(s.id); s.terminalId = null; s.state = 'error'; s.turnId = null; s.nativeInputNotice = ''; s.error = 'The native CLI exited. Send a message to resume this conversation.'; this.changed(s); return;
+      // This terminal exited, so there is no live editor to reattach to.
+      // Keep the prompt in chat history for Retry without pasting it again
+      // just because the user opens a replacement terminal.
+      s.terminalId = null;
+      s.nativePendingPrompt = null;
+      s.terminalHasInput = false;
+      s.nativeInputNotice = '';
+      this.disconnected(s, 'The native CLI exited. Send a message to resume this conversation.');
+      return;
     }
     if (s.engine !== 'codex') {
       s.terminalId = null; s.providerPersisted = true;
@@ -1159,7 +1194,7 @@ class NativeChat {
       const message = this.streamMessage(s.messages, 'command', params.itemId!);
       if (message) { message.detail = (message.detail || '') + params.delta; capDetail(message); this.touch(s, message); }
     }
-    else if (method === 'transport/error') { s.state = 'error'; s.error = params.message; this.live.get(s.id)?.close(); this.live.delete(s.id); s.approval = null; s.approvals = []; }
+    else if (method === 'transport/error') return this.disconnected(s, params.message);
     else if (method === 'error') { s.error = params.error?.message || 'Codex reported an error.'; }
     else return;
     this.changed(s);

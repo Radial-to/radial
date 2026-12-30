@@ -33,6 +33,88 @@ test('queued follow-ups run only after successful completion, pause on Stop, and
     loaded.resumeQueue(s.id); await tick(); assert.equal(resumed.messages.at(-1)!.text, 'Third'); loaded.close();
   } finally { f.cleanup(); }
 });
+function queueTick(t: import('node:test').TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  return async () => {
+    t.mock.timers.tick(100);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+}
+
+for (const failure of ['transport', 'terminal'] as const) test(`retry after a ${failure} exit leaves earlier follow-ups paused until Resume`, async t => {
+  const dispatch = queueTick(t);
+  const f = fixture();
+  try {
+    const s = f.chat.create(f.dir);
+    await f.chat.send(s.id, 'First');
+    f.chat.enqueue(s.id, 'Only after review');
+    if (failure === 'terminal') {
+      s.nativeTerminal = true;
+      s.terminalId = 'test-terminal';
+      f.chat.terminalExited(s.terminalId);
+    } else f.chat.event(s, { method: 'transport/error', params: { message: 'CLI stopped' } });
+    assert.equal(s.state, 'error');
+    await f.chat.send(s.id, 'Retry');
+    f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'completed' } } });
+    await dispatch();
+    assert.deepEqual(s.messages.map(m => m.text), ['First', 'Retry']);
+    assert.equal(s.queuePaused, true);
+    f.chat.resumeQueue(s.id);
+    await dispatch();
+    assert.deepEqual(s.messages.map(m => m.text), ['First', 'Retry', 'Only after review']);
+  } finally { f.cleanup(); }
+});
+
+test('Resume after reopening a failed chat sends only the queued follow-up', async t => {
+  const dispatch = queueTick(t);
+  const f = fixture();
+  try {
+    const s = f.chat.create(f.dir);
+    await f.chat.send(s.id, 'First');
+    f.chat.enqueue(s.id, 'Next');
+    f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'failed', error: { message: 'Failed turn' } } } });
+    f.chat.close();
+    const reopened = new NativeChat(f.options);
+    try {
+      const saved = reopened.get(s.id);
+      assert.equal(saved.queuePaused, true);
+      assert.equal(saved.error, 'Failed turn');
+      reopened.resumeQueue(s.id);
+      await dispatch();
+      assert.deepEqual(saved.messages.map(m => m.text), ['First', 'Next']);
+      assert.equal(saved.error, '');
+      assert.equal(saved.queue?.length, 0);
+    } finally { reopened.close(); }
+  } finally { f.cleanup(); }
+});
+
+test('Resume rechecks missing files and keeps the rest of the queue in order', async t => {
+  const dispatch = queueTick(t);
+  const f = fixture();
+  try {
+    const s = f.chat.create(f.dir);
+    const file = path.join(f.dir, 'notes.txt');
+    fs.writeFileSync(file, 'Notes');
+    f.chat.enqueue(s.id, 'Review notes', 'Review notes', [{ path: file }]);
+    f.chat.enqueue(s.id, 'Next');
+    fs.unlinkSync(file);
+    await dispatch();
+    assert.equal(s.queuePaused, true);
+    assert.ok(s.error);
+    assert.deepEqual(s.queue?.map(item => item.text), ['Review notes', 'Next']);
+    f.chat.resumeQueue(s.id);
+    await dispatch();
+    assert.equal(s.queuePaused, true, 'still missing, offer Resume again');
+    assert.equal(f.calls.length, 0);
+    fs.writeFileSync(file, 'Restored');
+    f.chat.resumeQueue(s.id);
+    await dispatch();
+    assert.deepEqual(s.messages.map(m => m.text), ['Review notes']);
+    assert.equal(s.messages[0].attachments?.[0].name, 'notes.txt');
+    assert.deepEqual(s.queue?.map(item => item.text), ['Next']);
+  } finally { f.cleanup(); }
+});
+
 test('a failed local startup preserves the accepted prompt and pauses later work', async () => {
   let fail!: (reason: Error) => void;
   const f = fixture(() => new Promise<void>((_, reject) => { fail = reject; }));

@@ -197,6 +197,26 @@ test('queued Chat messages continue on the same native CLI while Terminal is vis
   assert.equal(f.starts.length, 1); assert.deepEqual(f.kills, []); assert.equal(chat.live.get(s.id), transport);
 });
 
+test('opening a fresh terminal after a crash does not replay a waiting Chat prompt', async t => {
+  const f = fixture(t), chat = f.chat();
+  const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  await chat.send(s.id, 'Waiting for setup');
+  assert.equal(s.nativePendingPrompt?.text, 'Waiting for setup');
+  chat.enqueue(s.id, 'Follow-up');
+  f.terminal.list = async () => [];
+  chat.terminalExited('pty');
+  await chat.setView(s.id, 'terminal');
+  const replacement = chat.live.get(s.id) as Interactive;
+  clearInterval(replacement.timer);
+  await f.render('→ Plan, search, build anything', replacement);
+  await f.advance(100); await f.advance(100);
+  assert.equal(f.starts.length, 2);
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(s.messages.map(m => m.text), ['Waiting for setup']);
+  assert.equal(s.queuePaused, true);
+  assert.equal(s.queue?.[0].text, 'Follow-up');
+});
+
 test('restart reattaches a running native conversation and replays tool history without relaunching', async t => {
   const f = fixture(t), first = f.chat();
   const s = first.create(f.dir, false, 'cursor'); s.threadId = threadId;
