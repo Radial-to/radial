@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import type { ElectronApplication } from 'playwright-core';
 import type { ContextFileResult, OpenProjectResult, RadialApi } from '../src/shared/radialApi.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // What the app's window carries that this check reaches (src/renderer/globals.d.ts, renderer.ts).
 interface AppWindow extends Window { radial: RadialApi }
@@ -41,7 +41,7 @@ test('machine and project storage controls persist, and local editing adds no re
   try {
     app = await launchApp({ executablePath: path.join(process.cwd(), 'node_modules/.bin/electron'), args: ['.'], cwd: process.cwd(),
       env: { ...process.env, RADIAL_USERDATA: userData, RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1', RADIAL_DEMO_FRESH: '1' } });
-    const win = await app.firstWindow();
+    const win = await sidebarWindow(app);
     await win.waitForFunction(() => typeof openSettings === 'function');
     await win.evaluate(() => openSettings('global'));
     const machine = win.getByRole('switch', { name: 'Keep Radial data local', exact: true });

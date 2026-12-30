@@ -18,7 +18,7 @@ import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import type { Page } from 'playwright-core';
 import type { OpenSession, RecentsStore } from '../src/main/recents.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -74,7 +74,7 @@ async function launch(pw: Playwright, electronPath: string, userData: string, en
     cwd: process.cwd(),
     env: { ...process.env, RADIAL_USERDATA: userData, RADIAL_AUTO_RELOAD: '0', ...env },
   });
-  const win = await app.firstWindow();
+  const win = await sidebarWindow(app);
   return { app, win };
 }
 

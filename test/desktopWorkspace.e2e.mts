@@ -67,6 +67,18 @@ test('compact layout preserves the wide inspector, sleeping previews restore pos
     const compact = await width();
     const controls = page.locator('#canvasHeader :is(.bn-url, .bn-tools, #publishBtn):visible');
     assert.deepEqual(await controls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height)), [30, 30, 30]);
+    const selected = page.locator('#canvasHeader .bn-tool[aria-pressed="true"]');
+    const original = await selected.getAttribute('data-mode');
+    for (const mode of ['none', 'select']) {
+      await page.locator(`#canvasHeader .bn-tool[data-mode="${mode}"]`).click();
+      assert.equal(await selected.getAttribute('data-mode'), mode);
+      const colors = await selected.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.backgroundColor, style.color];
+      });
+      assert.deepEqual(colors, await page.locator('#publishBtn').evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]));
+    }
+    await page.locator(`#canvasHeader .bn-tool[data-mode="${original}"]`).click();
     await toggle.click();
     await page.locator('#inspectorToggle[aria-expanded="true"]').waitFor();
     await page.waitForFunction(w => document.querySelector('#previews')!.clientWidth < w, compact);

@@ -1,5 +1,5 @@
-// Alternative navigation for the editor. Home keeps the project library and
-// its sidebar. The selected project, chat, drafts and terminals stay owned by
+// Project navigation for the editor. Home keeps the project library.
+// The selected project, chat, drafts and terminals stay owned by
 // the existing controllers, regardless of how the user reaches them.
 const projectNavigation = (() => {
   const key = 'radial.projectNavigation';
@@ -8,8 +8,11 @@ const projectNavigation = (() => {
     ['compact', 'Compact', 'Usually focus on one project? Keep the others as icons above chat.'],
     ['sidebar', 'Sidebar', 'Keep projects and conversations in a list on the left.'],
   ];
-  let layout = 'sidebar', chosen = false, showingSidebar = false;
+  let layout = 'tabs', chosen = false, showingSidebar = false;
+  let collapsed: boolean | undefined;
   try {
+    const rail = localStorage.getItem('railCollapsed');
+    if (rail === '1' || rail === '0') collapsed = rail === '1';
     const saved = localStorage.getItem(key);
     if (saved && options.some(([value]) => value === saved)) { layout = saved; chosen = true; }
   } catch {}
@@ -36,10 +39,7 @@ const projectNavigation = (() => {
         showingSidebar = false;
         try { localStorage.setItem(key, layout); }
         catch { toast('This layout will last until you quit Radial.', ''); }
-        if (layout === 'sidebar') {
-          document.body.classList.remove('rail-collapsed');
-          try { localStorage.setItem('railCollapsed', '0'); } catch {}
-        }
+        if (layout === 'sidebar') saveCollapse(false);
         if (input.name === 'settings-navigation') { $('hgNavigation')!.hidden = true; $('hgNavigation')!.replaceChildren(); }
         render();
         applyDockLayout();
@@ -59,11 +59,21 @@ const projectNavigation = (() => {
     if (!first && chosen) host.replaceChildren();
   }
 
+  function saveCollapse(value: boolean): void {
+    collapsed = value;
+    try { localStorage.setItem('railCollapsed', value ? '1' : '0'); } catch {}
+  }
+
   function toggleSidebar(collapse: boolean): boolean {
-    if (layout === 'sidebar' || homeActive || !activeTab()) return false;
+    if (layout === 'sidebar' || homeActive || !activeTab()) {
+      saveCollapse(collapse);
+      return false;
+    }
     showingSidebar = !collapse;
     render();
-    (collapse ? $('projectNav')!.querySelector('button') : $('railCollapse'))?.focus({ preventScroll: true });
+    const nav = $('projectNav')!;
+    const toggle = nav.querySelector<HTMLElement>('[data-nav=sidebar]');
+    (toggle || (collapse ? nav.querySelector('button') : $('railCollapse')))?.focus({ preventScroll: true });
     applyDockLayout();
     return true;
   }
@@ -84,7 +94,7 @@ const projectNavigation = (() => {
       ...tabs.map(t => ({ label: name(t), checked: current === t, icon: mark(t), action: () => switchTab(t.id) })),
       { label: 'Open local project', icon: icon('IconFolder1', 15), action: openProject },
       { label: 'Home', icon: icon('IconHome', 15), action: showHome },
-      { label: 'Show sidebar', icon: sidebarIcon(15), action: () => setRailCollapsed(false) },
+      { label: showingSidebar ? 'Hide sidebar' : 'Show sidebar', icon: sidebarIcon(15), action: () => setRailCollapsed(showingSidebar) },
       { label: 'Settings', icon: icon('IconSettingsGear1', 15), action: () => openSettings('global') },
       { label: 'Close project', icon: icon('IconCrossSmall', 15), action: () => closeTab(current.id, { anchor }) },
     ]);
@@ -162,9 +172,13 @@ const projectNavigation = (() => {
 
   function render(): void {
     const tab = activeTab(), host = $('projectNav')!;
-    if (homeActive || !tab) showingSidebar = false;
+    const home = homeActive || !tab;
+    if (home) showingSidebar = false;
+    // The Home library can show its sidebar independently of the editor.
+    // An explicit collapse/expand choice survives returning to Home.
+    document.body.classList.toggle('rail-collapsed', (home || layout === 'sidebar') && (collapsed ?? layout !== 'sidebar'));
     document.body.classList.toggle('pn-sidebar', showingSidebar);
-    if (!tab || homeActive || showingSidebar || layout === 'sidebar') {
+    if (!tab || homeActive || (showingSidebar && layout === 'compact') || layout === 'sidebar') {
       if (document.body.dataset.projectNav) {
         delete document.body.dataset.projectNav;
         update(host, ''); update($('projectChats')!, '');
@@ -172,7 +186,7 @@ const projectNavigation = (() => {
       }
       return;
     }
-    const solo = layout === 'tabs' && tabs.length === 1;
+    const solo = layout === 'tabs' && tabs.length === 1 && !showingSidebar;
     const mode = solo ? 'solo' : layout;
     if (document.body.dataset.projectNav !== mode) document.body.dataset.projectNav = mode;
     let html = '';
@@ -184,18 +198,27 @@ const projectNavigation = (() => {
         (on && layout === 'tabs' ? button('close', 'Close ' + label, icon('IconCrossSmall', 13)) : '') + '</div>';
     }
     html += button('projects', 'Projects', solo ? `<span>${escapeHtml(name(tab))}</span>` + icon('IconChevronDownSmall', 13) : icon('IconPlusMedium', 15), true);
+    if (mode === 'tabs') {
+      const label = showingSidebar ? 'Hide sidebar' : 'Show sidebar';
+      html = `<button type="button" data-nav="sidebar" aria-label="${label}" title="${label}" aria-controls="projectsRail" aria-expanded="${showingSidebar}">${sidebarIcon(15)}</button>`
+        + button('home', 'Home', icon('IconHome', 15))
+        + `<div class="pn-projects">${html}</div>`;
+    }
     update(host, html);
     host.onclick = e => {
       const anchor = (e.target as Element).closest('button');
       if (!anchor) return;
       const id = anchor.dataset.nav!;
-      if (id === 'projects') projects(anchor, tab);
+      if (id === 'sidebar') setRailCollapsed(showingSidebar);
+      else if (id === 'home') showHome();
+      else if (id === 'projects') projects(anchor, tab);
       else if (id === 'close') void closeTab(tab.id, { anchor });
       else if (id === 'project-' + tab.id) projects(anchor, tab);
       else void switchTab(id.slice(8));
     };
     host.oncontextmenu = e => {
       const id = (e.target as Element).closest('button')?.dataset.nav;
+      if (id === 'sidebar' || id === 'home') return;
       openProjectMenu(e, id?.startsWith('project-') ? id.slice(8) : tab.id);
     };
     renderChats(tab);

@@ -85,8 +85,8 @@ html.light .adjust-undo {
   --fs-xs: 11px;   /* captions, hints, routes */
   --fs-sm: 12px;   /* secondary UI: menus, buttons, inputs */
   --fs-md: 13px;   /* default UI */
-  --fs-lg: 14px;   /* chat body, emphasis, section titles */
-  --fs-composer: 15px;
+  --fs-lg: 14px;   /* emphasis, section titles */
+  --fs-composer: var(--fs-md);
   --fs-xl: 16px;   /* page headings */
   --fs-2xl: 19px;  /* modal titles */
   --fs-3xl: 24px;  /* hero (empty states) */
@@ -148,10 +148,7 @@ html.light .ctx-row,
 html.light .page-eye.on { color: var(--muted); }
 html.light .kbd,
 html.light .dev-btn.active,
-html.light #browserNav .bn-tool.active,
-html.light #canvasHeader .bn-tool.active,
 html.light .native-chat-modes button[aria-pressed="true"],
-html.light .composer-modes .bn-tool.active,
 html.light .tab-fav-ph,
 html.light .set-stat.warn { background: oklch(0 0 0 / 0.06); }
 html.light #previews.constrained { background: #eae8e4; }
@@ -1434,9 +1431,7 @@ body.rail-collapsed:not(.home-active):not(.layout-legacy) .right-dock .side-tabs
 #browserNav .bn-tool, .composer-modes .bn-tool, #canvasHeader .bn-tool, .native-chat-modes button { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 24px; padding: 0;
   background: transparent; border: 0; border-radius: var(--r-sm); color: var(--muted); cursor: pointer; }
 #browserNav .bn-tool:hover, .composer-modes .bn-tool:hover, #canvasHeader .bn-tool:hover, .native-chat-modes button:hover { color: var(--text); }
-/* Active tool: subtle raised fill, matching the desktop/tablet/mobile selector
-   rather than a loud accent. */
-#browserNav .bn-tool.active, .composer-modes .bn-tool.active, #canvasHeader .bn-tool.active, .native-chat-modes button[aria-pressed="true"] { background: oklch(1 0 0 / 0.1); color: var(--text); }
+.native-chat-modes button[aria-pressed="true"] { background: oklch(1 0 0 / 0.1); color: var(--text); }
 .bn-tools .bn-tdiv { width: 1px; height: 14px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
 
 /* vNext tool strip: canvas modes + screenshot/pause on the canvas's left edge,
@@ -1448,7 +1443,7 @@ body.rail-collapsed:not(.home-active):not(.layout-legacy) .right-dock .side-tabs
 }
 /* The strip wears the SAME treatment the tools had in the top bar (that
    sizing read best): a grouped pill of compact 26×24 buttons, 1px gaps,
-   hover = color only, active = the quiet raised fill. */
+   hover = color only, active = inverted fill and icon. */
 #toolStrip .ts-group { display: flex; flex-direction: column; align-items: center; gap: 1px;
   background: var(--bg-3); border: 1px solid var(--border); border-radius: var(--r-md); padding: 2px; }
 #toolStrip .bn-tool, #toolStrip .bn-btn { display: inline-flex; align-items: center; justify-content: center;
@@ -1456,7 +1451,9 @@ body.rail-collapsed:not(.home-active):not(.layout-legacy) .right-dock .side-tabs
   color: var(--muted); cursor: pointer; flex-shrink: 0; }
 #toolStrip .bn-tool:hover { color: var(--text); }
 #toolStrip .bn-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
-#toolStrip .bn-tool.active { background: oklch(1 0 0 / 0.1); color: var(--text); }
+:is(#canvasHeader, #browserNav, #toolStrip, .composer-modes) .bn-tool.active {
+  background: var(--btn-primary); color: var(--on-btn-primary); box-shadow: none;
+}
 #toolStrip .bn-btn.active { background: var(--btn-primary); color: var(--on-btn-primary); }
 #toolStrip .ts-sep { width: 24px; height: 1px; background: var(--border); margin: 4px 0; flex-shrink: 0; }
 body.home-active #toolStrip, body.focus-mode #toolStrip, body.context-mode #toolStrip { display: none; }
@@ -1516,7 +1513,7 @@ body.sidebar-pop #sidebar {
   background: transparent; border: 0; border-radius: var(--r-md); color: var(--muted); cursor: pointer; }
 #railCollapse { position: absolute; left: auto; right: 12px; }
 #railCollapse:hover, #railReopen:hover { background: var(--bg-hover); color: var(--text); }
-body.is-fullscreen #railReopen { left: 12px; }
+body.is-fullscreen #railReopen, body.home-active:has(#projectNav:not(.mac)) #railReopen { left: 12px; }
 body:not(.rail-collapsed) #railReopen, body.focus-mode #railReopen { display: none; }
 .rail-head { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--muted); padding: 8px 8px 4px; }
 .rail-proj { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-md); cursor: pointer; color: var(--muted); font-size: var(--fs-md); }

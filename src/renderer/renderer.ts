@@ -2586,7 +2586,6 @@ async function restartProjectDevServer(tab: Tab | null | undefined): Promise<voi
 function setRailCollapsed(on: boolean): void {
   if (projectNavigation.toggleSidebar(on)) return;
   document.body.classList.toggle('rail-collapsed', on);
-  try { localStorage.setItem('railCollapsed', on ? '1' : '0'); } catch {}
   (on ? $('railReopen') : $('railCollapse')).focus({ preventScroll: true });
   applyDockLayout(); // the preview/dock geometry depends on --rail-w
 }
@@ -5816,7 +5815,11 @@ function currentCanvasMode(): CanvasToolMode {
 }
 function updateCanvasToolbar(): void {
   const mode = quickInspectOn ? 'inspect' : currentCanvasMode(); // an ⌥ hold reads as Inspect in the pill
-  [...document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]')].forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]').forEach(b => {
+    const active = b.dataset.mode === mode;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
 }
 // ⌥ in Select = the Inspect tool while it's held: hover measures from the
 // selection, a click inspects (the Inspect panel comes up). The overlay does
@@ -17971,7 +17974,11 @@ $('composerShot').onclick = shotClick;
 $('tsShot').innerHTML = SHOT_SVG;
 $('tsShot').onclick = () => saveFullPageShot();
 $('composerShot').title = 'Screenshot to agent (⇧ for terminal)';
-[...document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]')].forEach((b) => { b.onclick = () => setCanvasMode(b.dataset.mode as CanvasToolMode); });
+document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]').forEach(b => {
+  const mode = b.dataset.mode as CanvasToolMode;
+  b.setAttribute('aria-label', b.dataset.tip?.split(' (')[0] || mode);
+  b.onclick = () => setCanvasMode(mode);
+});
 if (localStorage.getItem('radial.layoutLegacy') === '1') applyChromeLayout(chromeLayout()); // regional owns the chrome otherwise (applyLayoutMode)
 
 // Rulers + guides — toggled by the R hotkey / View menu (no toolbar button).
@@ -18169,8 +18176,6 @@ $('railCollapse').innerHTML = sidebarIcon(15); // matches the 15px side-tab glyp
 $('railCollapse').onclick = () => setRailCollapsed(true);
 $('railReopen').innerHTML = sidebarIcon(15);
 $('railReopen').onclick = () => setRailCollapsed(false);
-// Restore the collapsed state from last launch.
-try { if (localStorage.getItem('railCollapsed') === '1') document.body.classList.add('rail-collapsed'); } catch {}
 try { if (localStorage.getItem('radial.sbLeftHidden') === '1') document.body.classList.add('sb-left-hidden'); } catch {}
 // A temporary resize must never overwrite the person's wide layout.
 const compactWorkspace = matchMedia('(max-width: 1180px)');

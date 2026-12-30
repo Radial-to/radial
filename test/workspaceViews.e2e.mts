@@ -6,7 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ProjectTemplate, RadialApi } from '../src/shared/radialApi.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 /** The app window (page functions run there): the preload's API (src/renderer/globals.d.ts). */
 declare const window: Window & typeof globalThis & { radial: RadialApi };
@@ -49,7 +49,7 @@ test('Home library and settings: navigation, filters, themes, and layout', { tim
   });
   const errors: string[] = [];
   try {
-    const win = await app.firstWindow();
+    const win = await sidebarWindow(app);
     win.on('pageerror', (e) => errors.push(e.message));
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
     await win.waitForFunction(() => typeof homeActive !== 'undefined' && homeActive && document.querySelectorAll('.hg-open').length === 6);

@@ -19,7 +19,7 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 #projectsRail :is(.rail-more, .rail-caret, .rail-term-plus, .rail-home-new-chat) { color: var(--icon-muted); }
 #projectsRail :is(.rail-more, .rail-caret, .rail-home-new-chat):hover { color: var(--text); }
 #canvasHeader .bn-tool { color: var(--icon); }
-#canvasHeader .bn-tool:active, .chat-starters button:active { background: var(--bg-pressed); }
+#canvasHeader .bn-tool:active:not(.active), .chat-starters button:active { background: var(--bg-pressed); }
 /* One selection per path. Keep the project and its recent alias readable. */
 .rail-proj[data-home], .rail-recent.active { background: transparent; }
 .rail-proj[data-home]:hover, .rail-recent.active:hover { background: var(--bg-hover); }
@@ -42,7 +42,7 @@ body:not(.layout-legacy) #terminalPanel.homed > .tp-head, body:not(.layout-legac
 :is(#terminalPanel.homed, #panelDock) .tpg-tab.on { color: var(--text); background: var(--btn); }
 :is(#terminalPanel.homed, #panelDock) .tpg-tab:hover { color: var(--text); }
 #canvasHeader .bn-url, #canvasHeader .bn-tools, .native-chat-modes { height: 30px; border-color: var(--border); background: var(--bg-3); }
-#canvasHeader .bn-tool.active, .native-chat-modes button[aria-pressed="true"] { background: var(--btn); box-shadow: none; }
+.native-chat-modes button[aria-pressed="true"] { background: var(--btn); box-shadow: none; }
 #canvasHeader #publishBtn { background: var(--btn-primary); color: var(--on-btn-primary); border-color: transparent; border-radius: var(--r-md); }
 #canvasHeader #publishBtn:hover { background: var(--btn-primary-hover); }
 .term-new-menu, .branch-menu, .rail-action-menu, .recent-hover-card {

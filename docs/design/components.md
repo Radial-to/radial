@@ -42,6 +42,8 @@ Variants: default and `field--edit` only. Native `disabled` and `aria-invalid` c
 
 ## Segmented choices and navigation
 
+Use `--btn-primary` and `--on-btn-primary` together on the pressed canvas tool. The icon must stay legible on hover in both themes.
+
 Use `.theme-seg` for independent small choices, `.qa-seg` for dense instrument choices, and a nav with `aria-current` for settings pages. Do not declare `role="tablist"` without its arrow-key behavior.
 
 Variants: `.theme-seg button.active`, `.qa-seg button.on`, settings nav `[aria-current="page"]`. Selection must also be represented in `aria-pressed` or `aria-current`.
@@ -119,4 +121,8 @@ Use `.composer` + `.composer-text` + `.composer-bar` for message entry. Floating
 
 ### Project navigation
 
+Project tabs is the default for new profiles. Keep Home and the sidebar toggle to the left of the scrolling tab list. Opening the sidebar keeps the tabs visible and aligns the Radial row with the editor header.
+
 Use the same radio group on first-run Home and in Settings → General → Appearance. Project tabs shows a single project name until a second project opens. Compact keeps project icons above the agent and shows the two most recent chat tabs. Hiding a tab keeps its conversation in history. Settings also offers the existing Sidebar layout. Each choice is local to the app profile. The sidebar remains available on Home and from the project menu.
+
+Compare the [previous sidebar](images/project-tabs-before.png) with [the sidebar below the project tabs](images/project-tabs-sidebar.png).

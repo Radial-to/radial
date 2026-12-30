@@ -59,7 +59,7 @@ Inter, loaded from `vendor/inter.woff2`; code uses the existing system monospace
 | `--fs-sm` | 12px | Controls and secondary UI |
 | `--fs-md` | 13px | Default app text and chat replies |
 | `--fs-lg` | 14px | Section emphasis |
-| `--fs-composer` | 15px | Draft text with a 20px line height |
+| `--fs-composer` | `var(--fs-md)` (13px) | Drafts and placeholders match replies, with a 20px line height |
 | `--fs-xl` | 16px | Compact headings |
 | `--fs-2xl` | 19px | Modal hierarchy |
 | `--fs-3xl` | 24px | Workspace page heading |

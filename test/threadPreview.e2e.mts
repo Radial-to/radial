@@ -8,7 +8,7 @@ import type { ElectronApplication } from 'playwright-core';
 import type { ChatEngine } from '../src/shared/chatPermissions.ts';
 import type { OpenProjectResult, RadialApi, TermOpenUrl } from '../src/shared/radialApi.ts';
 import type { PreviewMode, ThreadPreview, ViewportMode } from '../src/renderer/threadPreview.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // What the app's window carries that this check reaches (src/renderer/globals.d.ts, types.d.ts, renderer.ts).
 /** An agent or shell session (TermSession): the daemon's pty id. */
@@ -57,7 +57,7 @@ test('terminal threads restore their page, scroll, and viewport in the existing 
   try {
     app = await launchApp({ executablePath: path.join(process.cwd(), 'node_modules/.bin/electron'), args: ['.'], cwd: process.cwd(),
       env: { ...process.env, RADIAL_USERDATA: path.join(root, 'app'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1', RADIAL_DEMO_FRESH: '1' } });
-    const page = await app.firstWindow(); page.setDefaultTimeout(15000);
+    const page = await sidebarWindow(app); page.setDefaultTimeout(15000);
     const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
     await page.waitForFunction(() => typeof openProjectPath === 'function');
     await page.evaluate(dir => openProjectPath(dir), repo);

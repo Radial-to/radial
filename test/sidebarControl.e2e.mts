@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { OpenProjectResult, OpenedProject, RadialApi } from '../src/shared/radialApi.ts';
 import type { ChatEngine } from '../src/shared/chatPermissions.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // What the app's window has that this test reaches inside page.evaluate: the
 // preload's API, the native chat (nativeChat.ts) and window scripts' top-level
@@ -33,7 +33,7 @@ test('sidebar toggle stays in the header across Home, projects and fullscreen', 
   fs.writeFileSync(path.join(scratch, 'radial-store.json'), JSON.stringify({ projectsDir: scratch, recents: [], session: { open: [], active: null } }));
   const app = await launchApp({ executablePath: process.env.RADIAL_APP_PATH || path.join(process.cwd(), 'node_modules/.bin/electron'), args: process.env.RADIAL_APP_PATH ? [] : ['.'], env: { ...process.env, RADIAL_USERDATA: scratch, RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_CHAT_TEST_CLAUDE: path.resolve('test/fixtures/native-interactive.cjs'), RADIAL_CHAT_TEST_CURSOR: path.resolve('test/fixtures/native-interactive.cjs'), CLAUDE_CONFIG_DIR: path.join(scratch, 'claude'), CURSOR_CONFIG_DIR: path.join(scratch, 'cursor'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' } });
   try {
-    const page = await app.firstWindow(); const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+    const page = await sidebarWindow(app); const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
     const chat = await page.evaluate(() => window.radial.nativeChatCreate(homeTab.repoDir!, true, 'codex'));
     const recent = page.locator(`.rail-recent[data-tid="native:${chat.id}"]`);

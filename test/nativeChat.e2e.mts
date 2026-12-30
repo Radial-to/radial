@@ -7,7 +7,7 @@ import type { Locator } from 'playwright-core';
 import type { Terminal } from '@xterm/xterm';
 import type { OpenProjectResult, OpenedProject, RadialApi } from '../src/shared/radialApi.ts';
 import type { ChatEngine } from '../src/shared/chatPermissions.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // What the app's window has that this test reaches inside win.evaluate: the
 // preload's API and window scripts' top-level declarations
@@ -59,7 +59,7 @@ test('local CLI chat renders streaming text, tools, approvals, and keeps chats p
   fs.symlinkSync(bin, path.join(tools, 'codex'));
   const app = await launchApp({executablePath:process.env.RADIAL_APP_PATH || path.join(process.cwd(),'node_modules/.bin/electron'),args:process.env.RADIAL_APP_PATH ? [] : ['.'],env:{...process.env,PATH:tools + path.delimiter + process.env.PATH,RADIAL_USERDATA:scratch,RADIAL_CHAT_EXPERIMENT:process.env.RADIAL_APP_PATH ? '' : '1',RADIAL_CHAT_TEST_CLI:bin,RADIAL_OPEN:' ',RADIAL_AUTO_RELOAD:'0',RADIAL_DAEMON_EPHEMERAL:'1'}});
   try {
-    const win=await app.firstWindow();const errors: string[]=[];win.on('pageerror',e=>errors.push(e.message));
+    const win=await sidebarWindow(app);const errors: string[]=[];win.on('pageerror',e=>errors.push(e.message));
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1600,1000));
     await win.waitForFunction(()=>typeof homeTab !== 'undefined' && homeTab.repoDir && document.querySelector('#nativeChatTitle'));
     assert.equal(await win.locator('#rightDock').isVisible(), false, 'Home library has no empty agent column');
