@@ -1720,6 +1720,9 @@ async function closeTab(id: string | null, { confirm = false, force = false, anc
   // A second close can win while the confirmation is open.
   if (tab._closed || !tabs.includes(tab)) return;
   tab._closed = true;
+  // Keep the preview and terminal handles intact if the close request fails.
+  try { await window.radial.closeProject(tab.repoDir); }
+  catch (error) { tab._closed = false; throw error; }
   clearNavigationTimers(tab._nav);
   tab._nav = null;
   clearTimeout(tab._prewarmTimer);
@@ -1739,8 +1742,6 @@ async function closeTab(id: string | null, { confirm = false, force = false, anc
     tab.terminals = []; tab.term = null;
   }
   if (tab.webview) tab.webview.remove();
-  try { await window.radial.closeProject(tab.repoDir); }
-  catch (error) { tab._closed = false; throw error; }
   // Other projects may have closed or moved while the server stopped.
   const idx = tabs.indexOf(tab);
   if (idx === -1) return;
@@ -7035,7 +7036,7 @@ async function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPr
       prompt: selectionPreamble(selections),
     });
     for (const path of payload.images || []) refs.push({
-      label: path.split('/').pop() || 'Reference image', image: true,
+      label: path.split(/[/\\]/).pop() || 'Reference image', image: true,
       prompt: 'Reference image (read for visual context): ' + path + '\n\n',
     });
     try {
@@ -17924,6 +17925,7 @@ function triggerNavReload() {
     b.classList.remove('spinning'); void b.offsetWidth; b.classList.add('spinning'); // restart the spin on each trigger
     b.addEventListener('animationend', () => b.classList.remove('spinning'), { once: true });
   }
+  if (t?._previewOffline) { loadRoute(t._previewLocation || t.currentRoute, null, t); return; }
   try { if (t && t.webview) t.webview.reload(); } catch {}
 }
 $('navReload').onclick = triggerNavReload;

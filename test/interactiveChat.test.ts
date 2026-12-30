@@ -252,6 +252,35 @@ test('Stop while the terminal starts leaves the first typed request separate fro
   assert.deepEqual(f.writes, []);
 });
 
+for (const duringRestore of [false, true]) test(`a terminal lost ${duringRestore ? 'during restore' : 'while closed'} cannot submit an old waiting prompt on reopen`, async t => {
+  const f = fixture(t), first = f.chat();
+  const s = first.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  await first.send(s.id, 'Waiting for setup');
+  first.enqueue(s.id, 'Follow-up');
+  assert.ok(s.nativePendingPrompt);
+  first.close();
+  const list = f.terminal.list;
+  let firstList = true;
+  f.terminal.list = async () => {
+    if (!duringRestore || !firstList) return [];
+    firstList = false;
+    return list();
+  };
+  const second = f.chat(); await second.restoring;
+  const restored = second.get(s.id);
+  assert.equal(restored.queuePaused, true);
+  await second.setView(s.id, 'terminal');
+  const terminal = second.live.get(s.id) as Interactive;
+  clearInterval(terminal.timer);
+  await f.render('→ Plan, search, build anything', terminal);
+  await f.advance(100); await f.advance(100);
+  assert.deepEqual(f.writes, []);
+  f.append([user('New request', 'new'), answer('Done'), ended]);
+  await terminal.scan();
+  assert.deepEqual(restored.messages.map(m => m.text), ['Waiting for setup', 'New request', 'Done']);
+  assert.equal(restored.queue?.[0].text, 'Follow-up');
+});
+
 test('restart reattaches a running native conversation and replays tool history without relaunching', async t => {
   const f = fixture(t), first = f.chat();
   const s = first.create(f.dir, false, 'cursor'); s.threadId = threadId;

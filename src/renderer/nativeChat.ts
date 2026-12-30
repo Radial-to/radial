@@ -366,6 +366,7 @@
       const message = result.messages[i];
       if (message.role !== 'user') continue;
       const key = frameKey(result.id, message);
+      if (frames.has(key)) return;
       frames.set(key, { capture: frame });
       if (frames.size > 4) {
         const oldest = frames.keys().next().value!;
@@ -450,7 +451,9 @@
       const file = document.createElement('details');
       const summary = document.createElement('summary');
       const name = document.createElement('span');
-      name.textContent = path.startsWith(current!.repoDir + '/') ? path.slice(current!.repoDir.length + 1) : path;
+      const root = windows ? current!.repoDir.replaceAll('\\', '/') : current!.repoDir;
+      const filePath = windows ? path.replaceAll('\\', '/') : path;
+      name.textContent = filePath.startsWith(root + '/') ? filePath.slice(root.length + 1) : path;
       name.title = path;
       summary.append(visualIcon('IconChevronRight'), name);
       const content = document.createElement('div');
@@ -656,7 +659,7 @@
         // Every tool message main builds has a name (main/nativeChat.ts
         // chatMessage() and the plan message); ChatMessage leaves it optional
         // because user and assistant messages have none.
-        const name = message.name === 'Terminal' ? message.text.split('\n')[0] || 'Command' : message.name === 'File changes' ? 'File changes · ' + (message.text.split('\n').filter(Boolean).map(file => file.split('/').pop()).join(', ') || 'Files') : message.name!;
+        const name = message.name === 'Terminal' ? message.text.split('\n')[0] || 'Command' : message.name === 'File changes' ? 'File changes · ' + (message.text.split('\n').filter(Boolean).map(file => file.split(/[/\\]/).pop()).join(', ') || 'Files') : message.name!;
         const title = tool.querySelector<HTMLElement>('summary > span')!;
         if (title.textContent !== name) { title.textContent = name; title.title = name; }
         tool.querySelector('summary > small')!.textContent = message.status === 'failed' ? 'Failed' : message.status === 'inProgress' ? 'Running' : '';
@@ -665,7 +668,7 @@
         if (tool._detail !== detail) { tool.querySelector('pre')!.textContent = detail; tool._detail = detail; }
         if (message.changes?.length && !tool.querySelector('.chat-change-actions')) {
           const actions = document.createElement('div'); actions.className = 'chat-change-actions';
-          for (const change of message.changes) actions.append(window.RadialChatResponses.button(change.path.split('/').pop()!, () => fileAction(change.path, 'open')));
+          for (const change of message.changes) actions.append(window.RadialChatResponses.button(change.path.split(/[/\\]/).pop()!, () => fileAction(change.path, 'open')));
           if (!current!.home) actions.append(window.RadialChatResponses.button('Review changes', () => hooks.reviewChanges()));
           tool.append(actions);
           tool.ontoggle = () => { if (!tool.open || tool.dataset.diffReady) return; tool.dataset.diffReady = '1'; for (const change of message.changes!) { if (!change.diff?.includes('@@')) continue; const host = document.createElement('div'); tool.append(host); window.RadialDiffs.render(host, { kind: 'patch', name: change.path, patch: change.diff, hunksOnly: !change.diff.startsWith('diff ') && !change.diff.startsWith('--- ') }); } };
@@ -1092,8 +1095,11 @@
       // the final answer and review still belong to the completed turn.
       render();
       const frame = current.home ? undefined : hooks.capturePreview(current.repoDir);
+      const queueTail = current.queue?.at(-1)?.id;
       const result = await window.radial.nativeChatSend(id, text, displayText, attached, allowQueue ? 'composer' : undefined, visuals);
-      rememberFrame(result, frame);
+      // The CLI can become busy between refresh and send. A queued prompt
+      // has no user row yet, so its frame would belong to the previous turn.
+      if (!allowQueue || result.queue?.at(-1)?.id === queueTail) rememberFrame(result, frame);
       if (refs && result.state !== 'error') visualDrafts.delete(id);
       if (fromComposer && result.state !== 'error') {
         composer.clear(id);

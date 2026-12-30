@@ -89,17 +89,20 @@ test('compact layout preserves the wide inspector, sleeping previews restore pos
     await focus(one);
     assert.equal(await guest('location.pathname'), '/about.html');
     await page.waitForFunction(async () => (await activeTab().webview.executeJavaScript('scrollY')) === 555);
-    await guest('document.querySelector("input").value = "Keep me"');
-    await focus(two);
-    assert.ok((await sleep()).ok);
-    await page.waitForFunction(dir => tabByRepo(dir).suspended, one);
-    await page.evaluate(dir => tabByRepo(dir).webview.executeJavaScript('document.readyState'), one);
-    assert.equal(await guests(), 2);
-    await focus(one);
-    assert.equal(await guest('document.querySelector("input").value'), 'Keep me');
-    await page.locator('#savedPreviewNotice button').click();
-    await page.waitForFunction(async () => activeTab()._previewReady && !activeTab()._nav && (await activeTab().webview.executeJavaScript('document.querySelector("input")?.value')) === '');
-    assert.equal(await page.locator('#savedPreviewNotice').count(), 0);
+    for (const reload of ['#savedPreviewNotice button', '#navReload']) {
+      await guest('document.querySelector("input").value = "Keep me"');
+      await focus(two);
+      assert.ok((await sleep()).ok);
+      await page.waitForFunction(dir => tabByRepo(dir).suspended, one);
+      await page.evaluate(dir => tabByRepo(dir).webview.executeJavaScript('document.readyState'), one);
+      assert.equal(await guests(), 2);
+      await focus(one);
+      assert.equal(await guest('document.querySelector("input").value'), 'Keep me');
+      await page.locator('#savedPreviewNotice').waitFor();
+      await page.locator(reload).click();
+      await page.waitForFunction(async () => activeTab()._previewReady && !activeTab()._nav && (await activeTab().webview.executeJavaScript('document.querySelector("input")?.value')) === '');
+      assert.equal(await page.locator('#savedPreviewNotice').count(), 0);
+    }
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });

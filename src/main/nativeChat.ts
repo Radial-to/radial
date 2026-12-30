@@ -593,6 +593,9 @@ class NativeChat {
     this.dir = path.join(path.dirname(file), path.basename(file, '.json'));
     this.dirty = new Set(); this.writes = new Map(); this.touched = new Map(); this.sent = new Map();
     try { for (const s of this.load(file)) this.sessions.set(s.id, { ...s, ...(s.engine === 'codex' && (!s.permissionMode || s.permissionMode === 'default') ? { permissionMode: 'cli' as const } : {}), ...(s.title === 'New chat' && s.titleAuto !== false && !s.messages.length ? { title: LABELS[s.engine], titleAuto: true } : {}), recovery: ['working', 'approval'].includes(s.state) ? 'Radial closed before this turn finished. You can retry your last message or continue the conversation.' : s.recovery, queuePaused: s.nativeTerminal ? s.queuePaused : true, state: s.nativeTerminal && s.terminalId ? s.state : 'idle', approval: null, approvals: [], turnId: null, viewMode: 'chat', terminalId: s.nativeTerminal ? s.terminalId : null, awaitingTerminalThread: false }); } catch {}
+    for (const s of this.sessions.values()) {
+      if (!s.terminalId || s.archived) this.cancelPendingPrompt(s);
+    }
     this.restoring = this.restoreNativeTerminals();
   }
   load(file: string): ChatSession[] {
@@ -633,7 +636,11 @@ class NativeChat {
     }
     await Promise.all(sessions.map(async ({ s, terminalId }) => {
       if (!pending(s, terminalId)) return;
-      if (!alive.some(t => t.alive !== false && t.meta?.nativeChatId === s.id)) { s.terminalId = null; s.state = 'idle'; s.queuePaused = true; this.changed(s); return; }
+      if (!alive.some(t => t.alive !== false && t.id === terminalId && t.meta?.nativeChatId === s.id)) {
+        this.cancelPendingPrompt(s);
+        s.terminalId = null; s.terminalHasInput = false; s.nativeInputNotice = '';
+        s.state = 'idle'; s.queuePaused = true; this.changed(s); return;
+      }
       try { await this.connect(s); s.recovery = ''; }
       catch (error) {
         if (!pending(s, terminalId)) return;
@@ -888,13 +895,19 @@ class NativeChat {
     const id = s.id;
     try {
       await this.applyPendingSettings(s);
+      if (this.starting.get(id) !== token || this.closing) return;
       const transport = await this.connect(s);
       if (this.starting.get(id) !== token) return; // Stop while connecting.
       s.state = 'working';
       const policy = s.engine === 'codex' && this.codexPermissions(s, transport);
       const result = await transport.request('turn/start', { threadId: s.threadId, input, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandboxPolicy: policy.sandboxPolicy } : {}), ...(s.model ? { model: s.model, effort: s.effort } : {}) });
       if (this.starting.get(id) === token && s.state === 'working') { s.turnId = result.turn.id; this.changed(s); }
-    } catch (error) { if (this.starting.get(id) === token) { s.state = 'error'; s.error = (error as Error).message; s.queuePaused = true; this.changed(s); } }
+    } catch (error) {
+      if (this.starting.get(id) === token) {
+        this.cancelPendingPrompt(s);
+        s.state = 'error'; s.error = (error as Error).message; s.queuePaused = true; this.changed(s);
+      }
+    }
     finally {
       if (this.starting.get(id) === token) {
         this.starting.delete(id);
@@ -1111,6 +1124,8 @@ class NativeChat {
     // an explicit Resume, even if that retry later succeeds.
     const transport = this.live.get(s.id);
     this.live.delete(s.id);
+    this.starting.delete(s.id);
+    this.cancelPendingPrompt(s);
     this.cancelIdleClose(s.id);
     s.queuePaused = true;
     s.state = 'error';
@@ -1121,7 +1136,7 @@ class NativeChat {
     transport?.close();
     this.changed(s);
   }
-  private cancelNativePrompt(s: ChatSession): void {
+  private cancelPendingPrompt(s: ChatSession): void {
     s.nativePendingPrompt = null;
     // Keep the local row for Retry, but never pair the next message typed
     // in Terminal with a Chat prompt that will no longer be delivered.
@@ -1136,7 +1151,6 @@ class NativeChat {
       // Keep the prompt in chat history for Retry without pasting it again
       // just because the user opens a replacement terminal.
       s.terminalId = null;
-      this.cancelNativePrompt(s);
       s.terminalHasInput = false;
       s.nativeInputNotice = '';
       this.disconnected(s, 'The native CLI exited. Send a message to resume this conversation.');
@@ -1375,7 +1389,7 @@ class NativeChat {
       if (transport) { transport.pendingPrompt = null; transport.close(); this.live.delete(id); }
       const terminalId = s.terminalId; s.terminalId = null;
       if (terminalId) this.terminal?.kill(terminalId);
-      this.cancelNativePrompt(s); s.nativeInputNotice = ''; s.terminalHasInput = false;
+      this.cancelPendingPrompt(s); s.nativeInputNotice = ''; s.terminalHasInput = false;
       s.state = 'idle'; s.turnId = null; s.approval = null; s.approvals = [];
     } else {
       if (s.terminalId) { const terminalId = s.terminalId; s.terminalId = null; this.terminal?.kill(terminalId); }
@@ -1470,7 +1484,7 @@ class NativeChat {
     // transport has a pending prompt of its own.
     if (transport?.nativeTerminal && (transport.pendingPrompt || (starting && !s.turnId))) {
       if (transport.pendingPrompt?.delivering) s.terminalHasInput = true;
-      transport.pendingPrompt = null; transport.turnId = null; this.cancelNativePrompt(s);
+      transport.pendingPrompt = null; transport.turnId = null;
       s.nativeInputNotice = s.terminalHasInput ? 'Your unsent message is still in Terminal.' : '';
     } else if (transport && s.turnId) {
       if (s.engine === 'codex') await transport.request('turn/interrupt', { threadId: s.threadId, turnId: s.turnId });
@@ -1479,6 +1493,7 @@ class NativeChat {
       if (s.engine !== 'codex') await transport.shutdown!(); else transport.close(); // not a native terminal and not Codex: a provider's transport, which has shutdown
       this.live.delete(id);
     }
+    this.cancelPendingPrompt(s);
     s.state = 'idle'; s.approval = null; s.approvals = []; s.turnId = null; this.changed(s); return s;
   }
   close(): void { this.closing = true; const unsaved = new Set([...this.dirty, ...this.writes.keys(), ...this.live.keys(), ...[...this.sessions.values()].filter(s => s.terminalId).map(s => s.id)]); for (const timer of this.queueTimers.values()) clearTimeout(timer); for (const timer of this.idleTimers.values()) clearTimeout(timer); this.idleTimers.clear(); for (const s of this.sessions.values()) if (s.terminalId && !s.nativeTerminal) this.terminal?.kill(s.terminalId); for (const t of this.live.values()) t.close(); this.live.clear(); clearTimeout(this.saveTimer as NodeJS.Timeout | undefined); this.saveTimer = null; for (const id of unsaved) this.writeSync(id); this.dirty.clear(); } // chats with a live CLI too: transports set some fields directly

@@ -21,7 +21,7 @@ import type { ChatSession, ChatState } from '../../shared/radialApi';
  * The chat a native terminal serves (nativeChat's session): read for its thread,
  * title and settings, and updated with the terminal's id, input state and notices.
  */
-export type InteractiveSession = Pick<ChatSession, 'id' | 'threadId' | 'turnId' | 'title' | 'home' | 'state' | 'keepAwake' | 'providerPersisted' | 'terminalId' | 'nativeTerminal' | 'terminalHasInput' | 'nativeInputNotice' | 'nativePendingPrompt' | 'permissionMode' | 'model' | 'resolvedModel' | 'modelName' | 'initialPrompt'>;
+export type InteractiveSession = Pick<ChatSession, 'id' | 'threadId' | 'turnId' | 'title' | 'home' | 'state' | 'keepAwake' | 'providerPersisted' | 'terminalId' | 'nativeTerminal' | 'terminalHasInput' | 'nativeInputNotice' | 'nativePendingPrompt' | 'pendingUserId' | 'queuePaused' | 'permissionMode' | 'model' | 'resolvedModel' | 'modelName' | 'initialPrompt'>;
 /**
  * The PTY daemon's client as the transport uses it: terminal.ts's own functions
  * (nativeChat passes the module itself). attach is optional: the tests' stand-ins
@@ -238,6 +238,15 @@ class InteractiveTransport {
     this.threadId = this.session.threadId;
     const existing = (await this.terminal.list(this.cwd)).find(t => t.alive !== false && t.meta?.nativeChatId === this.session.id);
     if (this.closed) return;
+    // The saved PTY can exit between the restore scan and this attachment.
+    // A replacement CLI must never inherit its unsent input.
+    if (this.session.terminalId && this.session.terminalId !== existing?.id) {
+      this.session.nativePendingPrompt = null;
+      this.session.pendingUserId = null;
+      this.session.terminalHasInput = false;
+      this.session.queuePaused = true;
+      this.session.state = 'idle';
+    }
     if (existing) {
       this.threadId ||= existing.meta.nativeThreadId;
       if (!uuid.test(this.threadId || '')) throw new Error('The running CLI has no saved conversation ID. Continue in Terminal.');

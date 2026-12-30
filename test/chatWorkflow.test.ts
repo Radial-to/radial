@@ -19,6 +19,34 @@ function fixture(initialize: () => Promise<void> = async () => {}) {
   const chat = new NativeChat(options); return { dir, calls, chat, options, cleanup() { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 160));
+for (const reason of ['startup failure', 'disconnect', 'Stop during startup', 'restart'] as const) {
+  test(`the next Terminal prompt stays distinct after ${reason}`, async () => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const f = fixture(async () => {
+      if (reason === 'startup failure') throw new Error('CLI unavailable');
+      if (reason === 'Stop during startup') await pending;
+    });
+    let chat = f.chat;
+    try {
+      const { id } = chat.create(f.dir);
+      const sending = chat.send(id, 'First');
+      if (reason === 'Stop during startup') {
+        await new Promise(resolve => setImmediate(resolve));
+        await chat.stop(id);
+        release();
+      }
+      await sending;
+      if (reason === 'disconnect') chat.event(chat.get(id), { method: 'transport/error', params: { message: 'Disconnected' } });
+      if (reason === 'restart') { chat.close(); chat = new NativeChat(f.options); await chat.restoring; }
+      const s = chat.get(id);
+      chat.event(s, { method: 'item/completed', params: { item: { type: 'userMessage', id: 'typed', content: [{ type: 'text', text: 'Typed in Terminal' }] } } });
+      assert.deepEqual(s.messages.map(m => m.text), ['First', 'Typed in Terminal']);
+      assert.equal(s.messages[0].cliId, undefined);
+    } finally { if (chat !== f.chat) chat.close(); f.cleanup(); }
+  });
+}
+
 test('queued follow-ups run only after successful completion, pause on Stop, and survive restart paused', async () => {
   const f = fixture();
   try {
