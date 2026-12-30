@@ -803,12 +803,23 @@ class NativeChat {
         if (request.method === 'thread/resume') return request.params?.threadId === s.threadId;
         if (['turn/start', 'turn/steer', 'turn/interrupt'].includes(request.method)) return s.viewMode === 'terminal' && !this.handoffs.has(s.id) && request.params?.threadId === s.threadId;
         return true;
-      }, onEvent: event => this.event(s, event), onRequest: request => this.requestFromCli(s, request) });
+      },
+      onEvent: event => { if (this.live.get(s.id) === transport) this.event(s, event); },
+      onRequest: request => { if (this.live.get(s.id) === transport) this.requestFromCli(s, request); },
+    });
     this.live.set(s.id, transport);
+    // Stop can detach a starting CLI and a retry can open another one before
+    // the original request settles. Only the current CLI owns this chat.
+    const requireCurrent = () => {
+      if (this.closing || s.archived || this.live.get(s.id) !== transport) throw new Error('This conversation was closed while its CLI was opening.');
+    };
     transport.connected = (async () => {
       await transport.initialize();
-      if (this.closing || s.archived) throw new Error('This conversation was closed while its CLI was opening.');
-      if (s.engine === 'codex') transport.inherited = await codexConfigPermissions(transport, s.repoDir);
+      requireCurrent();
+      if (s.engine === 'codex') {
+        transport.inherited = await codexConfigPermissions(transport, s.repoDir);
+        requireCurrent();
+      }
       if (attachOnly && !s.threadId && s.engine === 'codex') return;
       // Recover an empty Cursor session whose earlier handoff failed before
       // the terminal could create its database. Keep its original native ID.
@@ -817,9 +828,17 @@ class NativeChat {
       const options: ThreadOptions = { cwd: s.repoDir, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox } : {}), approvalsReviewer: 'user', developerInstructions: this.context(s.repoDir, s.home) };
       if (s.model) options.model = s.model;
       const result = await transport.request(s.threadId ? 'thread/resume' : 'thread/start', s.threadId ? { ...options, threadId: s.threadId } : options);
+      requireCurrent();
       s.threadId = result.thread.id as string | null; /* a native terminal's is the session's own (string or null) once initialized; the others' a string */ if (result.model) s.resolvedModel = result.model; if (result.modelName) s.modelName = result.modelName; s.resolvedEffort = result.reasoningEffort; s.resolvedProvider = result.modelProvider || s.resolvedProvider; if (transport.nativeTerminal && transport.items!.size) await this.hydrate(s, transport); /* a native terminal keeps items */ this.changed(s);
     })();
-    try { await transport.connected; return transport; } catch (error) { transport.close(); this.live.delete(s.id); throw error; }
+    try { await transport.connected; return transport; }
+    catch (error) {
+      if (this.live.get(s.id) === transport) {
+        this.live.delete(s.id);
+        transport.close();
+      }
+      throw error;
+    }
   }
   async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession> {
     await this.restoring;

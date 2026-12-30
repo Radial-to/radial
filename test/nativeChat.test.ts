@@ -529,3 +529,50 @@ test('a repeated turn completion cannot close the CLI during the next turn', asy
     assert.equal(chat.live.has(s.id), false);
   } finally { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+for (const outcome of ['failure', 'late reply'] as const) test(`stopping during CLI startup keeps the replacement connection after a ${outcome}`, async () => {
+  const dir = tmpDir('radial-chat-reconnect-');
+  const callbacks: NativeChatTransportOptions[] = [];
+  let settleFirst!: () => void;
+  const pending = new Promise<void>((resolve, reject) => {
+    settleFirst = () => outcome === 'failure' ? reject(new Error('Stopped during startup')) : resolve();
+  });
+  const chat = new NativeChat({
+    file: path.join(dir, 'chats.json'), context: () => '', emit: () => {},
+    transport: options => {
+      const first = !callbacks.length;
+      callbacks.push(options);
+      return {
+        initialize: async () => {}, close() {},
+        request: async method => {
+          if (method === 'config/read') return { config: {} };
+          if (method === 'turn/start') return { turn: { id: 'second' } };
+          if (first) await pending;
+          return { thread: { id: first ? 'old' : 'replacement' } };
+        },
+      } as FakeTransport as NativeChatTransport;
+    },
+  });
+  try {
+    const s = chat.create(dir);
+    const first = chat.send(s.id, 'First');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(callbacks.length, 1);
+    await chat.stop(s.id);
+    await chat.send(s.id, 'Try again');
+    const replacement = chat.live.get(s.id);
+    assert.ok(replacement);
+    settleFirst();
+    await first;
+    assert.equal(s.threadId, 'replacement');
+    assert.equal(chat.live.get(s.id), replacement);
+    callbacks[0].onRequest({ id: 7, method: 'item/commandExecution/requestApproval', params: { command: 'echo old' } });
+    assert.equal(s.approval, null);
+    callbacks[0].onEvent({ method: 'transport/error', params: { message: 'Old CLI exited' } });
+    assert.equal(chat.live.get(s.id), replacement);
+    assert.equal(s.state, 'working');
+    assert.equal(s.turnId, 'second');
+    callbacks[1].onEvent({ method: 'turn/completed', params: { turn: { id: 'second' } } });
+    assert.equal(s.state, 'idle');
+  } finally { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
