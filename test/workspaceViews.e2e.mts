@@ -6,7 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ProjectTemplate, RadialApi } from '../src/shared/radialApi.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 /** The app window (page functions run there): the preload's API (src/renderer/globals.d.ts). */
 declare const window: Window & typeof globalThis & { radial: RadialApi };
@@ -49,7 +49,7 @@ test('Home library and settings: navigation, filters, themes, and layout', { tim
   });
   const errors: string[] = [];
   try {
-    const win = await app.firstWindow();
+    const win = await sidebarWindow(app);
     win.on('pageerror', (e) => errors.push(e.message));
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
     await win.waitForFunction(() => typeof homeActive !== 'undefined' && homeActive && document.querySelectorAll('.hg-open').length === 6);
@@ -90,7 +90,7 @@ test('Home library and settings: navigation, filters, themes, and layout', { tim
     assert.equal(await win.locator('#hgChatInput').evaluate(el => getComputedStyle(el).resize), 'none');
     assert.ok(await win.locator('#hgChatInput').evaluate(el => el.getBoundingClientRect().height) >= 108);
     await win.evaluate(() => document.body.classList.add('is-fullscreen'));
-    assert.equal(await win.evaluate(() => $('railCollapse').getBoundingClientRect().bottom <= document.querySelector('.rail-proj[data-home]')!.getBoundingClientRect().top), true, 'sidebar toggle does not overlap Home');
+    assert.equal(await win.evaluate(() => $('railHome').getBoundingClientRect().right <= $('railCompose').getBoundingClientRect().left), true, 'Home and New chat have separate targets');
     await win.locator('#railCollapse').click();
     assert.equal(await win.locator('#projectsRail').isVisible(), false, 'Home can collapse the projects sidebar');
     await win.locator('#railReopen').click();

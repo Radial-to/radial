@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { Page } from 'playwright-core';
 import type { ChatEngine } from '../src/shared/chatPermissions.ts';
 import type { ChatSession, ChatSummary, OpenProjectResult, RadialApi } from '../src/shared/radialApi.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // What the app's window carries, as far as this test reaches into it inside the
 // page: the preload's API and the window scripts' globals (the app's own
@@ -38,7 +38,7 @@ test('Recents preserves closed chats and projects across restarts and restores t
   const launch = () => launchApp({ executablePath: process.env.RADIAL_APP_PATH || path.join(process.cwd(), 'node_modules/.bin/electron'), args: process.env.RADIAL_APP_PATH ? [] : ['.'], env: { ...process.env, RADIAL_USERDATA: scratch, RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' } });
   let app = await launch(); const errors: string[] = [];
   const ready = async () => {
-    const page = await app.firstWindow();
+    const page = await sidebarWindow(app);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 768));
     page.on('pageerror', e => errors.push(e.message));
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);

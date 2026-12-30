@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { ChatEngine } from '../src/shared/chatPermissions.ts';
 import type { OpenProjectOptions, OpenProjectResult, PtyInfo, RadialApi } from '../src/shared/radialApi.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 /**
  * The app window (page functions run there): the preload's API (src/renderer/globals.d.ts).
@@ -45,7 +45,7 @@ test('Recents switches project, agent, and preview without duplicating sessions'
   try {
     app = await launchApp({ executablePath: path.join(process.cwd(), 'node_modules/.bin/electron'), args: ['.'], cwd: process.cwd(),
       env: { ...process.env, RADIAL_USERDATA: path.join(root, 'app'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1', RADIAL_DEMO_FRESH: '1' } });
-    const page = await app.firstWindow(); page.setDefaultTimeout(15000);
+    const page = await sidebarWindow(app); page.setDefaultTimeout(15000);
     const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
     await page.waitForFunction(() => typeof openProjectPath === 'function');
     async function openThread(dir: string, label: string, route: string) {

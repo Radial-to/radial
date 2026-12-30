@@ -50,6 +50,22 @@ export function launchApp(options: LaunchOptions = {}): Promise<ElectronApplicat
   return _electron.launch(inBackground(options));
 }
 
+declare function openSettings(mode: 'global'): void;
+
+/** Suites that exercise rail actions explicitly choose Sidebar on their fresh profile. */
+export async function sidebarWindow(app: ElectronApplication): Promise<Page> {
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => typeof openSettings === 'function');
+  if (await page.evaluate(() => localStorage.getItem('radial.projectNavigation') !== 'sidebar')) {
+    await page.locator('#appSplash').waitFor({ state: 'hidden' });
+    await page.evaluate(() => openSettings('global'));
+    await page.locator('[data-settings-nav="general"]').click();
+    await page.locator('#settingsView .pn-picker input[value="sidebar"]').check();
+    await page.locator('#settingsClose').click();
+  }
+  return page;
+}
+
 /**
  * Opens a window of the test's own in the app under test (a page the test
  * serves), made as the app makes its windows in this run: in the background,

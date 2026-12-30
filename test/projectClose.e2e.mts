@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { Terminal } from '@xterm/xterm';
 import type { ChatEngine } from '../src/shared/chatPermissions.ts';
 import type { OpenProjectResult } from '../src/shared/radialApi.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // What the app's window carries, as far as this test reaches into it inside the
 // page: the window scripts' globals (the app's own declarations are
@@ -38,7 +38,7 @@ test('Close project from the sidebar is one step unless work would stop, and the
   const interactive = path.resolve('test/fixtures/native-interactive.cjs');
   const app = await launchApp({ executablePath: process.env.RADIAL_APP_PATH || path.join(process.cwd(), 'node_modules/.bin/electron'), args: process.env.RADIAL_APP_PATH ? [] : ['.'], env: { ...process.env, RADIAL_USERDATA: scratch, CLAUDE_CONFIG_DIR: path.join(scratch, 'claude'), CURSOR_CONFIG_DIR: path.join(scratch, 'cursor'), RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_CHAT_TEST_CLAUDE: interactive, RADIAL_CHAT_TEST_CURSOR: interactive, RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' } });
   try {
-    const page = await app.firstWindow(), errors: string[] = [];
+    const page = await sidebarWindow(app), errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(20000);
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);

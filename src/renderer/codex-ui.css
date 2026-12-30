@@ -5,10 +5,10 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 #projectsRail { border-right-color: var(--border); }
 /* Room past the last row: a full list still scrolls a little further. */
 #railProjects { padding: 4px 8px 48px; overflow-x: hidden; }
-.rail-brand { display: flex; color: var(--text); flex: none; }
+.rail-brand { display: grid; place-items: center; width: 18px; height: 18px; color: var(--text); flex: none; }
 .rail-proj, .rail-thread, .rail-term-add, .rail-foot-btn { min-height: 32px; border-radius: var(--r-md); }
 .rail-proj { font-weight: var(--fw-medium); }
-.rail-proj[data-home] { color: var(--text); min-height: 36px; gap: 8px; }
+.rail-proj[data-home] { color: var(--text); min-height: 36px; }
 .rail-proj[data-home] > .rail-name { font-size: var(--fs-lg); font-weight: var(--fw-semibold); letter-spacing: -.025em; }
 .rail-section-heading { margin: 16px 0 4px; }
 .rail-section-heading .rail-head { font-weight: var(--fw-medium); }
@@ -19,7 +19,7 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 #projectsRail :is(.rail-more, .rail-caret, .rail-term-plus, .rail-home-new-chat) { color: var(--icon-muted); }
 #projectsRail :is(.rail-more, .rail-caret, .rail-home-new-chat):hover { color: var(--text); }
 #canvasHeader .bn-tool { color: var(--icon); }
-#canvasHeader .bn-tool:active, .chat-starters button:active { background: var(--bg-pressed); }
+#canvasHeader .bn-tool:active:not(.active), .chat-starters button:active { background: var(--bg-pressed); }
 /* One selection per path. Keep the project and its recent alias readable. */
 .rail-proj[data-home], .rail-recent.active { background: transparent; }
 .rail-proj[data-home]:hover, .rail-recent.active:hover { background: var(--bg-hover); }
@@ -42,7 +42,7 @@ body:not(.layout-legacy) #terminalPanel.homed > .tp-head, body:not(.layout-legac
 :is(#terminalPanel.homed, #panelDock) .tpg-tab.on { color: var(--text); background: var(--btn); }
 :is(#terminalPanel.homed, #panelDock) .tpg-tab:hover { color: var(--text); }
 #canvasHeader .bn-url, #canvasHeader .bn-tools, .native-chat-modes { height: 30px; border-color: var(--border); background: var(--bg-3); }
-#canvasHeader .bn-tool.active, .native-chat-modes button[aria-pressed="true"] { background: var(--btn); box-shadow: none; }
+.native-chat-modes button[aria-pressed="true"] { background: var(--btn); box-shadow: none; }
 #canvasHeader #publishBtn { background: var(--btn-primary); color: var(--on-btn-primary); border-color: transparent; border-radius: var(--r-md); }
 #canvasHeader #publishBtn:hover { background: var(--btn-primary-hover); }
 .term-new-menu, .branch-menu, .rail-action-menu, .recent-hover-card {

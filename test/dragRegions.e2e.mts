@@ -12,7 +12,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright-core';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // renderer.ts's top-level declarations, which page functions reach by name.
 declare function openProjectPath(dir: string): Promise<{ ok: boolean }>;
@@ -61,7 +61,7 @@ test('drag areas never reach past the rail, toolbar, canvas header and dock tabs
     env: { ...process.env, RADIAL_USERDATA: scratch, RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' },
   });
   try {
-    const win = await app.firstWindow();
+    const win = await sidebarWindow(app);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1300, 760));
     await win.waitForFunction(() => typeof openProjectPath === 'function');
     await win.locator('#appSplash').waitFor({ state: 'hidden' });

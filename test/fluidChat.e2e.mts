@@ -71,6 +71,9 @@ test('Fluid chat keeps keyboard menus, draft ownership, compact layout and theme
     await form.evaluate(el => { el.style.width = '290px'; });
     const field = page.locator('#nativeChatInput');
     await field.fill('');
+    const replySize = await page.locator('.native-chat-message.assistant .native-chat-body').first().evaluate(el => getComputedStyle(el).fontSize);
+    assert.equal(await field.evaluate(el => getComputedStyle(el, '::placeholder').fontSize), replySize);
+    assert.equal(await field.evaluate(el => getComputedStyle(el).fontSize), replySize);
     assert.equal(await field.evaluate(el => el.clientHeight), 40);
     await field.fill('A line\n'.repeat(12));
     assert.equal(await field.evaluate(el => el.clientHeight), 180);

@@ -8,7 +8,7 @@ import type { Terminal } from '@xterm/xterm';
 import type { IpcMainInvokeEvent } from 'electron';
 import type { ChatEngine } from '../src/shared/chatPermissions.ts';
 import type { GitHubOwners, GitHubRepo, LibraryStatus, OpenedFromGitHub, OpenProjectResult } from '../src/shared/radialApi.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // What the app's window carries, as far as this test reaches into it inside the
 // page: the window scripts' globals (the app's own declarations are
@@ -55,7 +55,7 @@ test('GitHub Home selects local copies; terminal opens focused without stealing 
   const child = app.process();
   const errors: string[] = [];
   try {
-    const win = await app.firstWindow(); win.setDefaultTimeout(10000); win.on('pageerror', e => errors.push(e.message));
+    const win = await sidebarWindow(app); win.setDefaultTimeout(10000); win.on('pageerror', e => errors.push(e.message));
     await app.evaluate(({ ipcMain, BrowserWindow }, site) => {
       BrowserWindow.getAllWindows()[0].setSize(1400, 950);
       const state: StubStatus = { dir: site, ok: true, isRepo: true, branch: 'campaign', slug: 'client/site', remote: 'https://github.com/client/site', changes: [], ahead: 0, behind: 0, exists: true, checkedAt: Date.now() };

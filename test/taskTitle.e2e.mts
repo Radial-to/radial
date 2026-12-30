@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { OpenProjectOptions, OpenProjectResult, PtyInfo, RadialApi, SleptAgent } from '../src/shared/radialApi.ts';
 import type { ChatEngine } from '../src/shared/chatPermissions.ts';
-import { launchApp } from './support/app.ts';
+import { launchApp, sidebarWindow } from './support/app.ts';
 
 // What the page functions reach in Radial's window: the preload's API and
 // renderer.ts's project and terminal helpers, typed with the window's own
@@ -45,7 +45,7 @@ test('submitted tasks get concise titles across reattachment while manual names 
   let app;
   try {
     app = await launchApp({ executablePath: path.join(process.cwd(), 'node_modules/.bin/electron'), args: ['.'], cwd: process.cwd(), env: { ...process.env, RADIAL_USERDATA: path.join(root, 'app'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' } });
-    const page = await app.firstWindow();
+    const page = await sidebarWindow(app);
     await page.waitForFunction(() => typeof openProjectPath === 'function');
     const id = await page.evaluate(async dir => {
       await openProjectPath(dir);

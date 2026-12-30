@@ -2247,6 +2247,7 @@ function railSectionHeading(section: RailSection, label: string): string {
 function renderProjectsRail(): void {
   projectNavigation.render();
   const rail: RailProjectsElement = $('railProjects'); if (!rail) return;
+  $('railHome').setAttribute('aria-current', homeActive ? 'page' : 'false');
   // Async title/status updates replace the rail's DOM. Keep the same action
   // focused so a keyboard activation cannot be lost between redraws.
   const focused = document.activeElement as HTMLElement;
@@ -2260,7 +2261,6 @@ function renderProjectsRail(): void {
       restoreControl = `.${kind}[${attr}="${CSS.escape(row.getAttribute(attr)!)}"] .${control}`;
     } else if (focused.dataset.section) restoreControl = `[data-section="${CSS.escape(focused.dataset.section)}"]`;
     else if (focused.classList.contains('rail-term-add')) restoreControl = `.rail-term-add[data-id="${CSS.escape(focused.dataset.id!)}"]`;
-    else if (focused.classList.contains('rail-home-new-chat')) restoreControl = '.rail-home-new-chat';
     else if (focused.classList.contains('rail-new-chat')) restoreControl = '.rail-new-chat';
     else if (focused.classList.contains('rail-new-project')) restoreControl = '.rail-new-project';
     else if (focused.classList.contains('rail-recents-more')) restoreControl = '.rail-recents-more';
@@ -2279,8 +2279,7 @@ function renderProjectsRail(): void {
   // append the folder name to the duplicates so they stay tellable-apart.
   const dispCounts: Partial<Record<string, number>> = {};
   tabs.forEach((t) => { const d = t.pageTitle || t.name; dispCounts[d] = (dispCounts[d] || 0) + 1; });
-  let html = `<div class="rail-proj${homeActive ? ' active' : ''}" data-home="1" role="button" tabindex="0"><span class="rail-brand" aria-hidden="true">${brandLogo('radial', 18)}</span><span class="rail-name">Radial</span><button class="rail-home-new-chat" aria-label="New workspace chat" title="New chat" aria-haspopup="menu" aria-expanded="false">${icon('IconEditBig', 14)}</button></div>`;
-  if (homeTab.repoDir) html += railAgentRowsHtml(homeTab); // the Home terminal's agents live under Home
+  let html = homeTab.repoDir ? railAgentRowsHtml(homeTab) : '';
   html += railSectionHeading('projects', 'Projects') + `<div id="railSection-projects"${railSectionCollapsed('projects') ? ' hidden' : ''}>`;
   tabs.forEach((t) => {
     const isActiveProj = !homeActive && t.id === activeId;
@@ -2319,7 +2318,6 @@ function renderProjectsRail(): void {
   wireRailTitleScan(rail);
   wireRecentHoverCards(rail);
   rail.querySelector<HTMLButtonElement>('.rail-new-chat')!.onclick = event => openRecentChatMenu(event.currentTarget as HTMLElement);
-  rail.querySelector<HTMLButtonElement>('.rail-home-new-chat')!.onclick = event => { event.stopPropagation(); openRecentChatMenu(event.currentTarget as HTMLElement); };
   const projectAction = rail.querySelector<HTMLButtonElement>('.rail-new-project')!;
   if (homeMenu?.anchor.classList.contains('rail-new-project')) homeMenu.reanchor(projectAction);
   const projectMenu = (last = false) => openHomeMenu(projectAction, [
@@ -2358,7 +2356,6 @@ function renderProjectsRail(): void {
   const moreRecents = rail.querySelector<HTMLButtonElement>('.rail-recents-more');
   if (moreRecents) moreRecents.onclick = () => { railShowAllRecents = !railShowAllRecents; renderProjectsRail(); };
   [...rail.querySelectorAll<HTMLElement>('.rail-proj')].forEach((el) => {
-    if (el.dataset.home) { el.onclick = showHome; return; }
     // Click the row → switch to the project (and expand its drawer).
     el.onclick = () => { const tab = tabs.find((tt) => tt.id === el.dataset.id); if (tab && tab._railCollapsed) { tab._railCollapsed = false; saveRailCollapse(tab.repoDir, false); } switchTab(el.dataset.id!); };
     // Right-click → project menu (reveal / close project).
@@ -2387,7 +2384,8 @@ function renderProjectsRail(): void {
   });
   // Keyboard: rows activate with Enter/Space, arrows walk the rail, and
   // ⌥arrows reorder a project (the keyboard peer of drag-reorder).
-  [...rail.querySelectorAll<HTMLElement>('[role="button"]')].forEach((el) => {
+  const railRows = [$('railHome'), ...rail.querySelectorAll<HTMLElement>('[role="button"]')];
+  railRows.forEach((el) => {
     el.onkeydown = (e) => {
       if (e.target !== el) return; // Nested inputs and buttons handle their own keys.
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); return; }
@@ -2403,7 +2401,7 @@ function renderProjectsRail(): void {
         if (row) row.focus();
         return;
       }
-      const rows = [...rail.querySelectorAll<HTMLElement>('[role="button"]')].filter(row => row.getClientRects().length);
+      const rows = railRows.filter(row => row.getClientRects().length);
       const next = rows[rows.indexOf(el) + (e.key === 'ArrowDown' ? 1 : -1)];
       if (next) next.focus();
     };
@@ -2586,11 +2584,9 @@ async function restartProjectDevServer(tab: Tab | null | undefined): Promise<voi
 function setRailCollapsed(on: boolean): void {
   if (projectNavigation.toggleSidebar(on)) return;
   document.body.classList.toggle('rail-collapsed', on);
-  try { localStorage.setItem('railCollapsed', on ? '1' : '0'); } catch {}
   (on ? $('railReopen') : $('railCollapse')).focus({ preventScroll: true });
   applyDockLayout(); // the preview/dock geometry depends on --rail-w
 }
-$('railCollapse').onclick = () => setRailCollapsed(true); // ⌘⇧A mirrors via the menu's toggle-rail
 
 // When the open tabs would run under the centered branch control, collapse
 // every inactive tab to its favicon (plus sleep icon if sleeping). The active
@@ -5816,7 +5812,11 @@ function currentCanvasMode(): CanvasToolMode {
 }
 function updateCanvasToolbar(): void {
   const mode = quickInspectOn ? 'inspect' : currentCanvasMode(); // an ⌥ hold reads as Inspect in the pill
-  [...document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]')].forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]').forEach(b => {
+    const active = b.dataset.mode === mode;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
 }
 // ⌥ in Select = the Inspect tool while it's held: hover measures from the
 // selection, a click inspects (the Inspect panel comes up). The overlay does
@@ -17971,7 +17971,11 @@ $('composerShot').onclick = shotClick;
 $('tsShot').innerHTML = SHOT_SVG;
 $('tsShot').onclick = () => saveFullPageShot();
 $('composerShot').title = 'Screenshot to agent (⇧ for terminal)';
-[...document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]')].forEach((b) => { b.onclick = () => setCanvasMode(b.dataset.mode as CanvasToolMode); });
+document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]').forEach(b => {
+  const mode = b.dataset.mode as CanvasToolMode;
+  b.setAttribute('aria-label', b.dataset.tip?.split(' (')[0] || mode);
+  b.onclick = () => setCanvasMode(mode);
+});
 if (localStorage.getItem('radial.layoutLegacy') === '1') applyChromeLayout(chromeLayout()); // regional owns the chrome otherwise (applyLayoutMode)
 
 // Rulers + guides — toggled by the R hotkey / View menu (no toolbar button).
@@ -18165,12 +18169,14 @@ document.querySelector('.tab-history')!.innerHTML =
   '<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
   + '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2" '
   + 'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+$('railHome').querySelector('.rail-brand')!.innerHTML = brandLogo('radial', 16);
+$('railHome').onclick = showHome;
+$('railCompose').innerHTML = icon('IconEditBig', 14);
+$('railCompose').onclick = () => openRecentChatMenu($('railCompose'));
 $('railCollapse').innerHTML = sidebarIcon(15); // matches the 15px side-tab glyphs
 $('railCollapse').onclick = () => setRailCollapsed(true);
 $('railReopen').innerHTML = sidebarIcon(15);
 $('railReopen').onclick = () => setRailCollapsed(false);
-// Restore the collapsed state from last launch.
-try { if (localStorage.getItem('railCollapsed') === '1') document.body.classList.add('rail-collapsed'); } catch {}
 try { if (localStorage.getItem('radial.sbLeftHidden') === '1') document.body.classList.add('sb-left-hidden'); } catch {}
 // A temporary resize must never overwrite the person's wide layout.
 const compactWorkspace = matchMedia('(max-width: 1180px)');

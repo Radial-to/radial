@@ -275,10 +275,16 @@ body.settings-open .tool-panel:not(.homed), body.settings-open .panel-dock { vis
 /* Project navigation is confined to the editor. The sidebar can still be
    opened for its full set of actions without changing the saved layout. */
 #projectNav, #projectChats { display: none; }
-body.pn-sidebar.rail-collapsed { --rail-w: 200px; }
-body.pn-sidebar.rail-collapsed #projectsRail { display: flex; }
-body.pn-sidebar #railReopen, body[data-project-nav] :is(#projectsRail, #railReopen, #nativeChatTitle) { display: none; }
-body[data-project-nav] { --rail-w: 0px; --pn-inset: 10px; }
+body[data-project-nav] { --pn-inset: 10px; }
+body[data-project-nav]:not(.pn-sidebar) { --rail-w: 0px; }
+body[data-project-nav]:not(.pn-sidebar) #projectsRail,
+body[data-project-nav] :is(#railReopen, #nativeChatTitle) { display: none; }
+/* Opening the project list keeps the tab bar and its controls in place. */
+body[data-project-nav=tabs].pn-sidebar:not(.settings-open) #projectsRail { top: var(--pn-top); }
+body[data-project-nav=tabs].pn-sidebar:not(.settings-open) #railCollapse { display: none; }
+#projectNav :is([data-nav=sidebar], [data-nav=home]) { width: 28px; padding: 0; flex: none; }
+#projectNav [data-nav=sidebar][aria-expanded=true] { color: var(--text); background: var(--bg-pressed); }
+.pn-projects { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-left: 6px; border-left: 1px solid var(--border-strong); margin-left: 2px; }
 body[data-project-nav]:not(.is-fullscreen):has(#projectNav.mac) { --pn-inset: 78px; }
 body[data-project-nav]:where(:not(.focus-mode, .settings-open, .home-active)) #projectNav {
   position: fixed; inset: 0 0 auto 0; height: 38px; padding-inline: var(--pn-inset) 8px;

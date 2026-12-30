@@ -19,7 +19,13 @@
     <nav id="projectNav" aria-label="Open projects"></nav>
     <!-- Projects rail — open projects as a persistent vertical list. -->
     <aside id="projectsRail">
-      <div class="rail-chrome"><button id="railCollapse" class="rail-collapse" aria-controls="projectsRail" aria-expanded="true" aria-label="Hide projects sidebar" data-tip="Hide sidebar (⌘⇧A)" data-tip-below></button></div>
+      <div class="rail-chrome">
+        <button id="railHome" class="rail-proj" data-home="1" aria-label="Radial Home" data-tip="Home" data-tip-below>
+          <span class="rail-brand" aria-hidden="true"></span><span class="rail-name">Radial</span>
+        </button>
+        <button id="railCompose" class="rail-home-new-chat" aria-label="New workspace chat" title="New chat" aria-haspopup="menu" aria-expanded="false"></button>
+        <button id="railCollapse" class="rail-collapse" aria-controls="projectsRail" aria-expanded="true" aria-label="Hide projects sidebar" data-tip="Hide sidebar (⌘⇧A)" data-tip-below></button>
+      </div>
       <div id="railProjects" class="rail-projects"></div>
       <div class="rail-foot">
         <button id="settingsBtn" class="rail-foot-btn" title="Setup &amp; status"><span class="sf-ic"></span><span class="sf-label">Settings</span><span id="settingsDot" class="sf-dot" style="display:none"></span></button>
