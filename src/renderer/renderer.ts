@@ -18837,7 +18837,10 @@ async function handTaskToChat(tab: Tab, chat: ChatSession, task: string, label: 
   term._spawnedAt ||= chat.createdAt; // so whenTermReady waits out its CLI's first paint
   await whenTermReady(term);
   const ready = await window.RadialNativeChat.firstChat(tab);
-  if (ready?.id !== chat.id || ready.viewMode !== 'terminal' || ready.terminalId !== term.id || ready.nativeInputNotice) return null;
+  // A question answered in Chat has no Terminal notice. Let startTaskChat
+  // own the pending message so it survives the switch to Chat for approval.
+  if (ready?.id !== chat.id || ready.viewMode !== 'terminal' || ready.terminalId !== term.id ||
+      ready.nativeInputNotice || ready.nativeQuestion) return null;
   await window.radial.nativeChatUpdate(chat.id, { title: label }).catch(() => {});
   window.radial.termSetMeta(term.id, { label }); // `radial agent list` reads the pty's label
   const { landed, waiting } = await typeTask(term, task, submit);

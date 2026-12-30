@@ -380,7 +380,7 @@ class InteractiveTransport {
     if (!question || !expectKey || !allowed() || this.answering) throw new Error('This question is no longer active.');
     if (choice === 'continue' ? question.options.length : !question.options.some(o => o.number === choice)) throw new Error('Choose one of the available options.');
     this.answering = true;
-    let wrote = false;
+    let wrote = false, dismissed = false;
     try {
       // Only the already displayed menu can receive navigation and Enter.
       // Check the screen synchronously at each write, even between redraws.
@@ -397,13 +397,14 @@ class InteractiveTransport {
         },
       }, { answer: choice === 'continue' ? null : String(choice), text: null }, { expectKey, deadline: Date.now() + 12000 });
       if (!result.ok) throw new Error('The provider did not confirm that choice. Check the current question before trying again.');
-      if (result.after === 'gone' && this.turnId && this.session.state === 'approval' && !this.session.nativeQuestion && active()) {
-        this.event('native/state', { status: 'working' });
-      }
+      dismissed = result.after === 'gone';
     } finally {
       this.answering = false;
       if (!this.closed) {
         this.readControls();
+        if (dismissed && this.turnId && this.session.state === 'approval' && !this.session.nativeQuestion && active()) {
+          this.event('native/state', { status: 'working' });
+        }
         // If a write was not confirmed, a new click must target a fresh card.
         if (wrote && this.session.nativeQuestion?.id === id) {
           this.session.nativeQuestion = { ...this.session.nativeQuestion, id: randomUUID() };
