@@ -269,6 +269,7 @@ for (const duringRestore of [false, true]) test(`a terminal lost ${duringRestore
   const second = f.chat(); await second.restoring;
   const restored = second.get(s.id);
   assert.equal(restored.queuePaused, true);
+  assert.equal(f.starts.length, 1, 'restore must not launch a replacement terminal');
   await second.setView(s.id, 'terminal');
   const terminal = second.live.get(s.id) as Interactive;
   clearInterval(terminal.timer);
@@ -279,6 +280,41 @@ for (const duringRestore of [false, true]) test(`a terminal lost ${duringRestore
   await terminal.scan();
   assert.deepEqual(restored.messages.map(m => m.text), ['Waiting for setup', 'New request', 'Done']);
   assert.equal(restored.queue?.[0].text, 'Follow-up');
+});
+
+for (const failedStep of ['list', 'attach']) test(`a fresh send owns its row and follow-up after restore fails at ${failedStep}`, async t => {
+  const f = fixture(t), first = f.chat();
+  const s = first.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  await first.send(s.id, 'Old prompt');
+  first.close();
+  const list = f.terminal.list;
+  let calls = 0;
+  f.terminal.list = async () => {
+    if (++calls === (failedStep === 'list' ? 1 : 2)) throw new Error('Daemon unavailable');
+    return list();
+  };
+  const second = f.chat(); await second.restoring;
+  const restored = second.get(s.id);
+  assert.equal(restored.nativePendingPrompt, null);
+  assert.equal(restored.queuePaused, true);
+  // The CLI disappeared after a failed listing, or survived a failed attach.
+  f.terminal.list = failedStep === 'list' ? async () => [] : list;
+  await second.send(s.id, 'New prompt with context', 'New prompt', [], 'composer');
+  second.enqueue(s.id, 'Follow-up');
+  const row = restored.messages.at(-1)!.id;
+  await flush();
+  const terminal = second.live.get(s.id) as Interactive;
+  await second.live.get(s.id)!.connected;
+  clearInterval(terminal.timer);
+  assert.equal(restored.pendingUserId, row);
+  assert.equal(restored.queuePaused, false);
+  assert.equal(restored.state, 'working');
+  await f.render('→ Plan, search, build anything', terminal);
+  await f.advance(100); await f.advance(100);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[200~New prompt with context\x1b[201~', '\r']);
+  f.append([user('New prompt with context', 'new')]);
+  await terminal.scan();
+  assert.deepEqual(restored.messages.map(m => m.text), ['Old prompt', 'New prompt']);
 });
 
 test('restart reattaches a running native conversation and replays tool history without relaunching', async t => {

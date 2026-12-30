@@ -1672,9 +1672,20 @@ function renderSavedPreview(): void {
   const reload = document.createElement('button');
   reload.className = 'bb-act';
   reload.textContent = 'Reload preview';
-  reload.onclick = () => loadRoute(tab._previewLocation || tab.currentRoute, null, tab);
+  reload.onclick = () => reloadSavedPreview(tab);
   notice.append(reload);
   document.body.append(notice);
+}
+
+function reloadSavedPreview(tab: Tab): void {
+  if (!tab.baseUrl || tab.suspended || tab._closed) return;
+  const route = tab._previewLocation || tab.currentRoute;
+  // A fixed-port server can wake at the exact same URL. Normal navigation
+  // would treat that document as current and leave the offline form in place.
+  if (!previewShows(tab, route)) { loadRoute(route, null, tab); return; }
+  try { tab.webview.reload(); } catch { return; }
+  tab._previewOffline = tab._previewHasDraft = false;
+  renderSavedPreview();
 }
 
 function wakePreview(tab: Tab): void {
@@ -17925,7 +17936,7 @@ function triggerNavReload() {
     b.classList.remove('spinning'); void b.offsetWidth; b.classList.add('spinning'); // restart the spin on each trigger
     b.addEventListener('animationend', () => b.classList.remove('spinning'), { once: true });
   }
-  if (t?._previewOffline) { loadRoute(t._previewLocation || t.currentRoute, null, t); return; }
+  if (t?._previewOffline) { reloadSavedPreview(t); return; }
   try { if (t && t.webview) t.webview.reload(); } catch {}
 }
 $('navReload').onclick = triggerNavReload;

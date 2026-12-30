@@ -17,11 +17,13 @@ import type * as terminalModule from '../terminal';
 import type { ClaudePermissionMode, PermissionModeId } from '../../shared/chatPermissions';
 import type { ChatSession, ChatState } from '../../shared/radialApi';
 
+export class SavedTerminalExited extends Error {}
+
 /**
  * The chat a native terminal serves (nativeChat's session): read for its thread,
  * title and settings, and updated with the terminal's id, input state and notices.
  */
-export type InteractiveSession = Pick<ChatSession, 'id' | 'threadId' | 'turnId' | 'title' | 'home' | 'state' | 'keepAwake' | 'providerPersisted' | 'terminalId' | 'nativeTerminal' | 'terminalHasInput' | 'nativeInputNotice' | 'nativePendingPrompt' | 'pendingUserId' | 'queuePaused' | 'permissionMode' | 'model' | 'resolvedModel' | 'modelName' | 'initialPrompt'>;
+export type InteractiveSession = Pick<ChatSession, 'id' | 'threadId' | 'turnId' | 'title' | 'home' | 'state' | 'keepAwake' | 'providerPersisted' | 'terminalId' | 'nativeTerminal' | 'terminalHasInput' | 'nativeInputNotice' | 'nativePendingPrompt' | 'permissionMode' | 'model' | 'resolvedModel' | 'modelName' | 'initialPrompt'>;
 /**
  * The PTY daemon's client as the transport uses it: terminal.ts's own functions
  * (nativeChat passes the module itself). attach is optional: the tests' stand-ins
@@ -232,21 +234,15 @@ class InteractiveTransport {
     this.session.nativeInputNotice = message;
     this.event('native/input', { message });
   }
-  async initialize(): Promise<void> {
+  async initialize(restoreTerminalId?: string): Promise<void> {
     fs.mkdirSync(this.runtimeDir, { recursive: true, mode: 0o700 });
     this.journal = path.join(this.runtimeDir, 'events.jsonl');
     this.threadId = this.session.threadId;
     const existing = (await this.terminal.list(this.cwd)).find(t => t.alive !== false && t.meta?.nativeChatId === this.session.id);
     if (this.closed) return;
-    // The saved PTY can exit between the restore scan and this attachment.
-    // A replacement CLI must never inherit its unsent input.
-    if (this.session.terminalId && this.session.terminalId !== existing?.id) {
-      this.session.nativePendingPrompt = null;
-      this.session.pendingUserId = null;
-      this.session.terminalHasInput = false;
-      this.session.queuePaused = true;
-      this.session.state = 'idle';
-    }
+    // Only automatic restore requires the saved PTY. If it disappeared
+    // after the first scan, leave opening a new CLI to the user's next send.
+    if (restoreTerminalId && existing?.id !== restoreTerminalId) throw new SavedTerminalExited();
     if (existing) {
       this.threadId ||= existing.meta.nativeThreadId;
       if (!uuid.test(this.threadId || '')) throw new Error('The running CLI has no saved conversation ID. Continue in Terminal.');

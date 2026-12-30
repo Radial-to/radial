@@ -11,6 +11,7 @@ interface ProjectTab {
   repoDir: string;
   suspended: boolean;
   _previewReady: boolean;
+  _previewHasDraft?: boolean;
   _documentLoading: boolean;
   _nav: unknown;
   currentRoute: string;
@@ -22,6 +23,7 @@ declare function activeTab(): ProjectTab;
 declare function tabByRepo(dir: string): ProjectTab;
 declare function switchTab(id: string): Promise<void>;
 declare function loadRoute(route: string): void;
+declare function wakePreview(tab: ProjectTab): void;
 
 test('compact layout preserves the wide inspector, sleeping previews restore position and keep forms', { timeout: 60000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-workspace-'));
@@ -113,6 +115,18 @@ test('compact layout preserves the wide inspector, sleeping previews restore pos
       assert.equal(await guest('location.pathname'), '/about.html');
       assert.equal(await page.locator('#savedPreviewNotice').count(), 0);
     }
+    // Simulate a fixed-port server waking at the same URL. Dismissing the
+    // banner alone would leave this draft in the old document.
+    await guest('document.querySelector("input").value = "Same port"');
+    await page.evaluate(() => {
+      const tab = activeTab();
+      tab._previewHasDraft = true;
+      wakePreview(tab);
+    });
+    await page.locator('#savedPreviewNotice button').click();
+    await page.waitForFunction(async () => !activeTab()._documentLoading && (await activeTab().webview.executeJavaScript('document.querySelector("input")?.value')) === '');
+    assert.equal(await guest('location.pathname'), '/about.html');
+    assert.equal(await page.locator('#savedPreviewNotice').count(), 0);
   } finally {
     await app.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });

@@ -13,7 +13,7 @@ import type { ChildProcessByStdio } from 'child_process';
 import type { Readable, Writable } from 'stream';
 import { providerTransport, LABELS } from './chat/providers';
 import type { ProviderInputPart, ProviderOptions, ProviderResults, RequestId } from './chat/providers';
-import { InteractiveTransport, terminalReply } from './chat/interactive';
+import { InteractiveTransport, SavedTerminalExited, terminalReply } from './chat/interactive';
 import type { InteractiveOptions, InteractiveResults, InteractiveTerminal } from './chat/interactive';
 import * as permissions from '../shared/chatPermissions';
 import type { ChatEngine, CodexPermissions, CodexSandboxPolicy, PermissionMode } from '../shared/chatPermissions';
@@ -240,7 +240,7 @@ export type NativeChatInput = (Extract<ProviderInputPart, { type: 'text' }> & { 
  * are each transport's own (CheckedAnswers below checks them).
  */
 export interface NativeChatTransport {
-  initialize(): Promise<void>;
+  initialize(restoreTerminalId?: string): Promise<void>;
   request(method: 'thread/start' | 'thread/resume', params: CodexParams): Promise<NativeChatThreadStarted>;
   request(method: 'thread/items/list', params: CodexParams): Promise<NativeChatHistoryPage>;
   /** turn/start carries the prompt, which every transport reads; without one, the call falls to the catch-all below. */
@@ -630,22 +630,25 @@ class NativeChat {
     catch {
       for (const { s, terminalId } of sessions) {
         if (!pending(s, terminalId)) continue;
-        s.nativeInputNotice = 'Could not reconnect to the native CLI. Open Terminal to retry.'; this.changed(s);
+        this.disconnected(s, 'Could not reconnect to the native CLI. Open Terminal to retry.');
       }
       return;
     }
     await Promise.all(sessions.map(async ({ s, terminalId }) => {
       if (!pending(s, terminalId)) return;
-      if (!alive.some(t => t.alive !== false && t.id === terminalId && t.meta?.nativeChatId === s.id)) {
-        this.cancelPendingPrompt(s);
-        s.terminalId = null; s.terminalHasInput = false; s.nativeInputNotice = '';
-        s.state = 'idle'; s.queuePaused = true; this.changed(s); return;
+      if (alive.some(t => t.alive !== false && t.id === terminalId && t.meta?.nativeChatId === s.id)) {
+        try { await this.connect(s, true); s.recovery = ''; return; }
+        catch (error) {
+          if (!pending(s, terminalId)) return;
+          if (!(error instanceof SavedTerminalExited)) {
+            this.disconnected(s, (error as Error).message);
+            return;
+          }
+        }
       }
-      try { await this.connect(s); s.recovery = ''; }
-      catch (error) {
-        if (!pending(s, terminalId)) return;
-        s.error = (error as Error).message; s.state = 'error'; this.changed(s);
-      }
+      this.cancelPendingPrompt(s);
+      s.terminalId = null; s.terminalHasInput = false; s.nativeInputNotice = '';
+      s.state = 'idle'; s.queuePaused = true; this.changed(s);
     }));
   }
   async restoreProject(repoDir: string, home = false): Promise<void> {
@@ -835,7 +838,7 @@ class NativeChat {
       if (this.closing || s.archived || this.live.get(s.id) !== transport) throw new Error('This conversation was closed while its CLI was opening.');
     };
     transport.connected = (async () => {
-      await transport.initialize();
+      await transport.initialize(attachOnly && s.nativeTerminal ? s.terminalId ?? undefined : undefined);
       requireCurrent();
       if (s.engine === 'codex') {
         transport.inherited = await codexConfigPermissions(transport, s.repoDir);
