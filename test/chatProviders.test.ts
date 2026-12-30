@@ -320,7 +320,7 @@ for (const engine of ['claude', 'cursor'] as const) test(`${engine} chat never t
   for (const name of questions) {
     show(screens[name]);
     assert.equal(transport.ready, false, `${name}: no message goes in`);
-    assert.equal(s.nativeInputNotice, 'The CLI needs your input in Terminal.', `${name}: the chat says why`);
+    assert.equal(s.nativeInputNotice || '', s.nativeQuestion ? '' : 'The CLI needs your input in Terminal.', `${name}: use one place to ask`);
   }
   show(engine === 'claude' ? screens.claudeReady : ['  Cursor Agent', '→ Plan, search, build anything']);
   assert.equal(transport.ready, true, 'at its prompt, a message goes in');

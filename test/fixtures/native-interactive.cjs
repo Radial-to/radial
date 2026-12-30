@@ -93,7 +93,21 @@ process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
 process.stdin.resume();
 let pending = '', paste = false;
+let trust = engine === 'claude' && process.env.RADIAL_NATIVE_FIXTURE_TRUST === '1', focused = 1;
+function showTrust() {
+  process.stdout.write(['\x1b[2J\x1b[H' + '─'.repeat(process.stdout.columns || 80), ' Accessing workspace:', ' Sample website',
+    ' Quick safety check: Is this a project you created or one you trust?',
+    (focused === 1 ? ' ❯ ' : '   ') + 'No, exit', (focused === 2 ? ' ❯ ' : '   ') + 'Yes, I trust this folder',
+    ' Enter to confirm · Esc to cancel'].join('\r\n'));
+}
+process.stdout.on('resize', () => { if (trust) showTrust(); });
 process.stdin.on('data', data => {
+  if (trust) {
+    if (data === '\x1b[B' || data === '\x1b[A') { focused = focused === 1 ? 2 : 1; showTrust(); }
+    else if (data === '\r' && focused === 2) { trust = false; process.stdout.write('\x1b[2J\x1b[H'); prompt(); }
+    else process.exit(1);
+    return;
+  }
   pending += data;
   // What a chunk types is echoed and saved once, the way a real CLI takes in a
   // paste: a save per character (a write and a rename each) made a Cursor
@@ -117,7 +131,7 @@ process.stdin.on('data', data => {
 // Performance runs: a resumed CLI repaints its conversation first, like Claude Code.
 const history = Number(process.env.RADIAL_NATIVE_FIXTURE_RESUME_BYTES) || 0;
 if (history && flag === '--resume') { const line = 'Earlier in this conversation the agent changed a file and summarized it. '; for (let n = 0; n < history; n += 8 * line.length) process.stdout.write((line.repeat(8) + '\r\n')); }
-save(); hook('SessionStart'); prompt();
+save(); hook('SessionStart'); if (trust) showTrust(); else prompt();
 setInterval(() => {
   if (!fs.existsSync(commandFile)) return;
   const lines = fs.readFileSync(commandFile, 'utf8').split('\n').filter(Boolean);

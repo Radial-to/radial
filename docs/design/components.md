@@ -103,6 +103,10 @@ refreshPublishSurface(true);
 
 ## Confirmations and composers
 
+When an assistant message leads into a command, keep its actions beside the activity summary. Show progress once. The summary carries the live signal while it is last, and the standalone status returns when the conversation moves on.
+
+Show the provider’s complete question and choices in Chat. Keep every choice explicit and confirm it still matches the live prompt. Leave incomplete dialogs and private text fields with the provider. A new chat with another provider copies the unsent draft, including its attachments and page selections. The original conversation, permissions and queue stay with the original provider. Nothing sends until the user submits the draft.
+
 An empty chat offers editable starters for the current project or workspace. Append the prompt after any existing draft, focus the input and wait for the user to send. Keep the first Home view focused on opening a project or choosing a template. Show activity counts once something is running.
 
 Keep the typing path independent of transcript rendering. The composer grows from two lines to nine. Typing `@` opens project files and `/` opens chat commands. Arrow keys move the highlight while focus stays in the message. Enter or Tab chooses the highlighted row. Escape dismisses the list and preserves the draft.

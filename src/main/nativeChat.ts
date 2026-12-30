@@ -256,6 +256,7 @@ export interface NativeChatTransport {
   connected?: Promise<void>;
   /** Set on a native terminal (InteractiveTransport). */
   nativeTerminal?: boolean;
+  answerNative?(id: string, choice: number | 'continue', active: () => boolean): Promise<void>;
   bin: string;
   startedAt: number;
   child?: { readonly pid?: number };
@@ -544,6 +545,9 @@ function unused(s: ChatSession): boolean {
   return !s.archived && !s.messages.length && !s.lastSubmittedAt && !s.queue?.length && !s.terminalHasInput && !s.nativePendingPrompt && !s.providerPersisted && !s.initialPrompt
     && s.titleAuto === true && !s.recentPinnedAt && !s.keepAwake && !['working', 'approval'].includes(s.state);
 }
+// The provider's screen belongs only to the live process. Never restore an
+// actionable prompt (or save its contents) from a chat file.
+function storedChat({ nativeQuestion, ...chat }: ChatSession): string { return JSON.stringify(chat); }
 class NativeChat {
   declare resources: ChatResources;
   /** Each chat's next queued message, about to be sent. */
@@ -697,7 +701,7 @@ class NativeChat {
       const s = this.sessions.get(id); if (!s || this.closing) return;
       const target = path.join(this.dir, id + '.json');
       await fs.promises.mkdir(this.dir, { recursive: true });
-      await fs.promises.writeFile(target + '.tmp', JSON.stringify(s));
+      await fs.promises.writeFile(target + '.tmp', storedChat(s));
       if (!this.closing) await fs.promises.rename(target + '.tmp', target); // quit wrote the latest itself
     }).catch(() => {});
     this.writes.set(id, job);
@@ -707,7 +711,7 @@ class NativeChat {
   writeSync(id: string): void {
     const s = this.sessions.get(id); if (!s) return;
     const target = path.join(this.dir, id + '.json');
-    try { fs.mkdirSync(this.dir, { recursive: true }); fs.writeFileSync(target + '.quit', JSON.stringify(s)); fs.renameSync(target + '.quit', target); } catch {}
+    try { fs.mkdirSync(this.dir, { recursive: true }); fs.writeFileSync(target + '.quit', storedChat(s)); fs.renameSync(target + '.quit', target); } catch {}
   }
   // revision orders snapshots: the renderer drops an event older than a reply it already has.
   changed(s: ChatSession): void {
@@ -1278,6 +1282,14 @@ class NativeChat {
     }
     if (s.approval) { s.approvals ||= []; s.approvals.push(approval); } else s.approval = approval;
     s.state = 'approval'; this.changed(s);
+  }
+  async answerNative(id: string, requestId: string | number, choice: number | 'continue'): Promise<ChatSession> {
+    const s = this.get(id), transport = this.live.get(id);
+    const active = () => this.live.get(id) === transport && !s.archived && s.viewMode !== 'terminal' &&
+      !this.handoffs.has(id) && !this.stopping.has(id) && !this.closing;
+    if (!active() || !transport?.answerNative || s.nativeQuestion?.id !== requestId) throw new Error('This question is no longer active.');
+    await transport.answerNative(requestId, choice, active);
+    return s;
   }
   respond(id: string, response: ChatResponse): ChatSession {
     const s = this.get(id), approval = s.approval;

@@ -640,10 +640,9 @@
         continue;
       }
       const failed = group.tools.filter(tool => tool.status === 'failed').length;
-      const running = group.tools.some(tool => tool.status === 'inProgress');
       if (!window.RadialFluidChat) {
         node.querySelector('summary > span')!.textContent = activityLabel(group.tools);
-        node.querySelector('summary > small')!.textContent = failed ? `${failed} failed` : running ? 'Running' : '';
+        node.querySelector('summary > small')!.textContent = failed ? `${failed} failed` : '';
       }
       node.classList.toggle('has-failure', !!failed);
       const steps = node.querySelector('.native-chat-steps');
@@ -776,7 +775,7 @@
     const catalog = modelCatalogs.get(engine + ':' + hooks.context().repoDir) || [];
     const entry = catalog.find(item => item.model === model);
     const modelLabel = entry?.displayName || selected.modelName || model || providerLabels[engine];
-    const title = canChooseProvider() ? 'Choose provider and model' : model ? 'Choose model' : 'Using your ' + providerLabels[engine] + ' CLI settings';
+    const title = canChooseProvider() ? 'Choose provider and model' : 'Choose a model or start a chat with another provider';
     const permissionMode = selected.permissionMode || window.RadialChatPermissions.defaultMode(engine);
     const permissionLabel = window.RadialChatPermissions.modes[engine]?.find(item => item.id === permissionMode)?.label || 'Custom permissions';
     const effort = selected.effort || selected.resolvedEffort;
@@ -843,7 +842,13 @@
     if (sending || stopping || configuring || switching) return;
     const targetId = current?.id, targetKey = contextKey, selected = settings(), engine = selected.engine || 'codex';
     const defaults = engine === 'claude' ? [{ label: 'Claude Code default…', action: showClaudeDefault }] : [];
-    if (current?.nativeTerminal && current.terminalId) { chatMenu($('nativeChatPermissions'), [{ label: 'Manage permissions in Terminal', action: () => switchView('terminal') }, ...defaults]); return; }
+    if (current?.nativeTerminal && current.terminalId) {
+      chatMenu($('nativeChatPermissions'), [
+        { label: 'Set permissions in a new chat', action: () => startProviderChat(engine, targetId!, 'permissions') },
+        { label: 'Manage permissions in Terminal', action: () => switchView('terminal') }, ...defaults,
+      ]);
+      return;
+    }
     chatMenu($('nativeChatPermissions'), [...window.RadialChatPermissions.modes[engine].map(item => ({
       label: item.id === 'full' ? 'Full access · no approvals' : item.label, checked: item.id === (selected.permissionMode || window.RadialChatPermissions.defaultMode(engine)),
       action: async () => {
@@ -888,17 +893,60 @@
     finally { configuring = false; render(); }
     if (current?.id === targetId && contextKey === targetKey) showSettings('model', true);
   }
+  // Provider threads cannot be resumed by a different CLI. Copy only the
+  // unsent draft into a fresh chat, leaving the source and its queue alone.
+  async function startProviderChat(engine: ChatEngine, source: string, next: 'permissions' | 'model' = 'model') {
+    if (!current || current.id !== source || sending || stopping || configuring || switching || loading || !composer) return;
+    const key = contextKey, since = pickSeq;
+    const stillHere = () => current?.id === source && contextKey === key && keyOf(hooks.context()) === key &&
+      !pickedSince(key, since) && mode === 'chat' && !loading;
+    if (!stillHere()) return;
+    configuring = true; uiError = ''; render();
+    try {
+      const chat = await window.radial.nativeChatCreate(current.repoDir, current.home, engine);
+      if (!stillHere() || composer.busy()) {
+        if (stillHere()) uiError = 'Finish adding files before changing providers.';
+        await discard(chat.id);
+        return;
+      }
+      saveDraft(source);
+      const files = composer.files(), refs = visualDrafts.get(source);
+      if (refs) visualDrafts.set(chat.id, [...refs]);
+      composer.closePicker();
+      current = chat;
+      saveSelection(key, chat.id); pick(key, chat.id, true);
+      composer.restore([...files]);
+      remember(chat); hooks.renderRail();
+      // Transfer preview ownership now, before the first message. Restoring
+      // the page can wait for the dev server without blocking the picker.
+      Promise.resolve(hooks.selectPreview(chat)).catch(() => {});
+    } catch (error) { if (stillHere()) uiError = errorText(error); return; }
+    finally { configuring = false; render(); }
+    if (next === 'permissions') showPermissions();
+    else showSettings('model', true);
+  }
   type SettingsKind = 'model' | 'effort';
   async function showSettings(kind: SettingsKind, providerChosen = false): Promise<void> {
     if (sending || stopping || configuring || switching || loading) return;
-    if (current?.nativeTerminal && current.terminalId) { chatMenu($(kind === 'model' ? 'nativeChatModel' : 'nativeChatEffort'), [{ label: 'Change ' + kind + ' in Terminal', action: () => switchView('terminal') }]); return; }
     if (kind === 'model' && !providerChosen && canChooseProvider()) { showProviders(); return; }
     const targetKey = contextKey, targetId = current?.id, repoDir = hooks.context().repoDir, engine = settings().engine || 'codex';
     const anchor = $(kind === 'model' ? 'nativeChatModel' : 'nativeChatEffort'), request = ++settingsRequest;
-    const back = kind === 'model' && canChooseProvider() ? [{ label: 'Change provider', icon: hooks.icon('IconChevronLeft', 12), action: showProviders }] : [];
+    const providers = kind !== 'model' ? [] : canChooseProvider()
+      ? [{ label: 'Change provider', icon: hooks.icon('IconChevronLeft', 12), action: showProviders }]
+      : (Object.keys(providerLabels) as ChatEngine[]).filter(other => other !== engine).map(other => ({
+          label: 'New chat with ' + providerLabels[other], icon: hooks.providerLogo(other, 12),
+          action: () => startProviderChat(other, targetId!),
+        }));
+    if (current?.nativeTerminal && current.terminalId) {
+      chatMenu(anchor, [...providers,
+        { label: kind === 'effort' ? 'Choose model and effort in a new chat' : 'Choose a model in a new chat', action: () => startProviderChat(engine, targetId!) },
+        { label: 'Change ' + kind + ' in Terminal', action: () => switchView('terminal') },
+      ]);
+      return;
+    }
     uiError = ''; anchor.setAttribute('aria-busy', 'true');
     // A placeholder row with no action: fluid's menu skips it, openHomeMenu would call it.
-    chatMenu(anchor, [...back, { label: 'Loading models…', disabled: true }]);
+    chatMenu(anchor, [...providers, { label: 'Loading models…', disabled: true }]);
     const stillOpen = () => request === settingsRequest && contextKey === targetKey && current?.id === targetId && (settings().engine || 'codex') === engine && !sending && !switching && anchor.getAttribute('aria-expanded') === 'true';
     try {
       // Not guaranteed: main's models() checks for a missing dir itself ('Open a
@@ -916,9 +964,9 @@
         label: effortLabel(item.reasoningEffort), checked: item.reasoningEffort === (selected.effort || selected.resolvedEffort),
         action: () => chooseSettings(entry!, item.reasoningEffort, targetId, targetKey),
       }));
-      chatMenu(anchor, [...back, ...(items.length ? items : [{ label: providerLabels[engine] + ' defaults', action: () => {} }])]);
+      chatMenu(anchor, [...providers, ...(items.length ? items : [{ label: providerLabels[engine] + ' defaults', action: () => {} }])]);
     } catch (error) {
-      if (stillOpen()) { uiError = errorText(error); chatMenu(anchor, [...back, { label: providerLabels[engine] + ' defaults', action: () => {} }]); }
+      if (stillOpen()) { uiError = errorText(error); chatMenu(anchor, [...providers, { label: providerLabels[engine] + ' defaults', action: () => {} }]); }
     } finally { if (request === settingsRequest) anchor.removeAttribute('aria-busy'); render(); }
   }
   function updateSendButton() {
@@ -950,7 +998,7 @@
       working.innerHTML = '<span class="shimmer-text">Working…</span>';
       log.appendChild(working);
     }
-    working.hidden = !(sending || current?.state === 'working') || !!(uiError || current?.error || switching || current?.approval);
+    working.hidden = !(sending || current?.state === 'working') || !!(uiError || current?.error || switching || current?.approval || current?.nativeQuestion || current?.nativeInputNotice);
 
     const busy = sending || current?.state === 'working' || current?.state === 'approval';
     const queueing = busy || hasScheduledMessage();
@@ -980,13 +1028,15 @@
     recovery.querySelector<HTMLButtonElement>('[data-retry]')!.disabled = busy;
 
     $('nativeChatStatus').dataset.state = uiError || current?.error ? 'error' : current?.state || '';
-    $('nativeChatStatus').textContent = uiError || (current?.state === 'approval' && !current.approval ? 'Waiting for your response' : '');
+    $('nativeChatStatus').textContent = uiError || (current?.state === 'approval' && !current.approval && !current.nativeQuestion && !current.nativeInputNotice ? 'Waiting for your response' : '');
     if (current?.pendingSettings && (current.pendingSettings.permissionMode !== 'full' || current.pendingSettings.model) && !uiError) $('nativeChatStatus').textContent += ($('nativeChatStatus').textContent ? ' · ' : '') + 'Changes apply to next message';
     window.RadialFluidChat?.sync();
     const nativeNotice = $('nativeChatTerminalNotice')!;
-    nativeNotice.hidden = !current?.nativeInputNotice; nativeNotice.querySelector('span')!.textContent = current?.nativeInputNotice || '';
+    nativeNotice.hidden = !current?.nativeInputNotice || !!current.nativeQuestion;
+    nativeNotice.querySelector('span')!.textContent = current?.nativeInputNotice || '';
     const approval = current?.approval, pane = $('nativeChatApproval');
-    pane.hidden = !approval;
+    const question = current?.nativeQuestion;
+    pane.hidden = !approval && !question;
     if (mode === 'chat') {
       if (restore) {
         const row = [...log.children].find(el => (el as HTMLElement).dataset.messageKey === restore.key);
@@ -995,6 +1045,31 @@
       }
       if (following) log.scrollTop = log.scrollHeight;
       $('nativeChatLatest')!.hidden = following || atLatest(log);
+    }
+    if (question && !approval) {
+      if (pane.dataset.request === question.id) return;
+      window.RadialFluidChat?.clear(pane);
+      pane.dataset.request = question.id; pane.dataset.chat = current!.id;
+      const title = document.createElement('strong'), prompt = document.createElement('pre'), choices = document.createElement('div');
+      title.textContent = providerLabels[current!.engine] + ' needs your input';
+      prompt.textContent = question.text;
+      choices.className = 'chat-provider-choices';
+      const addChoice = (label: string, nativeOption: number | 'continue') => {
+        const button = window.RadialChatResponses.button(label, async () => {
+          if (current?.nativeQuestion?.id !== question.id || button.disabled) return;
+          const buttons = choices.querySelectorAll('button');
+          buttons.forEach(b => b.disabled = true);
+          await respond({ nativeOption });
+          buttons.forEach(b => b.disabled = false);
+        });
+        button.className = 'btn';
+        choices.append(button);
+      };
+      for (const option of question.options) addChoice(option.label + (option.detail ? '\n' + option.detail : ''), option.number);
+      if (!question.options.length) addChoice('Continue', 'continue');
+      pane.replaceChildren(title, prompt, choices);
+      pane.scrollTop = 0;
+      return;
     }
     if (!approval) { pane.dataset.request = ''; window.RadialFluidChat?.clear(pane); return; }
     if (pane.dataset.request === String(approval.id) && pane.dataset.chat === current!.id) return;

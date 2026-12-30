@@ -399,7 +399,9 @@ ipcMain.handle('nativeChat:queue', (_event, ...args: Parameters<RadialApi['nativ
 ipcMain.handle('nativeChat:removeQueued', (_event, id: string, messageId: string): ChatSession => chatExperiment().removeQueued(id, messageId));
 ipcMain.handle('nativeChat:reorderQueue', (_event, id: string, messageIds: string[]): ChatSession => chatExperiment().reorderQueue(id, messageIds));
 ipcMain.handle('nativeChat:resumeQueue', (_event, id: string): ChatSession => chatExperiment().resumeQueue(id));
-ipcMain.handle('nativeChat:respond', (_event, id: string, response: ChatResponse): ChatSession => chatExperiment().respond(id, response));
+ipcMain.handle('nativeChat:respond', (_event, id: string, response: ChatResponse) => response.nativeOption === undefined
+  ? chatExperiment().respond(id, response)
+  : chatExperiment().answerNative(id, response.requestId, response.nativeOption));
 ipcMain.handle('workspace:activity', async (): Promise<WorkspaceActivity> => {
   const terminals = await terminal.list(null);
   const agents = terminals.filter(agent => !agent.meta?.nativeChatId || !nativeChat?.live.has(agent.meta.nativeChatId));

@@ -120,6 +120,48 @@ body:not(.layout-legacy) #terminalPanel.homed > .tp-head, body:not(.layout-legac
 .native-chat-message.assistant { margin-bottom: 8px; }
 .native-chat-message.assistant + .native-chat-message.assistant { margin-top: 4px; }
 .native-chat-activity { margin: 0 0 4px; color: var(--muted); }
+/* Share the command line with the preceding note's hover and keyboard actions. */
+.native-chat-message.assistant:has(+ .native-chat-activity) { position: relative; }
+.native-chat-message.assistant:has(+ .native-chat-activity) > .chat-message-actions {
+  position: absolute;
+  z-index: 11;
+  top: 100%;
+  right: 0;
+  margin: 0;
+  padding-top: 8px;
+}
+.native-chat-message.assistant + .native-chat-activity {
+  --action-space: 136px;
+  min-height: 28px;
+}
+body.home-active .native-chat-message.assistant + .native-chat-activity { --action-space: 68px; }
+.native-chat-message.assistant + .native-chat-activity > summary,
+.native-chat-message.assistant + .native-chat-activity.fluid-chat div:has(> button[aria-expanded]) {
+  max-width: calc(100% - var(--action-space));
+  overflow-wrap: anywhere;
+}
+/* Keep the live region for screen readers. A running tool already shimmers.
+   Between tools, put the progress dot on the disclosure itself. */
+.native-chat-activity + .native-chat-working {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.native-chat-activity:has(+ .native-chat-working:not([hidden])):not(:has(.shimmer-text)) :is(button[aria-expanded], .native-chat-activity > summary)::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: chat-progress 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes chat-progress { from { opacity: .45; } to { opacity: 1; } }
 .native-chat-activity > summary, .native-chat-tool > summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .native-chat-activity > summary { min-height: 28px; width: fit-content; max-width: 100%; padding: 4px 0; font-size: var(--fs-xs); }
 .native-chat-activity summary::-webkit-details-marker { display: none; }

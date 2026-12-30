@@ -1225,6 +1225,8 @@ export interface ChatApprovalParams { command?: string; questions?: ChatQuestion
 export interface ChatApproval { id: string | number; method: ChatApprovalMethod; params: ChatApprovalParams; commandRule?: string[] }
 export interface ChatResponse {
   requestId: string | number;
+  /** A choice on the live CLI screen. Never arbitrary terminal input. */
+  nativeOption?: number | 'continue';
   decision?: 'accept' | 'acceptForSession' | 'decline' | 'acceptWithExecpolicyAmendment';
   /** Per question id: the chosen option label(s) or typed answer. */
   answers?: Record<string, string | string[]>;
@@ -1279,6 +1281,7 @@ export interface ChatSummary {
   nativeTerminal?: boolean;
   terminalHasInput?: boolean;
   nativeInputNotice?: string;
+  nativeQuestion?: Pick<import('./cliQuestion').ShownQuestion, 'id' | 'text' | 'options'>;
   nativePendingPrompt?: { text: string; id: string; knownUsers: string[]; delivering?: boolean } | null;
   awaitingTerminalThread?: boolean;
   providerPersisted?: boolean;

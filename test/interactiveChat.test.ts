@@ -7,6 +7,7 @@ import type { NativeChatTerminal, NativeChatTransportOptions } from '../src/main
 import type { ChatSession } from '../src/shared/radialApi';
 import type { FakeList, FakeTerminal, Interactive, NativeStart, PtyWrite } from './support/nativeChat';
 import { tmpDir } from './support/tmp';
+import { screens } from './fixtures/cliScreens';
 const fs = require('fs') as typeof import('fs'), os = require('os') as typeof import('os'), path = require('path') as typeof import('path');
 const { InteractiveTransport } = require('../src/main/chat/interactive') as typeof import('../src/main/chat/interactive');
 const { NativeChat } = require('../src/main/nativeChat') as typeof import('../src/main/nativeChat');
@@ -131,7 +132,7 @@ test('prompt delivery waits for setup and uses one bracketed paste before Enter'
   const f = fixture(t, 'claude'); await f.initialize();
   const result = await f.transport.request('turn/start', { input: [{ type: 'text', text: 'First\r\nsecond' }] });
   assert.equal(f.session.nativePendingPrompt!.id, result.turn.id); assert.deepEqual<PtyWrite[]>(f.writes, []); // turn/start left the prompt pending; typed, as an empty [] would leave writes typed never[] for the reads below
-  assert.match(f.session.nativeInputNotice!, /finish CLI setup/);
+  assert.ok(!f.session.nativeInputNotice, 'a normal CLI startup does not ask the user to open Terminal');
   await f.render('❯ ');
   assert.deepEqual(f.writes, [{ id: 'pty', data: '\x1b[200~First\nsecond\x1b[201~' }]);
   assert.equal(f.session.nativePendingPrompt!.delivering, true);
@@ -140,6 +141,132 @@ test('prompt delivery waits for setup and uses one bracketed paste before Enter'
   assert.equal(f.events.some(e => e.method === 'turn/completed'), false);
   f.hooks([{ hook_event_name: 'UserPromptSubmit', prompt_id: 'native-prompt' }]); await f.transport.scanHooks();
   assert.equal(f.session.nativePendingPrompt, null); assert.equal(f.transport.turnId, result.turn.id);
+});
+
+test('a trust choice is not an unsent draft when Claude shows a placeholder after setup', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  await f.transport.request('turn/start', { input: [{ type: 'text', text: 'Check the header' }] });
+  const screen = (lines: readonly string[]) => lines.map(line => line === '─'.repeat(60) ? '─'.repeat(80) : line).join('\r\n');
+  await f.render(screen(screens.claudeTrust));
+  assert.equal(f.session.nativeQuestion?.options[1].label, 'Yes, I trust this folder');
+  assert.equal(f.writes.length, 0);
+  f.transport.noteInput('\x1b[B'); f.transport.noteInput('\r');
+  await f.render(screen(screens.claudeReady));
+  await f.advance(100);
+  assert.equal(f.session.terminalHasInput, false);
+  assert.equal(f.session.nativeQuestion, undefined);
+  assert.equal(f.writes.filter(w => w.data.includes('Check the header')).length, 1);
+});
+
+test('a trust question survives terminal reflow and a narrower redraw during approval', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  const trust = (cols: number, second: boolean) => [
+    '─'.repeat(cols), ' Accessing workspace:', ' Sample website',
+    ' Quick safety check: Is this a project you created or one you trust?',
+    (second ? '   ' : ' ❯ ') + 'No, exit', (second ? ' ❯ ' : '   ') + 'Yes, I trust this folder',
+    ' Enter to confirm · Esc to cancel',
+  ].join('\r\n');
+  await f.render(trust(80, false));
+  const question = f.session.nativeQuestion!;
+  f.transport.resize(38, 24); // the 80-column rule wraps to 38 + 38 + 4
+  assert.equal(f.session.nativeQuestion?.id, question.id);
+  const answering = f.transport.answerNative(question.id, 2, () => true);
+  await flush(); await f.advance(700);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[B']);
+  await f.render(trust(38, true));
+  assert.equal(f.session.nativeQuestion?.id, question.id);
+  await f.advance(100); await f.advance(700); await f.advance(150);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[B', '\r']);
+  await f.render('❯ ');
+  await f.advance(100); await f.advance(700); await answering;
+  assert.equal(f.session.nativeQuestion, undefined);
+  assert.ok(!f.session.nativeInputNotice);
+});
+
+test('widening the terminal retires an unframed approval before the next write', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  const menu = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n');
+  await f.render(menu);
+  const id = f.session.nativeQuestion!.id;
+  f.transport.resize(120, 24);
+  assert.equal(f.session.nativeQuestion?.id, undefined);
+  assert.ok(f.session.nativeInputNotice);
+  await assert.rejects(f.transport.answerNative(id, 1, () => true), /no longer active/);
+  await f.render(menu.replace('─'.repeat(80), '─'.repeat(120)));
+  assert.ok(f.session.nativeQuestion && f.session.nativeQuestion.id !== id);
+  assert.ok(!f.session.nativeInputNotice);
+  assert.deepEqual(f.writes, []);
+});
+
+test('an answered command resumes in Chat without a Terminal notice or an idle prompt', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  f.hooks([{ hook_event_name: 'UserPromptSubmit', prompt_id: 'mid-turn' }]); await f.transport.scanHooks();
+  f.session.state = 'approval';
+  f.hooks([{ hook_event_name: 'PermissionRequest' }]); await f.transport.scanHooks();
+  const menu = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n');
+  await f.render(menu);
+  f.hooks([{ hook_event_name: 'PermissionRequest' }]); await f.transport.scanHooks();
+  assert.ok(!f.session.nativeInputNotice, 'screen and hook share a single question');
+  const id = f.session.nativeQuestion!.id;
+  const answering = f.transport.answerNative(id, 1, () => true);
+  await flush(); await f.advance(150);
+  assert.deepEqual(f.writes, [{ id: 'pty', data: '\r' }]);
+  await f.render('⏺ Bash(cat index.html)\r\n  ⎿  Running…');
+  assert.equal(f.session.nativeQuestion, undefined);
+  assert.ok(!f.session.nativeInputNotice, 'the approval must not flash an Open Terminal reminder');
+  await f.advance(100); await f.advance(700); await answering;
+  assert.ok(!f.transport.ready);
+  assert.equal(f.transport.turnId, 'mid-turn');
+  assert.ok(f.events.some(e => e.method === 'native/state' && e.params.status === 'working'));
+  assert.ok(!f.session.nativeInputNotice);
+  await assert.rejects(f.transport.answerNative(id, 1, () => true), /no longer active/);
+  f.hooks([{ hook_event_name: 'PermissionRequest' }]); await f.transport.scanHooks();
+  await f.transport.syncClaudeStatus();
+  assert.ok(!f.session.nativeInputNotice, 'a busy status retires a late permission hook');
+  await f.advance(1100);
+  assert.equal(f.transport.statusDue(), false, 'resume normal status polling');
+});
+
+test('an unconfirmed choice cannot be sent twice with the original question ID', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  await f.render(['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n'));
+  const id = f.session.nativeQuestion!.id;
+  const answer = assert.rejects(f.transport.answerNative(id, 1, () => true), /did not confirm/);
+  await flush(); await f.advance(150); await f.advance(8100);
+  await answer;
+  assert.ok(f.session.nativeQuestion && f.session.nativeQuestion.id !== id);
+  await assert.rejects(f.transport.answerNative(id, 1, () => true), /no longer active/);
+  assert.deepEqual(f.writes, [{ id: 'pty', data: '\r' }]);
+});
+
+test('provider menus reject duplicate answers, changed questions and clipped choices', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  const menu = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n');
+  await f.render(menu);
+  const id = f.session.nativeQuestion!.id;
+  const answer = assert.rejects(f.transport.answerNative(id, 1, () => true), /did not confirm/);
+  await assert.rejects(f.transport.answerNative(id, 1, () => true), /no longer active/);
+  await f.render(menu.replace('index.html', 'another.html'));
+  await f.advance(200);
+  await answer;
+  assert.notEqual(f.session.nativeQuestion?.id, id);
+  await assert.rejects(f.transport.answerNative(id, 1, () => true), /no longer active/);
+  await f.render(menu.slice(82));
+  assert.equal(f.session.nativeQuestion, undefined);
+  assert.deepEqual(f.writes, []);
+});
+
+test('a permission menu arriving after a paste never receives the submit key', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  await f.render('❯ ');
+  await f.transport.request('turn/start', { input: [{ type: 'text', text: 'Check the header' }] });
+  assert.equal(f.writes.length, 1);
+  const menu = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n');
+  await f.render(menu);
+  await f.advance(200);
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.session.nativePendingPrompt, null);
+  assert.equal(f.session.terminalHasInput, true);
 });
 
 test('Claude idle status cannot complete a new turn or bypass more recent Stop activity', async t => {
