@@ -158,6 +158,47 @@ test('a trust choice is not an unsent draft when Claude shows a placeholder afte
   assert.equal(f.writes.filter(w => w.data.includes('Check the header')).length, 1);
 });
 
+test('an answered command resumes in Chat without a Terminal notice or an idle prompt', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  f.hooks([{ hook_event_name: 'UserPromptSubmit', prompt_id: 'mid-turn' }]); await f.transport.scanHooks();
+  f.session.state = 'approval';
+  f.hooks([{ hook_event_name: 'PermissionRequest' }]); await f.transport.scanHooks();
+  const menu = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n');
+  await f.render(menu);
+  f.hooks([{ hook_event_name: 'PermissionRequest' }]); await f.transport.scanHooks();
+  assert.ok(!f.session.nativeInputNotice, 'screen and hook share a single question');
+  const id = f.session.nativeQuestion!.id;
+  const answering = f.transport.answerNative(id, 1, () => true);
+  await flush(); await f.advance(150);
+  assert.deepEqual(f.writes, [{ id: 'pty', data: '\r' }]);
+  await f.render('⏺ Bash(cat index.html)\r\n  ⎿  Running…');
+  assert.equal(f.session.nativeQuestion, undefined);
+  assert.ok(!f.session.nativeInputNotice, 'the approval must not flash an Open Terminal reminder');
+  await f.advance(100); await f.advance(700); await answering;
+  assert.ok(!f.transport.ready);
+  assert.equal(f.transport.turnId, 'mid-turn');
+  assert.ok(f.events.some(e => e.method === 'native/state' && e.params.status === 'working'));
+  assert.ok(!f.session.nativeInputNotice);
+  await assert.rejects(f.transport.answerNative(id, 1, () => true), /no longer active/);
+  f.hooks([{ hook_event_name: 'PermissionRequest' }]); await f.transport.scanHooks();
+  await f.transport.syncClaudeStatus();
+  assert.ok(!f.session.nativeInputNotice, 'a busy status retires a late permission hook');
+  await f.advance(1100);
+  assert.equal(f.transport.statusDue(), false, 'resume normal status polling');
+});
+
+test('an unconfirmed choice cannot be sent twice with the original question ID', async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  await f.render(['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n'));
+  const id = f.session.nativeQuestion!.id;
+  const answer = assert.rejects(f.transport.answerNative(id, 1, () => true), /did not confirm/);
+  await flush(); await f.advance(150); await f.advance(8100);
+  await answer;
+  assert.ok(f.session.nativeQuestion && f.session.nativeQuestion.id !== id);
+  await assert.rejects(f.transport.answerNative(id, 1, () => true), /no longer active/);
+  assert.deepEqual(f.writes, [{ id: 'pty', data: '\r' }]);
+});
+
 test('provider menus reject duplicate answers, changed questions and clipped choices', async t => {
   const f = fixture(t, 'claude'); await f.initialize();
   const menu = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n');

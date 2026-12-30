@@ -134,6 +134,8 @@ export function windowsHook(engine: ProviderEngine, node: string, args: string[]
 }
 const textContent = (content: TextContent) => typeof content === 'string' ? content : (content || []).map(c => c.text || '').filter(Boolean).join('\n');
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+const terminalInputNotice = 'The CLI needs your input in Terminal.';
+const startupNotice = 'The provider is still starting. Your message is waiting here.';
 const statusReads = new Map<string, StatusRead>();
 const terminalReply = (data: string): boolean => !data.replace(/\x1b\[(?:[?>]?\d+(?:;\d+)*c|\d+;\d+R|[0-9]+n|\?\d+u|[IO])/g, '').replace(/\x1b\](?:10|11);rgb:[0-9a-f/]+(?:\x07|\x1b\\)/gi, '');
 
@@ -232,6 +234,8 @@ class InteractiveTransport {
     if (!replay) this.event('item/completed', { item: merged, turnId: this.turnId });
   }
   nativeStatus(message: string): void {
+    // A screen, hook and status poll can all report the same question.
+    if (this.session.nativeQuestion && message === terminalInputNotice) return;
     if (this.closed || this.session.nativeInputNotice === message) return;
     this.session.nativeInputNotice = message;
     this.event('native/input', { message });
@@ -361,6 +365,11 @@ class InteractiveTransport {
     const q = asking ? readQuestion(text, this.questionScreen(text)) : null;
     const visible = q && !q.scrolls && (q.takes === 'option' || q.takes === 'enter') ? q : null;
     if (visible?.key === this.questionKey) return;
+    // Retire the fallback in the same event as the card. A command can
+    // resume directly after a decision without returning to an input prompt.
+    if (visible && (this.session.nativeInputNotice === terminalInputNotice || this.session.nativeInputNotice === startupNotice)) {
+      this.session.nativeInputNotice = '';
+    }
     this.questionKey = visible?.key;
     this.session.nativeQuestion = visible ? { id: randomUUID(), text: visible.text, options: visible.options } : undefined;
     this.event('native/input');
@@ -371,6 +380,7 @@ class InteractiveTransport {
     if (!question || !expectKey || !allowed() || this.answering) throw new Error('This question is no longer active.');
     if (choice === 'continue' ? question.options.length : !question.options.some(o => o.number === choice)) throw new Error('Choose one of the available options.');
     this.answering = true;
+    let wrote = false;
     try {
       // Only the already displayed menu can receive navigation and Enter.
       // Check the screen synchronously at each write, even between redraws.
@@ -381,13 +391,25 @@ class InteractiveTransport {
           if (!allowed() || !this.terminalId || now?.key !== expectKey ||
               (keys === '\r' && choice !== 'continue' && now.focused !== choice)) return 'other-input';
           this.terminal.write(this.terminalId, keys);
+          wrote = true;
+          this.activityAt = Date.now();
           return true;
         },
       }, { answer: choice === 'continue' ? null : String(choice), text: null }, { expectKey, deadline: Date.now() + 12000 });
       if (!result.ok) throw new Error('The provider did not confirm that choice. Check the current question before trying again.');
+      if (result.after === 'gone' && this.turnId && this.session.state === 'approval' && !this.session.nativeQuestion && active()) {
+        this.event('native/state', { status: 'working' });
+      }
     } finally {
       this.answering = false;
-      if (!this.closed) this.readControls();
+      if (!this.closed) {
+        this.readControls();
+        // If a write was not confirmed, a new click must target a fresh card.
+        if (wrote && this.session.nativeQuestion?.id === id) {
+          this.session.nativeQuestion = { ...this.session.nativeQuestion, id: randomUUID() };
+          this.event('native/input');
+        }
+      }
     }
   }
   readControls(): void {
@@ -408,8 +430,8 @@ class InteractiveTransport {
       this.mayClearDraft = false; this.setupInput = false; this.session.terminalHasInput = false; this.event('native/input');
     }
     if (asking || (/trust this (?:folder|workspace)|trust the files|sign in|log in|allow this|approve|run this command|permission required/i.test(text.slice(-2200)) && !prompt)) {
-      this.nativeStatus('The CLI needs your input in Terminal.');
-    } else if (prompt && this.session.nativeInputNotice === 'The CLI needs your input in Terminal.') this.nativeStatus('');
+      this.nativeStatus(terminalInputNotice);
+    } else if (prompt && this.session.nativeInputNotice === terminalInputNotice) this.nativeStatus('');
   }
   noteInput(data: string): void {
     if (terminalReply(data)) return;
@@ -457,10 +479,12 @@ class InteractiveTransport {
     if (this.closed || cached.at < (this.activityAt || 0)) return;
     this.checkedStatus = true;
     if (state.status === 'waiting') {
-      this.nativeStatus('The CLI needs your input in Terminal.');
+      this.nativeStatus(terminalInputNotice);
       this.event('native/state', { status: 'approval' });
-    } else if (state.status === 'busy') { this.observedBusy = true; this.event('native/state', { status: 'working' }); }
-    else if (state.status === 'idle' && this.turnId && !this.pendingPrompt && (this.stopObserved || this.interruptRequested || this.observedBusy)) {
+    } else if (state.status === 'busy') {
+      if (this.session.nativeInputNotice === terminalInputNotice && !asksOwnQuestion(this.screenText())) this.nativeStatus('');
+      this.observedBusy = true; this.event('native/state', { status: 'working' });
+    } else if (state.status === 'idle' && this.turnId && !this.pendingPrompt && (this.stopObserved || this.interruptRequested || this.observedBusy)) {
       await this.scan();
       // Stop hooks may continue the turn. Only the native CLI's idle status
       // confirms completion; a Stop hook by itself is not a finished task.
@@ -580,7 +604,7 @@ class InteractiveTransport {
         if (!['PreToolUse', 'preToolUse', 'PostToolUse', 'postToolUse', 'PostToolUseFailure', 'postToolUseFailure'].includes(name)) continue;
       }
       if (name === 'UserPromptSubmit') this.begin(e.prompt_id, true);
-      else if (['PermissionRequest', 'Notification'].includes(name) && (name === 'PermissionRequest' || e.notification_type === 'permission_prompt')) this.nativeStatus('The CLI needs your input in Terminal.');
+      else if (['PermissionRequest', 'Notification'].includes(name) && (name === 'PermissionRequest' || e.notification_type === 'permission_prompt')) this.nativeStatus(terminalInputNotice);
       else if (['PreToolUse', 'preToolUse'].includes(name)) {
         if (!replay) this.begin(e.prompt_id || e.generation_id);
         this.item({ id: e.tool_use_id!, type: 'mcpToolCall', tool: e.tool_name, server: JSON.stringify(e.tool_input || {}), status: 'inProgress' }, replay); // tool hooks carry their tool_use_id
@@ -627,7 +651,7 @@ class InteractiveTransport {
       // A cold CLI drawing its first frame isn't asking for a setup action.
       if (this.ready && this.session.terminalHasInput) this.nativeStatus('Your unsent message is still in Terminal. Finish or clear it there before continuing.');
       else if (!this.session.nativeInputNotice && !this.session.nativeQuestion && Date.now() - waitingSince >= 10000) {
-        this.nativeStatus('The provider is still starting. Your message is waiting here.');
+        this.nativeStatus(startupNotice);
       }
       await delay(100);
     }

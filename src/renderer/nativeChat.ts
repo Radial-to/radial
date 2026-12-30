@@ -917,6 +917,9 @@
       saveSelection(key, chat.id); pick(key, chat.id, true);
       composer.restore([...files]);
       remember(chat); hooks.renderRail();
+      // Transfer preview ownership now, before the first message. Restoring
+      // the page can wait for the dev server without blocking the picker.
+      Promise.resolve(hooks.selectPreview(chat)).catch(() => {});
     } catch (error) { if (stillHere()) uiError = errorText(error); return; }
     finally { configuring = false; render(); }
     if (next === 'permissions') showPermissions();
@@ -936,7 +939,7 @@
         }));
     if (current?.nativeTerminal && current.terminalId) {
       chatMenu(anchor, [...providers,
-        { label: 'Choose a model in a new chat', action: () => startProviderChat(engine, targetId!) },
+        { label: kind === 'effort' ? 'Choose model and effort in a new chat' : 'Choose a model in a new chat', action: () => startProviderChat(engine, targetId!) },
         { label: 'Change ' + kind + ' in Terminal', action: () => switchView('terminal') },
       ]);
       return;

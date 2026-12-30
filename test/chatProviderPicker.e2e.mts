@@ -19,7 +19,11 @@ interface PageAnyTab { id: string; repoDir: string | null; terminals?: PageTerm[
 /** An open project (renderer Tab), the fields read here. */
 interface PageProjectTab extends PageAnyTab { repoDir: string }
 /** The native chat's window API (renderer RadialNativeChatApi), the methods called here. */
-interface NativeChatApi { enabled(): boolean; active(): boolean; refresh(): Promise<void> | undefined; createFor(tab: PageAnyTab, engine?: ChatEngine): Promise<void> }
+interface NativeChatApi {
+  enabled(): boolean; active(): boolean; refresh(): Promise<void> | undefined;
+  createFor(tab: PageAnyTab, engine?: ChatEngine): Promise<void>;
+  quickEdit(id: string, text: string, refs: { label: string; prompt: string }[], submit: boolean): Promise<boolean>;
+}
 /** openProjectPath's answer (renderer OpenProjectResultWithDir), its error readable on either branch (OpenedProject has no `error?: undefined` of its own yet). */
 type OpenResult = (OpenedProject & { error?: undefined }) | (Extract<OpenProjectResult, { ok: false }> & { repoDir?: string });
 declare const window: Window & typeof globalThis & { radial: RadialApi; RadialNativeChat: NativeChatApi };
@@ -64,7 +68,7 @@ test('new project and empty chat pickers change native providers/models and reta
     const id=await page.locator('#nativeChatToolbar').getAttribute('data-chat-id');
     let s=await page.evaluate(id=>window.radial.nativeChatGet(id),id!);
     assert.equal(s.engine,'cursor');assert.equal(s.model,'fixture-cursor');assert.equal(s.messages.find(m=>m.role==='user')!.attachments!.length,1);
-    await page.locator('#nativeChatInput').fill('Try a smaller logo');
+    await page.evaluate(id => window.RadialNativeChat.quickEdit(id, 'Try a smaller logo', [{ label: 'Header', prompt: 'Selected header' }], false), id!);
     await page.locator('#nativeChatForm input[type=file]').setInputFiles({name:'draft.txt',mimeType:'text/plain',buffer:Buffer.from('Unsent reference')});
     await page.getByRole('button',{name:'Remove draft.txt',exact:true}).waitFor();
     await page.locator('#nativeChatModel').click();await page.getByRole('menuitem',{name:'Change model in Terminal',exact:true}).waitFor();
@@ -77,7 +81,9 @@ test('new project and empty chat pickers change native providers/models and reta
     const target=await page.evaluate(id=>window.radial.nativeChatGet(id),fresh!);
     assert.equal(target.engine,'claude');
     assert.equal(target.messages.length,0,'no history shared or prompt sent');
+    assert.ok(target.previewSelectedAt,'the new provider owns the preview before sending');
     assert.equal(await page.locator('#nativeChatInput').inputValue(),'Try a smaller logo');
+    assert.equal(await page.getByRole('button',{name:'Remove Header',exact:true}).count(),1);
     assert.equal(await page.getByRole('button',{name:'Remove draft.txt',exact:true}).count(),1);
     assert.equal((await page.evaluate(id=>window.radial.nativeChatGet(id),id!)).engine,'cursor');
     await page.evaluate(()=>window.RadialNativeChat.createFor(agentTab()!,'codex'));
