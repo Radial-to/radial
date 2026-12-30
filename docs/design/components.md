@@ -42,7 +42,7 @@ Variants: default and `field--edit` only. Native `disabled` and `aria-invalid` c
 
 ## Segmented choices and navigation
 
-Use `--btn-primary` and `--on-btn-primary` together on the pressed canvas tool. The icon must stay legible on hover in both themes.
+The selected canvas tool uses a light tint of `--text` and a 1px inset edge. Keep the icon in the same color family as the other tools. Hover only changes the icon.
 
 Use `.theme-seg` for independent small choices, `.qa-seg` for dense instrument choices, and a nav with `aria-current` for settings pages. Do not declare `role="tablist"` without its arrow-key behavior.
 

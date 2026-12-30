@@ -72,11 +72,12 @@ test('compact layout preserves the wide inspector, sleeping previews restore pos
     for (const mode of ['none', 'select']) {
       await page.locator(`#canvasHeader .bn-tool[data-mode="${mode}"]`).click();
       assert.equal(await selected.getAttribute('data-mode'), mode);
-      const colors = await selected.evaluate(el => {
-        const style = getComputedStyle(el);
-        return [style.backgroundColor, style.color];
-      });
-      assert.deepEqual(colors, await page.locator('#publishBtn').evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]));
+      const fill = await selected.evaluate(el => getComputedStyle(el).backgroundColor);
+      const other = page.locator('#canvasHeader .bn-tool[aria-pressed="false"]').first();
+      await other.hover();
+      assert.notEqual(fill, await other.evaluate(el => getComputedStyle(el).backgroundColor));
+      assert.notEqual(fill, await page.locator('#publishBtn').evaluate(el => getComputedStyle(el).backgroundColor));
+      assert.equal(await selected.evaluate(el => getComputedStyle(el).backgroundColor), fill);
     }
     await page.locator(`#canvasHeader .bn-tool[data-mode="${original}"]`).click();
     await toggle.click();

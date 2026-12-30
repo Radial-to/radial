@@ -1443,7 +1443,7 @@ body.rail-collapsed:not(.home-active):not(.layout-legacy) .right-dock .side-tabs
 }
 /* The strip wears the SAME treatment the tools had in the top bar (that
    sizing read best): a grouped pill of compact 26×24 buttons, 1px gaps,
-   hover = color only, active = inverted fill and icon. */
+   hover = color only, active = tinted fill and inset edge. */
 #toolStrip .ts-group { display: flex; flex-direction: column; align-items: center; gap: 1px;
   background: var(--bg-3); border: 1px solid var(--border); border-radius: var(--r-md); padding: 2px; }
 #toolStrip .bn-tool, #toolStrip .bn-btn { display: inline-flex; align-items: center; justify-content: center;
@@ -1452,7 +1452,9 @@ body.rail-collapsed:not(.home-active):not(.layout-legacy) .right-dock .side-tabs
 #toolStrip .bn-tool:hover { color: var(--text); }
 #toolStrip .bn-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 :is(#canvasHeader, #browserNav, #toolStrip, .composer-modes) .bn-tool.active {
-  background: var(--btn-primary); color: var(--on-btn-primary); box-shadow: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 #toolStrip .bn-btn.active { background: var(--btn-primary); color: var(--on-btn-primary); }
 #toolStrip .ts-sep { width: 24px; height: 1px; background: var(--border); margin: 4px 0; flex-shrink: 0; }
