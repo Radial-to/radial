@@ -197,6 +197,126 @@ test('queued Chat messages continue on the same native CLI while Terminal is vis
   assert.equal(f.starts.length, 1); assert.deepEqual(f.kills, []); assert.equal(chat.live.get(s.id), transport);
 });
 
+for (const reason of ['a crash', 'Stop', 'archiving'] as const) test(`after ${reason}, Terminal neither replays a waiting Chat prompt nor hides the next request`, async t => {
+  const f = fixture(t), chat = f.chat();
+  const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  await chat.send(s.id, 'Waiting for setup');
+  assert.equal(s.nativePendingPrompt?.text, 'Waiting for setup');
+  chat.enqueue(s.id, 'Follow-up');
+  if (reason === 'Stop') await chat.stop(s.id);
+  else {
+    f.terminal.list = async () => [];
+    if (reason === 'a crash') chat.terminalExited('pty');
+    else { await chat.archive(s.id); await chat.update(s.id, { archived: false }); }
+  }
+  await chat.setView(s.id, 'terminal');
+  const terminal = chat.live.get(s.id) as Interactive;
+  clearInterval(terminal.timer);
+  await f.render('→ Plan, search, build anything', terminal);
+  await f.advance(100); await f.advance(100);
+  assert.equal(f.starts.length, reason === 'Stop' ? 1 : 2);
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(s.messages.map(m => m.text), ['Waiting for setup']);
+  assert.equal(s.queuePaused, true);
+  assert.equal(s.queue?.[0].text, 'Follow-up');
+  f.append([user('A different request', 'new'), answer('New reply'), ended]);
+  await terminal.scan();
+  assert.deepEqual(s.messages.map(m => m.text), ['Waiting for setup', 'A different request', 'New reply']);
+  assert.equal(s.messages[0].cliId, undefined, 'the original prompt was never submitted');
+});
+
+// Once the launch starts, let the test decide when the terminal ID arrives.
+function holdTerminalStart(f: ReturnType<typeof fixture>): Promise<(id: string) => void> {
+  return new Promise(entered => {
+    f.terminal.start = async (_cwd, options) => {
+      f.starts.push(options);
+      return new Promise<string>(release => entered(release));
+    };
+  });
+}
+
+test('Stop while the terminal starts leaves the first typed request separate from the cancelled prompt', async t => {
+  const f = fixture(t), chat = f.chat();
+  const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  const entered = holdTerminalStart(f);
+  const sending = chat.send(s.id, 'Cancelled');
+  const release = await entered;
+  await chat.stop(s.id);
+  release('pty'); await sending;
+  await chat.setView(s.id, 'terminal');
+  const terminal = chat.live.get(s.id) as Interactive;
+  clearInterval(terminal.timer);
+  f.append([user('Typed in Terminal', 'new'), answer('Done'), ended]);
+  await terminal.scan();
+  assert.deepEqual(s.messages.map(m => m.text), ['Cancelled', 'Typed in Terminal', 'Done']);
+  assert.deepEqual(f.writes, []);
+});
+
+for (const duringRestore of [false, true]) test(`a terminal lost ${duringRestore ? 'during restore' : 'while closed'} cannot submit an old waiting prompt on reopen`, async t => {
+  const f = fixture(t), first = f.chat();
+  const s = first.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  await first.send(s.id, 'Waiting for setup');
+  first.enqueue(s.id, 'Follow-up');
+  assert.ok(s.nativePendingPrompt);
+  first.close();
+  const list = f.terminal.list;
+  let firstList = true;
+  f.terminal.list = async () => {
+    if (!duringRestore || !firstList) return [];
+    firstList = false;
+    return list();
+  };
+  const second = f.chat(); await second.restoring;
+  const restored = second.get(s.id);
+  assert.equal(restored.queuePaused, true);
+  assert.equal(f.starts.length, 1, 'restore must not launch a replacement terminal');
+  await second.setView(s.id, 'terminal');
+  const terminal = second.live.get(s.id) as Interactive;
+  clearInterval(terminal.timer);
+  await f.render('→ Plan, search, build anything', terminal);
+  await f.advance(100); await f.advance(100);
+  assert.deepEqual(f.writes, []);
+  f.append([user('New request', 'new'), answer('Done'), ended]);
+  await terminal.scan();
+  assert.deepEqual(restored.messages.map(m => m.text), ['Waiting for setup', 'New request', 'Done']);
+  assert.equal(restored.queue?.[0].text, 'Follow-up');
+});
+
+for (const failedStep of ['list', 'attach']) test(`a fresh send owns its row and follow-up after restore fails at ${failedStep}`, async t => {
+  const f = fixture(t), first = f.chat();
+  const s = first.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  await first.send(s.id, 'Old prompt');
+  first.close();
+  const list = f.terminal.list;
+  let calls = 0;
+  f.terminal.list = async () => {
+    if (++calls === (failedStep === 'list' ? 1 : 2)) throw new Error('Daemon unavailable');
+    return list();
+  };
+  const second = f.chat(); await second.restoring;
+  const restored = second.get(s.id);
+  assert.equal(restored.nativePendingPrompt, null);
+  assert.equal(restored.queuePaused, true);
+  // The CLI disappeared after a failed listing, or survived a failed attach.
+  f.terminal.list = failedStep === 'list' ? async () => [] : list;
+  await second.send(s.id, 'New prompt with context', 'New prompt', [], 'composer');
+  second.enqueue(s.id, 'Follow-up');
+  const row = restored.messages.at(-1)!.id;
+  await flush();
+  const terminal = second.live.get(s.id) as Interactive;
+  await second.live.get(s.id)!.connected;
+  clearInterval(terminal.timer);
+  assert.equal(restored.pendingUserId, row);
+  assert.equal(restored.queuePaused, false);
+  assert.equal(restored.state, 'working');
+  await f.render('→ Plan, search, build anything', terminal);
+  await f.advance(100); await f.advance(100);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[200~New prompt with context\x1b[201~', '\r']);
+  f.append([user('New prompt with context', 'new')]);
+  await terminal.scan();
+  assert.deepEqual(restored.messages.map(m => m.text), ['Old prompt', 'New prompt']);
+});
+
 test('restart reattaches a running native conversation and replays tool history without relaunching', async t => {
   const f = fixture(t), first = f.chat();
   const s = first.create(f.dir, false, 'cursor'); s.threadId = threadId;
@@ -283,11 +403,9 @@ for (const source of ['busy-status', 'terminal-Escape']) test(`Claude ${source} 
 test('archiving during native CLI startup terminates the late PTY without restoring the archived session', async t => {
   const f = fixture(t), chat = f.chat();
   const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
-  let release!: (id: string) => void, announce!: () => void; // set by the promise just below and by the stand-in start, before the test calls them
-  const entered = new Promise<void>(resolve => { announce = resolve; });
-  f.terminal.start = async (_cwd, options) => { f.starts.push(options); announce(); return new Promise<string>(resolve => { release = resolve; }); };
+  const entered = holdTerminalStart(f);
   const sending = chat.send(s.id, 'Do not survive archive');
-  await entered;
+  const release = await entered;
   const opening = chat.live.get(s.id) as Interactive; // this fixture's chats make native terminal transports
   await chat.archive(s.id);
   assert.equal(opening.closed, true); assert.equal(s.archived, true); assert.equal(chat.live.has(s.id), false);

@@ -7,6 +7,30 @@ const fs = require('node:fs') as typeof import('node:fs'), os = require('node:os
 const { NativeChat } = require('../src/main/nativeChat') as typeof import('../src/main/nativeChat');
 /** The PTY daemon's stand-in: list reports which chats' CLIs still run, with only the fields restore reads; start, which nothing here reaches, opens no terminal. */
 type RestoreTerminal = FakeTerminal<'kill'> & FakeList<'id' | 'alive' | 'meta'>;
+
+test('a late terminal list cannot reconnect a chat archived during startup', async t => {
+  const dir = tmpDir('radial-restore-archive-'); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'chats.json');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'saved', engine: 'claude', threadId: 'thread', repoDir: dir, home: false,
+    messages: [{ id: 'm', role: 'user', text: 'hi' }], state: 'idle', nativeTerminal: true, terminalId: 'pty' }] satisfies SavedChat[]));
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const terminal: RestoreTerminal = {
+    list: async () => { await pending; return [{ id: 'pty', alive: true, meta: { nativeChatId: 'saved' } }]; },
+    kill() {}, start: async () => null,
+  };
+  let opens = 0;
+  const chat = new NativeChat({ file, terminal: terminal as NativeChatTerminal, context: () => '', emit: () => {},
+    transport: () => { opens++; throw new Error('Unexpected reconnect'); } });
+  t.after(() => chat.close());
+  await chat.archive('saved');
+  finish();
+  await chat.restoring;
+  assert.equal(opens, 0);
+  assert.equal(chat.get('saved').state, 'idle');
+  assert.equal(chat.get('saved').terminalId, null);
+});
+
 // Opening a project reattaches only chats whose CLI is still running in the
 // daemon; the rest start when opened or sent to (one CLI per past conversation at
 // every open was a memory leak: docs/memory-leak-report-2026-10-11.md).

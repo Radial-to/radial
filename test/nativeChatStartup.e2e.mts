@@ -42,6 +42,7 @@ test('a send while the chat is still starting answers false instead of throwing'
         nativeChatSend: async () => { window.calls.push('send'); throw new Error('unexpected'); },
       };
     });
+    await page.addScriptTag({ content: fs.readFileSync('out/renderer/chat/history.js', 'utf8') });
     await page.addScriptTag({ content: fs.readFileSync('out/renderer/nativeChat.js', 'utf8') });
     await page.evaluate(() => { window.RadialNativeChat.configure({ context: () => ({ repoDir: '/site', home: true, name: 'Workspace' }), renderRail: () => {} }); });
     // Chat reports itself on (Home's send and engineSend route to it) before the composer exists.

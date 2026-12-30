@@ -11,6 +11,7 @@ declare var RadialFuzzy: typeof import('./fuzzy');
 declare var RadialGuides: typeof import('./guides');
 declare var RadialNavigation: typeof import('./navigation');
 declare var RadialTaskTitle: typeof import('./taskTitle');
+declare var RadialChatHistory: typeof import('./chat/history');
 declare var RadialThreadPreview: typeof import('./threadPreview');
 declare var RadialViewport: typeof import('./viewport');
 declare var RadialChatPermissions: typeof import('../shared/chatPermissions');

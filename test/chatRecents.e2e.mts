@@ -24,6 +24,8 @@ declare const window: Window & typeof globalThis & { radial: RadialApi; RadialNa
 declare const homeTab: HomeTab;
 declare function agentTab(): AnyTab | null;
 declare function tabByRepo(repoDir: string | null | undefined): Tab | null;
+declare function whenShown(tab: Tab): Promise<void>;
+declare function reorderTabs(fromId: string, toId: string, after: boolean): void;
 declare function openProjectPath(dir: string): Promise<OpenProjectResult & { repoDir?: string }>;
 declare function closeTab(id: string | null, opts?: { confirm?: boolean; force?: boolean; anchor?: HTMLElement | null }): Promise<void>;
 
@@ -66,7 +68,19 @@ test('Recents preserves closed chats and projects across restarts and restores t
     await page.waitForFunction(dir => agentTab()?.repoDir === dir
       && !document.querySelector<HTMLButtonElement>('[data-chat-view="chat"]')!.disabled
       && document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!.placeholder.includes('Second site'), projects[1]);
-    await page.evaluate(dir => closeTab(tabByRepo(dir)!.id, { force: true }), projects[0]);
+    const released = await page.evaluate(async dir => {
+      const tab = tabByRepo(dir)!;
+      let released = false;
+      void whenShown(tab).then(() => { released = true; });
+      // Repeat the close and move the active project into the old slot before the first close settles.
+      const closing = closeTab(tab.id, { force: true });
+      const repeated = closeTab(tab.id, { force: true });
+      reorderTabs(agentTab()!.id, tab.id, false);
+      await Promise.all([closing, repeated]);
+      return released;
+    }, projects[0]);
+    assert.equal(released, true, 'a hidden preview stops waiting for a closed project');
+    assert.equal(await page.evaluate(() => agentTab()?.repoDir), projects[1], 'a repeated close leaves the active project in front');
     await row(page, first).waitFor({ state: 'visible' });
     assert.equal(await page.evaluate(dir => !!tabByRepo(dir), projects[0]), false);
     // Check keyboard and pointer activation in the compact sidebar.

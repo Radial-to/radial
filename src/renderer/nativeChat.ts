@@ -59,7 +59,7 @@
   const providerLabels: Record<ChatEngine, string> = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor' };
   const modelCatalogs = new Map<string, ChatModel[]>(), pendingSettings = new Map<string, PendingChatSettings>();
   let settingsRequest = 0;
-  const selected = new Map<string, string>(), drafts = new Map<string, string>(), cache = new Map<string, NativeChatRecord>(), termRecords = new Map<string, TermSession>();
+  const selected = new Map<string, string>(), drafts = new Map<string, string>(), cache = new RadialChatHistory.HistoryCache(), termRecords = new Map<string, TermSession>();
   // Newest revision seen in an event, per chat: a reply older than that is refetched.
   const seen = new Map<string, number>(); let resyncing: string | null = null;
   // A long conversation renders its latest stretch; earlier messages load on scroll-up.
@@ -116,26 +116,16 @@
     render();
     try {
       const list = (await window.radial.nativeChatList(context.repoDir)).filter(s => s.home === context.home);
-      if (!sameContext(context)) { contextKey = ''; return; }
+      if (!sameContext(context) || pickedSince(key, since)?.chat) { contextKey = ''; return; }
       const summary = list.find(s => s.id === selected.get(key)) || list[0];
       const id = summary?.id;
-      // Use fresh metadata (including the saved preview), but don't copy a
-      // whole idle transcript across IPC again if the window already has it.
-      // Offscreen events replace the cache entry with a summary, so an agent
-      // that kept working while we were away still gets a fresh snapshot.
-      let chosen: ChatSession | null = null;
-      if (summary) {
-        const cached = cache.get(summary.id);
-        if (summary.state === 'idle' && summary.revision && cached?.revision === summary.revision
-          && 'messages' in cached && cached.messages.length === summary.messageCount) {
-          chosen = { ...summary, messages: cached.messages };
-        } else chosen = await window.radial.nativeChatGet(summary.id);
-      }
+      const chosen = summary ? cache.reuse(summary) ?? await window.radial.nativeChatGet(summary.id) : null;
       if (!sameContext(context)) { contextKey = ''; return; }
       // A chat picked or created meanwhile can be missing from the list, and its
       // own refresh follows (select): leave the panel to that one.
       if (pickedSince(key, since)?.chat) { contextKey = ''; return; }
       current = chosen;
+      if (chosen) cache.remember(chosen);
       saveSelection(key, id);
       $('nativeChatInput').value = drafts.get(current?.id || key) || '';
       // The conversation shows now; its preview catches up while the dev server starts.
@@ -148,9 +138,15 @@
         else { terminalChatId = null; setMode('chat'); }
         if (unpicked() && sameContext(context) && mode !== preferredView(context.home)) await switchView(preferredView(context.home), true, since);
       }
-      composer?.refresh(); render();
-    } catch (error) { uiError = errorText(error); }
-    finally { loading = false; render(); restoreCursor(current?.id || contextKey); hooks.renderRail(); }
+      composer?.refresh();
+    } catch (error) { if (sameContext(context)) uiError = errorText(error); }
+    finally {
+      loading = false;
+      // A switch during the fetch could not start its own refresh. Follow the
+      // latest project now instead of waiting for the next periodic check.
+      if (!sameContext(context) && hooks.context().repoDir) await refresh();
+      else { render(); restoreCursor(current?.id || contextKey); hooks.renderRail(); }
+    }
   }
   // `since`: an automatic switch (a refresh showing a project's chat, or starting
   // its first one) stands down when something was picked after that refresh
@@ -370,6 +366,7 @@
       const message = result.messages[i];
       if (message.role !== 'user') continue;
       const key = frameKey(result.id, message);
+      if (frames.has(key)) return;
       frames.set(key, { capture: frame });
       if (frames.size > 4) {
         const oldest = frames.keys().next().value!;
@@ -454,7 +451,9 @@
       const file = document.createElement('details');
       const summary = document.createElement('summary');
       const name = document.createElement('span');
-      name.textContent = path.startsWith(current!.repoDir + '/') ? path.slice(current!.repoDir.length + 1) : path;
+      const root = windows ? current!.repoDir.replaceAll('\\', '/') : current!.repoDir;
+      const filePath = windows ? path.replaceAll('\\', '/') : path;
+      name.textContent = filePath.startsWith(root + '/') ? filePath.slice(root.length + 1) : path;
       name.title = path;
       summary.append(visualIcon('IconChevronRight'), name);
       const content = document.createElement('div');
@@ -526,14 +525,10 @@
     if (tools.length === 1) return tools[0].name || '1 step';
     return tools.length + ' steps';
   }
-  type TranscriptGroup =
-    | { key: string; message: ChatMessage; tools?: undefined; edits?: undefined }
-    | { key: string; tools: ChatMessage[]; message?: undefined; edits?: undefined }
-    | { key: string; edits: ChatMessage[]; user?: ChatMessage; message?: undefined; tools?: undefined };
   function renderTranscript(log: HTMLElement): void {
     const messages = current?.messages || [];
     if (log.dataset.chat !== (current?.id || contextKey)) { window.RadialDiffs?.clear(log); window.RadialFluidChat?.clear(log); log.replaceChildren(); log.dataset.chat = current?.id || contextKey; windowSize = PAGE; }
-    if (!messages.length) {
+    if (!current || !messages.length) {
       // While a saved conversation loads, never flash starters for a new one.
       if (!current && loading) return;
       if (!log.querySelector('.native-chat-empty')) {
@@ -562,36 +557,16 @@
     }
     for (const node of [...log.children] as TranscriptNode[]) if (!node.dataset.messageKey && node.id !== 'nativeChatWorking' && node.id !== 'nativeChatEarlier') node.remove();
     const previous = new Map(([...log.children] as TranscriptNode[]).filter(node => node.dataset.messageKey).map(node => [node.dataset.messageKey!, node] as const));
-    const groups: TranscriptGroup[] = [];
-    let edits: ChatMessage[] = [], user: ChatMessage | undefined;
-    function finishTurn() {
-      if (edits.length) groups.push({ key: 'review:' + edits[0].id, edits, user });
-      edits = [];
-    }
-    for (const message of messages) {
-      if (message.role === 'user') { finishTurn(); user = message; }
-      if (!current?.home && message.role === 'tool' && message.status === 'completed' && message.changes?.length) edits.push(message);
-      if (message.role === 'tool' && groups.at(-1)?.tools) groups.at(-1)!.tools!.push(message);
-      else groups.push(message.role === 'tool' ? { key: 'tools:' + message.id, tools: [message] } : { key: message.id, message });
-    }
-    if (current?.state === 'idle' || current?.state === 'error') finishTurn();
-    // Only the latest stretch is in the DOM: every render walks what is shown,
-    // and a long chat held thousands of nodes and React roots nobody scrolled to.
-    // Streaming a new row would otherwise evict the first visible row from a
-    // long conversation. Keep the reader's page mounted until they catch up.
-    if (!following) {
-      const first = previous.keys().next().value || reading.get(log.dataset.chat!)?.key;
-      const index = first ? groups.findIndex(group => group.key === first) : -1;
-      if (index >= 0) windowSize = Math.max(windowSize, groups.length - index);
-    }
-    const hidden = Math.max(0, groups.length - windowSize);
+    const anchor = following ? undefined : previous.keys().next().value || reading.get(log.dataset.chat!)?.key;
+    const { groups, earlier: hidden } = RadialChatHistory.visibleGroups(messages, current, windowSize, anchor);
+    windowSize = Math.max(windowSize, groups.length);
     let earlier = $('nativeChatEarlier') as HTMLButtonElement | null;
     if (hidden) {
       if (!earlier) { earlier = document.createElement('button'); earlier.type = 'button'; earlier.id = 'nativeChatEarlier'; earlier.className = 'native-chat-earlier'; earlier.textContent = 'Show earlier messages'; earlier.onclick = () => showEarlier(log); }
       if (log.firstElementChild !== earlier) log.prepend(earlier);
     } else earlier?.remove();
     let cursor = hidden ? earlier!.nextElementSibling : log.firstElementChild;
-    for (const group of hidden ? groups.slice(hidden) : groups) {
+    for (const group of groups) {
       let node = previous.get(group.key);
       if (!node) {
         node = document.createElement(group.tools ? (window.RadialFluidChat ? 'div' : 'details') : 'article');
@@ -684,7 +659,7 @@
         // Every tool message main builds has a name (main/nativeChat.ts
         // chatMessage() and the plan message); ChatMessage leaves it optional
         // because user and assistant messages have none.
-        const name = message.name === 'Terminal' ? message.text.split('\n')[0] || 'Command' : message.name === 'File changes' ? 'File changes · ' + (message.text.split('\n').filter(Boolean).map(file => file.split('/').pop()).join(', ') || 'Files') : message.name!;
+        const name = message.name === 'Terminal' ? message.text.split('\n')[0] || 'Command' : message.name === 'File changes' ? 'File changes · ' + (message.text.split('\n').filter(Boolean).map(file => file.split(/[/\\]/).pop()).join(', ') || 'Files') : message.name!;
         const title = tool.querySelector<HTMLElement>('summary > span')!;
         if (title.textContent !== name) { title.textContent = name; title.title = name; }
         tool.querySelector('summary > small')!.textContent = message.status === 'failed' ? 'Failed' : message.status === 'inProgress' ? 'Running' : '';
@@ -693,7 +668,7 @@
         if (tool._detail !== detail) { tool.querySelector('pre')!.textContent = detail; tool._detail = detail; }
         if (message.changes?.length && !tool.querySelector('.chat-change-actions')) {
           const actions = document.createElement('div'); actions.className = 'chat-change-actions';
-          for (const change of message.changes) actions.append(window.RadialChatResponses.button(change.path.split('/').pop()!, () => fileAction(change.path, 'open')));
+          for (const change of message.changes) actions.append(window.RadialChatResponses.button(change.path.split(/[/\\]/).pop()!, () => fileAction(change.path, 'open')));
           if (!current!.home) actions.append(window.RadialChatResponses.button('Review changes', () => hooks.reviewChanges()));
           tool.append(actions);
           tool.ontoggle = () => { if (!tool.open || tool.dataset.diffReady) return; tool.dataset.diffReady = '1'; for (const change of message.changes!) { if (!change.diff?.includes('@@')) continue; const host = document.createElement('div'); tool.append(host); window.RadialDiffs.render(host, { kind: 'patch', name: change.path, patch: change.diff, hunksOnly: !change.diff.startsWith('diff ') && !change.diff.startsWith('--- ') }); } };
@@ -980,10 +955,11 @@
     const busy = sending || current?.state === 'working' || current?.state === 'approval';
     const queueing = busy || hasScheduledMessage();
     renderSettings(sending || stopping || switching || loading || configuring);
-    // Disabling the textarea drops keyboard focus after Enter. Hold its
-    // contents only until main accepts the message into the conversation.
-    $('nativeChatInput').disabled = loading;
-    $('nativeChatInput').readOnly = sending;
+    // Disabling a focused textarea blurs it. Keep focus through sends and
+    // switches without letting keystrokes reach a different chat's draft.
+    const input = $('nativeChatInput');
+    input.disabled = loading && document.activeElement !== input;
+    input.readOnly = sending || loading;
     if ($('nativeChatAttach')) ($('nativeChatAttach') as HTMLButtonElement).disabled = loading || sending;
     updateSendButton();
     // A missing awaitingTerminalThread sets disabled to undefined, which the DOM reads as false.
@@ -1119,8 +1095,11 @@
       // the final answer and review still belong to the completed turn.
       render();
       const frame = current.home ? undefined : hooks.capturePreview(current.repoDir);
+      const queueTail = current.queue?.at(-1)?.id;
       const result = await window.radial.nativeChatSend(id, text, displayText, attached, allowQueue ? 'composer' : undefined, visuals);
-      rememberFrame(result, frame);
+      // The CLI can become busy between refresh and send. A queued prompt
+      // has no user row yet, so its frame would belong to the previous turn.
+      if (!allowQueue || result.queue?.at(-1)?.id === queueTail) rememberFrame(result, frame);
       if (refs && result.state !== 'error') visualDrafts.delete(id);
       if (fromComposer && result.state !== 'error') {
         composer.clear(id);
@@ -1156,7 +1135,7 @@
   }
   function remember(session: NativeChatRecord): void {
     const prev = cache.get(session.id);
-    cache.set(session.id, session);
+    cache.remember(session);
     const fields: (keyof NativeChatRecord)[] = ['engine', 'title', 'state', 'viewMode', 'terminalId', 'archived', 'keepAwake', 'recentPinnedAt', 'lastSubmittedAt', 'model', 'modelName', 'resolvedModel', 'effort', 'resolvedEffort', 'resolvedProvider'];
     if (!prev || fields.some(key => prev[key] !== session[key])) hooks.renderRail();
   }
@@ -1261,7 +1240,7 @@
   }
   async function configure(options: NativeChatHooks): Promise<void> {
     hooks = options; enabled = await window.radial.nativeChatEnabled(); if (!enabled) return;
-    for (const session of await window.radial.nativeChatList(undefined, true)) cache.set(session.id, session);
+    for (const session of await window.radial.nativeChatList(undefined, true)) cache.remember(session);
     hooks.renderRail();
     if (!await window.radial.appIsDev()) document.title = 'Radial';
     const panel = $('nativeChatPanel'), form = $('nativeChatForm');
@@ -1322,6 +1301,7 @@
     };
     input.onkeydown = event => {
       if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (loading) { if (event.key === 'Enter') event.preventDefault(); return; }
       if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); }
       if (event.key === 'ArrowUp' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
           && current && !input.value && !hasDraft(current.id) && !editBackups.has(current.id)) {
@@ -1348,15 +1328,15 @@
       const known = Math.max(cache.get(event.id)?.revision || 0, current?.id === event.id ? current.revision || 0 : 0);
       seen.set(event.id, Math.max(seen.get(event.id) || 0, event.revision || 0));
       if ((event.revision || 0) < known) return;
-      // An event carries only the messages this window lacks: the list from
-      // `from` on (main/nativeChat.js payload). Only the chat on screen keeps
-      // its list; any other refetches it whole when opened.
-      const { messagePatch: patch, ...session }: ChatEvent & { messages?: ChatMessage[] } = event;
+      // Apply message patches only to the visible chat. For a background
+      // chat the summary invalidates any cached transcript.
+      const { messagePatch, ...session }: ChatEvent & { messages?: ChatMessage[] } = event;
       if (session.id === current?.id) {
-        const base = current.messages;
-        if (patch && patch.from === 0) session.messages = patch.messages;
-        else if (patch && Array.isArray(base) && base.length >= patch.from) session.messages = base.slice(0, patch.from).concat(patch.messages);
-        else { session.messages = base || []; resync(session.id); }
+        const messages = cache.applyPatch(current, event);
+        // Keep the sidebar up to date, but don't mark an incomplete
+        // transcript as current or cache it for reuse on the next switch.
+        if (!messages) { remember(session); resync(session.id); return; }
+        session.messages = messages;
       }
       remember(session);
       if (session.id === current?.id) {

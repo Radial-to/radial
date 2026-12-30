@@ -23,6 +23,7 @@ export const DUAL: Partial<Record<string, DualModule>> = {
   'renderer/guides.ts': { global: 'RadialGuides' },
   'renderer/navigation.ts': { global: 'RadialNavigation' },
   'renderer/taskTitle.ts': { global: 'RadialTaskTitle' },
+  'renderer/chat/history.ts': { global: 'RadialChatHistory' },
   'renderer/threadPreview.ts': { global: 'RadialThreadPreview' },
   'renderer/viewport.ts': { global: 'RadialViewport' },
   'shared/chatPermissions.ts': { global: 'RadialChatPermissions' },

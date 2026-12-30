@@ -127,7 +127,9 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     await page.locator('#loadingText').evaluate(el => { el.textContent = ''; });
     await page.evaluate(() => window.RadialNativeChat.createFor(agentTab(), 'codex'));
     assert.equal(await review.count(), 0);
+    await input.focus();
     await page.evaluate(id => window.RadialNativeChat.select(id!), id);
+    assert.ok(await input.evaluate(el => el === document.activeElement), 'switching chats keeps keyboard focus in the composer');
     await latest.waitFor();
     assert.equal(await page.locator('#loadingText').textContent(), '', 'switching chats leaves the active project open');
     assert.ok(Math.abs(await log.evaluate(el => el.scrollTop) - top) < 2, 'reopening restores the reader’s position');

@@ -472,3 +472,107 @@ test('a chat nobody used is deleted with its CLI; one with anything in it is kep
     reopened.close();
   } finally { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('interleaved reply and terminal output reuse their positions until history is replaced', () => {
+  const dir = tmpDir('radial-stream-');
+  let patch: ChatEvent['messagePatch'] | undefined;
+  const chat = new NativeChat({ file: path.join(dir, 'chats.json'), context: () => '', emit: event => { patch = event.messagePatch; } });
+  try {
+    const s = chat.create(dir);
+    let reads = 0;
+    s.messages.push({ get id() { reads++; return 'old'; }, role: 'user', text: 'Earlier' });
+    s.messages.push({ id: 'reply', role: 'assistant', text: '' }, { id: 'cmd', role: 'tool', text: 'build', detail: '' });
+    chat.changed(s);
+    const reply = () => chat.event(s, { method: 'item/agentMessage/delta', params: { itemId: 'reply', delta: 'a' } });
+    const output = () => chat.event(s, { method: 'item/commandExecution/outputDelta', params: { itemId: 'cmd', delta: 'b' } });
+    reply(); output();
+    reads = 0;
+    for (let i = 0; i < 50; i++) { reply(); output(); }
+    assert.equal(reads, 0, 'streaming should not keep visiting earlier messages');
+    assert.equal(s.messages[1].text, 'a'.repeat(51));
+    assert.equal(s.messages[2].detail, 'b'.repeat(51));
+    assert.equal(patch?.from, 2);
+    const original = s.messages;
+    s.messages = [{ id: 'cmd', role: 'tool', text: 'build', detail: 'log' }, { id: 'reply', role: 'assistant', text: 'restored' }];
+    chat.changed(s);
+    output(); reply();
+    assert.equal(s.messages[0].detail, 'logb');
+    assert.equal(s.messages[1].text, 'restoreda');
+    assert.equal(patch?.from, 1);
+    assert.equal(original[1].text, 'a'.repeat(51));
+    assert.equal(original[2].detail, 'b'.repeat(51));
+  } finally { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a repeated turn completion cannot close the CLI during the next turn', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const dir = tmpDir('radial-idle-');
+  const chat = new NativeChat({ file: path.join(dir, 'chats.json'), context: () => '', emit: () => {} });
+  try {
+    const s = chat.create(dir);
+    let closes = 0;
+    const transport: FakeTransport = {
+      initialize: async () => {}, close: () => { closes++; },
+      request: async () => ({ turn: { id: 'next' } }),
+    };
+    chat.live.set(s.id, transport as NativeChatTransport);
+    const finish = (id: string) => chat.event(s, { method: 'turn/completed', params: { turn: { id } } });
+    finish('previous'); finish('previous');
+    await chat.send(s.id, 'Continue');
+    assert.equal(s.state, 'working');
+    t.mock.timers.tick(60000);
+    assert.equal(closes, 0, 'a stale timer must not interrupt the next reply');
+    assert.equal(chat.live.get(s.id), transport);
+    finish('next');
+    t.mock.timers.tick(60000);
+    assert.equal(closes, 1, 'an idle CLI should still be released');
+    assert.equal(chat.live.has(s.id), false);
+  } finally { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+for (const outcome of ['failure', 'late reply'] as const) test(`stopping during CLI startup keeps the replacement connection after a ${outcome}`, async () => {
+  const dir = tmpDir('radial-chat-reconnect-');
+  const callbacks: NativeChatTransportOptions[] = [];
+  let settleFirst!: () => void;
+  const pending = new Promise<void>((resolve, reject) => {
+    settleFirst = () => outcome === 'failure' ? reject(new Error('Stopped during startup')) : resolve();
+  });
+  const chat = new NativeChat({
+    file: path.join(dir, 'chats.json'), context: () => '', emit: () => {},
+    transport: options => {
+      const first = !callbacks.length;
+      callbacks.push(options);
+      return {
+        initialize: async () => {}, close() {},
+        request: async method => {
+          if (method === 'config/read') return { config: {} };
+          if (method === 'turn/start') return { turn: { id: 'second' } };
+          if (first) await pending;
+          return { thread: { id: first ? 'old' : 'replacement' } };
+        },
+      } as FakeTransport as NativeChatTransport;
+    },
+  });
+  try {
+    const s = chat.create(dir);
+    const first = chat.send(s.id, 'First');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(callbacks.length, 1);
+    await chat.stop(s.id);
+    await chat.send(s.id, 'Try again');
+    const replacement = chat.live.get(s.id);
+    assert.ok(replacement);
+    settleFirst();
+    await first;
+    assert.equal(s.threadId, 'replacement');
+    assert.equal(chat.live.get(s.id), replacement);
+    callbacks[0].onRequest({ id: 7, method: 'item/commandExecution/requestApproval', params: { command: 'echo old' } });
+    assert.equal(s.approval, null);
+    callbacks[0].onEvent({ method: 'transport/error', params: { message: 'Old CLI exited' } });
+    assert.equal(chat.live.get(s.id), replacement);
+    assert.equal(s.state, 'working');
+    assert.equal(s.turnId, 'second');
+    callbacks[1].onEvent({ method: 'turn/completed', params: { turn: { id: 'second' } } });
+    assert.equal(s.state, 'idle');
+  } finally { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

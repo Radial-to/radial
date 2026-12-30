@@ -13,7 +13,7 @@ import type { ChildProcessByStdio } from 'child_process';
 import type { Readable, Writable } from 'stream';
 import { providerTransport, LABELS } from './chat/providers';
 import type { ProviderInputPart, ProviderOptions, ProviderResults, RequestId } from './chat/providers';
-import { InteractiveTransport, terminalReply } from './chat/interactive';
+import { InteractiveTransport, SavedTerminalExited, terminalReply } from './chat/interactive';
 import type { InteractiveOptions, InteractiveResults, InteractiveTerminal } from './chat/interactive';
 import * as permissions from '../shared/chatPermissions';
 import type { ChatEngine, CodexPermissions, CodexSandboxPolicy, PermissionMode } from '../shared/chatPermissions';
@@ -240,7 +240,7 @@ export type NativeChatInput = (Extract<ProviderInputPart, { type: 'text' }> & { 
  * are each transport's own (CheckedAnswers below checks them).
  */
 export interface NativeChatTransport {
-  initialize(): Promise<void>;
+  initialize(restoreTerminalId?: string): Promise<void>;
   request(method: 'thread/start' | 'thread/resume', params: CodexParams): Promise<NativeChatThreadStarted>;
   request(method: 'thread/items/list', params: CodexParams): Promise<NativeChatHistoryPage>;
   /** turn/start carries the prompt, which every transport reads; without one, the call falls to the catch-all below. */
@@ -578,7 +578,10 @@ class NativeChat {
   declare saveTimer?: NodeJS.Timeout | null;
   declare closing?: boolean;
   /** A finished turn's CLI, closed after a minute idle. */
-  declare idleTimers?: Map<string, NodeJS.Timeout>;
+  private readonly idleTimers = new Map<string, NodeJS.Timeout>();
+  // Reply and command chunks often alternate. Keep just their last positions
+  // per transcript. Hydrating history replaces the array and drops both hints.
+  private readonly streamPositions = new WeakMap<ChatMessage[], { reply?: number; command?: number }>();
   constructor({ file, context, emit, terminal, transport = options => options.engine && options.engine !== 'codex' ? (options.session && options.terminal ? new InteractiveTransport(options as InteractiveOptions) : providerTransport(options as ProviderOptions)) : new CodexTransport({ ...options, bin: process.env.RADIAL_USERDATA && process.env.RADIAL_CHAT_TEST_CLI || undefined }) }: NativeChatOptions) { // a provider engine (checked); a native terminal only with a session and a terminal, as connect passes them
     this.resources = new ChatResources(path.join(path.dirname(file), 'chat-attachments')); this.queueTimers = new Map();
     this.file = file; this.cliEnv = { RADIAL_CLI_SOCK: cliSocket(path.dirname(file)) }; this.context = context; this.emit = emit; this.terminal = terminal; this.transportFactory = transport; this.handoffs = new Map(); this.starting = new Map(); this.stopping = new Map();
@@ -590,6 +593,9 @@ class NativeChat {
     this.dir = path.join(path.dirname(file), path.basename(file, '.json'));
     this.dirty = new Set(); this.writes = new Map(); this.touched = new Map(); this.sent = new Map();
     try { for (const s of this.load(file)) this.sessions.set(s.id, { ...s, ...(s.engine === 'codex' && (!s.permissionMode || s.permissionMode === 'default') ? { permissionMode: 'cli' as const } : {}), ...(s.title === 'New chat' && s.titleAuto !== false && !s.messages.length ? { title: LABELS[s.engine], titleAuto: true } : {}), recovery: ['working', 'approval'].includes(s.state) ? 'Radial closed before this turn finished. You can retry your last message or continue the conversation.' : s.recovery, queuePaused: s.nativeTerminal ? s.queuePaused : true, state: s.nativeTerminal && s.terminalId ? s.state : 'idle', approval: null, approvals: [], turnId: null, viewMode: 'chat', terminalId: s.nativeTerminal ? s.terminalId : null, awaitingTerminalThread: false }); } catch {}
+    for (const s of this.sessions.values()) {
+      if (!s.terminalId || s.archived) this.cancelPendingPrompt(s);
+    }
     this.restoring = this.restoreNativeTerminals();
   }
   load(file: string): ChatSession[] {
@@ -613,15 +619,36 @@ class NativeChat {
   }
   async restoreNativeTerminals(): Promise<void> {
     if (!this.terminal?.list) return;
-    const sessions = [...this.sessions.values()].filter(s => s.nativeTerminal && !s.archived && s.terminalId);
+    const sessions = [...this.sessions.values()].filter(s => s.nativeTerminal && !s.archived && s.terminalId)
+      .map(s => ({ s, terminalId: s.terminalId }));
     if (!sessions.length) return;
+    // While the daemon lists terminals a chat can close or acquire another CLI.
+    const pending = (s: ChatSession, terminalId: ChatSession['terminalId']) =>
+      !this.closing && !s.archived && this.sessions.get(s.id) === s && s.terminalId === terminalId && !this.live.has(s.id);
     let alive: PtyInfo[];
     try { alive = await this.terminal.list(); }
-    catch { for (const s of sessions) { s.nativeInputNotice = 'Could not reconnect to the native CLI. Open Terminal to retry.'; this.changed(s); } return; }
-    await Promise.all(sessions.map(async s => {
-      if (!alive.some(t => t.alive !== false && t.meta?.nativeChatId === s.id)) { s.terminalId = null; s.state = 'idle'; s.queuePaused = true; this.changed(s); return; }
-      try { await this.connect(s); s.recovery = ''; }
-      catch (error) { s.error = (error as Error).message; s.state = 'error'; this.changed(s); }
+    catch {
+      for (const { s, terminalId } of sessions) {
+        if (!pending(s, terminalId)) continue;
+        this.disconnected(s, 'Could not reconnect to the native CLI. Open Terminal to retry.');
+      }
+      return;
+    }
+    await Promise.all(sessions.map(async ({ s, terminalId }) => {
+      if (!pending(s, terminalId)) return;
+      if (alive.some(t => t.alive !== false && t.id === terminalId && t.meta?.nativeChatId === s.id)) {
+        try { await this.connect(s, true); s.recovery = ''; return; }
+        catch (error) {
+          if (!pending(s, terminalId)) return;
+          if (!(error instanceof SavedTerminalExited)) {
+            this.disconnected(s, (error as Error).message);
+            return;
+          }
+        }
+      }
+      this.cancelPendingPrompt(s);
+      s.terminalId = null; s.terminalHasInput = false; s.nativeInputNotice = '';
+      s.state = 'idle'; s.queuePaused = true; this.changed(s);
     }));
   }
   async restoreProject(repoDir: string, home = false): Promise<void> {
@@ -762,8 +789,25 @@ class NativeChat {
     else Object.assign(s, selection);
     this.changed(s); return s;
   }
+  private cancelIdleClose(id: string): void {
+    clearTimeout(this.idleTimers.get(id));
+    this.idleTimers.delete(id);
+  }
+  private scheduleIdleClose(s: ChatSession): void {
+    // A duplicated completion must not leave an untracked timer behind.
+    this.cancelIdleClose(s.id);
+    const transport = this.live.get(s.id);
+    if (!transport || s.keepAwake || s.terminalId || s.archived || this.closing) return;
+    this.idleTimers.set(s.id, setTimeout(() => {
+      this.idleTimers.delete(s.id);
+      if (this.live.get(s.id) !== transport || s.keepAwake || s.terminalId ||
+          s.state === 'working' || s.state === 'approval' || this.starting.has(s.id) || this.handoffs.has(s.id)) return;
+      this.live.delete(s.id);
+      transport.close();
+    }, 60000));
+  }
   async connect(s: ChatSession, attachOnly = false): Promise<NativeChatTransport> {
-    clearTimeout(this.idleTimers?.get(s.id));
+    this.cancelIdleClose(s.id);
     if (this.live.has(s.id)) { const existing = this.live.get(s.id)!; await existing.connected; return existing; }
     const transport: NativeChatTransport = this.transportFactory({ engine: s.engine, session: s, terminal: this.terminal, runtimeRoot: path.join(path.dirname(this.file), 'native-cli-sessions'), env: this.cliEnv, contextText: this.context(s.repoDir, s.home), cwd: s.repoDir, shared: true,
       terminalParams: (method, params) => {
@@ -783,12 +827,23 @@ class NativeChat {
         if (request.method === 'thread/resume') return request.params?.threadId === s.threadId;
         if (['turn/start', 'turn/steer', 'turn/interrupt'].includes(request.method)) return s.viewMode === 'terminal' && !this.handoffs.has(s.id) && request.params?.threadId === s.threadId;
         return true;
-      }, onEvent: event => this.event(s, event), onRequest: request => this.requestFromCli(s, request) });
+      },
+      onEvent: event => { if (this.live.get(s.id) === transport) this.event(s, event); },
+      onRequest: request => { if (this.live.get(s.id) === transport) this.requestFromCli(s, request); },
+    });
     this.live.set(s.id, transport);
+    // Stop can detach a starting CLI and a retry can open another one before
+    // the original request settles. Only the current CLI owns this chat.
+    const requireCurrent = () => {
+      if (this.closing || s.archived || this.live.get(s.id) !== transport) throw new Error('This conversation was closed while its CLI was opening.');
+    };
     transport.connected = (async () => {
-      await transport.initialize();
-      if (this.closing || s.archived) throw new Error('This conversation was closed while its CLI was opening.');
-      if (s.engine === 'codex') transport.inherited = await codexConfigPermissions(transport, s.repoDir);
+      await transport.initialize(attachOnly && s.nativeTerminal ? s.terminalId ?? undefined : undefined);
+      requireCurrent();
+      if (s.engine === 'codex') {
+        transport.inherited = await codexConfigPermissions(transport, s.repoDir);
+        requireCurrent();
+      }
       if (attachOnly && !s.threadId && s.engine === 'codex') return;
       // Recover an empty Cursor session whose earlier handoff failed before
       // the terminal could create its database. Keep its original native ID.
@@ -797,9 +852,17 @@ class NativeChat {
       const options: ThreadOptions = { cwd: s.repoDir, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox } : {}), approvalsReviewer: 'user', developerInstructions: this.context(s.repoDir, s.home) };
       if (s.model) options.model = s.model;
       const result = await transport.request(s.threadId ? 'thread/resume' : 'thread/start', s.threadId ? { ...options, threadId: s.threadId } : options);
+      requireCurrent();
       s.threadId = result.thread.id as string | null; /* a native terminal's is the session's own (string or null) once initialized; the others' a string */ if (result.model) s.resolvedModel = result.model; if (result.modelName) s.modelName = result.modelName; s.resolvedEffort = result.reasoningEffort; s.resolvedProvider = result.modelProvider || s.resolvedProvider; if (transport.nativeTerminal && transport.items!.size) await this.hydrate(s, transport); /* a native terminal keeps items */ this.changed(s);
     })();
-    try { await transport.connected; return transport; } catch (error) { transport.close(); this.live.delete(s.id); throw error; }
+    try { await transport.connected; return transport; }
+    catch (error) {
+      if (this.live.get(s.id) === transport) {
+        this.live.delete(s.id);
+        transport.close();
+      }
+      throw error;
+    }
   }
   async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession> {
     await this.restoring;
@@ -835,13 +898,19 @@ class NativeChat {
     const id = s.id;
     try {
       await this.applyPendingSettings(s);
+      if (this.starting.get(id) !== token || this.closing) return;
       const transport = await this.connect(s);
       if (this.starting.get(id) !== token) return; // Stop while connecting.
       s.state = 'working';
       const policy = s.engine === 'codex' && this.codexPermissions(s, transport);
       const result = await transport.request('turn/start', { threadId: s.threadId, input, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandboxPolicy: policy.sandboxPolicy } : {}), ...(s.model ? { model: s.model, effort: s.effort } : {}) });
       if (this.starting.get(id) === token && s.state === 'working') { s.turnId = result.turn.id; this.changed(s); }
-    } catch (error) { if (this.starting.get(id) === token) { s.state = 'error'; s.error = (error as Error).message; s.queuePaused = true; this.changed(s); } }
+    } catch (error) {
+      if (this.starting.get(id) === token) {
+        this.cancelPendingPrompt(s);
+        s.state = 'error'; s.error = (error as Error).message; s.queuePaused = true; this.changed(s);
+      }
+    }
     finally {
       if (this.starting.get(id) === token) {
         this.starting.delete(id);
@@ -877,7 +946,19 @@ class NativeChat {
     s.queue = messageIds.map(key => queued.find(item => item.id === key)!); // each key was found just above
     this.changed(s); return s;
   }
-  resumeQueue(id: string): ChatSession { const s = this.get(id); if (s.archived || s.viewMode === 'terminal') throw new Error('Switch to Chat before resuming queued messages.'); if (s.state === 'error') { s.state = 'idle'; s.error = ''; } s.queuePaused = false; this.changed(s); this.scheduleQueue(s); return s; }
+  resumeQueue(id: string): ChatSession {
+    const s = this.get(id);
+    if (s.archived || s.viewMode === 'terminal') throw new Error('Switch to Chat before resuming queued messages.');
+    if (!s.queue?.length) return s;
+    // Reopening a failed chat and rejecting a missing attachment can both
+    // leave an idle chat with an error. An explicit Resume retries validation.
+    if (s.state === 'error') s.state = 'idle';
+    if (s.state === 'idle') s.error = '';
+    s.queuePaused = false;
+    this.changed(s);
+    this.scheduleQueue(s);
+    return s;
+  }
   scheduleQueue(s: ChatSession): void {
     clearTimeout(this.queueTimers.get(s.id));
     if (this.closing || s.queuePaused || !s.queue?.length || s.state !== 'idle' || s.error || s.archived) return;
@@ -1041,12 +1122,42 @@ class NativeChat {
     if (s && this.live.get(s.id)?.nativeTerminal) { const had = s.terminalHasInput; this.live.get(s.id)!.noteInput!(data); /* a native terminal, checked just above */ if (s.terminalHasInput !== had) this.changed(s); return; }
     if (s && s.engine !== 'codex' && s.terminalHasInput !== true) { s.terminalHasInput = true; this.changed(s); }
   }
+  private disconnected(s: ChatSession, message: string | undefined): void {
+    // A retry starts a new turn. Follow-ups for the interrupted turn need
+    // an explicit Resume, even if that retry later succeeds.
+    const transport = this.live.get(s.id);
+    this.live.delete(s.id);
+    this.starting.delete(s.id);
+    this.cancelPendingPrompt(s);
+    this.cancelIdleClose(s.id);
+    s.queuePaused = true;
+    s.state = 'error';
+    s.error = message;
+    s.turnId = null;
+    s.approval = null;
+    s.approvals = [];
+    transport?.close();
+    this.changed(s);
+  }
+  private cancelPendingPrompt(s: ChatSession): void {
+    s.nativePendingPrompt = null;
+    // Keep the local row for Retry, but never pair the next message typed
+    // in Terminal with a Chat prompt that will no longer be delivered.
+    s.pendingUserId = null;
+  }
   terminalExited(id: string): void {
     if (this.closing) return;
     const s = [...this.sessions.values()].find(session => session.terminalId === id);
     if (!s || s.archived) return;
     if (s.nativeTerminal) {
-      this.live.get(s.id)?.close(); this.live.delete(s.id); s.terminalId = null; s.state = 'error'; s.turnId = null; s.nativeInputNotice = ''; s.error = 'The native CLI exited. Send a message to resume this conversation.'; this.changed(s); return;
+      // This terminal exited, so there is no live editor to reattach to.
+      // Keep the prompt in chat history for Retry without pasting it again
+      // just because the user opens a replacement terminal.
+      s.terminalId = null;
+      s.terminalHasInput = false;
+      s.nativeInputNotice = '';
+      this.disconnected(s, 'The native CLI exited. Send a message to resume this conversation.');
+      return;
     }
     if (s.engine !== 'codex') {
       s.terminalId = null; s.providerPersisted = true;
@@ -1056,6 +1167,16 @@ class NativeChat {
     if (!s.threadId) { this.live.get(s.id)?.close(); this.live.delete(s.id); }
     s.terminalId = null; s.viewMode = 'chat'; s.awaitingTerminalThread = false; this.changed(s);
   }
+  private streamMessage(messages: ChatMessage[], kind: 'reply' | 'command', id: string): ChatMessage | undefined {
+    let positions = this.streamPositions.get(messages);
+    const index = positions?.[kind];
+    if (index !== undefined && messages[index]?.id === id) return messages[index];
+    const found = messages.findIndex(message => message.id === id);
+    if (found < 0) return undefined;
+    if (!positions) this.streamPositions.set(messages, positions = {});
+    positions[kind] = found;
+    return messages[found];
+  }
   event(s: ChatSession, event: NativeChatEvent): void {
     const { method, params = {} } = event; // one bag of params for every method (NativeChatEventParams): the default keeps TypeScript from telling them apart by method
     if (params.threadId && s.threadId && params.threadId !== s.threadId) return;
@@ -1063,7 +1184,7 @@ class NativeChat {
     if (method === 'native/input' || method === 'native/settings') { this.changed(s); if (method === 'native/input') this.scheduleQueue(s); return; }
     if (method === 'thread/started' && s.awaitingTerminalThread) { s.threadId = params.thread!.id; /* thread/started carries its thread */ s.awaitingTerminalThread = false; this.changed(s); return; }
     if (method === 'item/agentMessage/delta') {
-      let message = s.messages.find(m => m.id === params.itemId);
+      let message = this.streamMessage(s.messages, 'reply', params.itemId!);
       if (!message) { message = { id: params.itemId!, role: 'assistant', text: '', turnId: params.turnId || s.turnId }; s.messages.push(message); } // a delta names its item
       message.text += params.delta; this.touch(s, message);
     } else if (method === 'item/started' || method === 'item/completed') {
@@ -1077,8 +1198,7 @@ class NativeChat {
       if (existing && message.role !== 'user') { Object.assign(existing, message); this.touch(s, existing); } else if (!existing) s.messages.push(message);
     } else if (method === 'turn/started') { s.turnId = params.turn!.id; s.state = 'working'; } // turn events carry their turn
     else if (method === 'turn/completed') { if (s.turnId && params.turn!.id && params.turn!.id !== s.turnId) return; s.error = params.turn!.error?.message || s.error || ''; s.state = params.turn!.status === 'failed' || s.error ? 'error' : 'idle'; if (params.turn!.status === 'interrupted' || s.state === 'error') s.queuePaused = true; s.approval = null; s.approvals = []; s.turnId = null; s.pendingUserId = null;
-      this.idleTimers ||= new Map();
-      if (!s.keepAwake && !s.terminalId) this.idleTimers.set(s.id, setTimeout(() => { this.live.get(s.id)?.close(); this.live.delete(s.id); this.idleTimers!.delete(s.id); }, 60000)); // made just above, never unset
+      this.scheduleIdleClose(s);
     }
     else if (method === 'turn/plan/updated') {
       const id = 'plan:' + (params.turnId || s.turnId || 'current');
@@ -1108,10 +1228,10 @@ class NativeChat {
       if (settings.modelProvider) s.resolvedProvider = settings.modelProvider;
     }
     else if (method === 'item/commandExecution/outputDelta') {
-      const message = s.messages.find(item => item.id === params.itemId);
+      const message = this.streamMessage(s.messages, 'command', params.itemId!);
       if (message) { message.detail = (message.detail || '') + params.delta; capDetail(message); this.touch(s, message); }
     }
-    else if (method === 'transport/error') { s.state = 'error'; s.error = params.message; this.live.get(s.id)?.close(); this.live.delete(s.id); s.approval = null; s.approvals = []; }
+    else if (method === 'transport/error') return this.disconnected(s, params.message);
     else if (method === 'error') { s.error = params.error?.message || 'Codex reported an error.'; }
     else return;
     this.changed(s);
@@ -1257,13 +1377,13 @@ class NativeChat {
     if (patch.archived === false && s.archived) { s.archived = false; s.viewMode = 'chat'; s.queuePaused = true; }
     if (typeof patch.title === 'string' && patch.title.trim()) { s.title = patch.title.trim().slice(0, 80); s.titleAuto = false; }
     if (typeof patch.pinned === 'boolean') s.recentPinnedAt = patch.pinned ? Date.now() : 0;
-    if (typeof patch.keepAwake === 'boolean') { s.keepAwake = patch.keepAwake; if (s.keepAwake) clearTimeout(this.idleTimers?.get(id)); else if (s.state === 'idle' && !s.terminalId) { this.live.get(id)?.close(); this.live.delete(id); } }
+    if (typeof patch.keepAwake === 'boolean') { s.keepAwake = patch.keepAwake; this.cancelIdleClose(id); if (!s.keepAwake && s.state === 'idle' && !s.terminalId) { this.live.get(id)?.close(); this.live.delete(id); } }
     this.changed(s); return s;
   }
   async archive(id: string): Promise<ChatSession> {
     try { await this.handoffs.get(id); } catch {}
     const s = this.get(id);
-    s.archived = true; s.queuePaused = true;
+    s.archived = true; s.queuePaused = true; this.cancelIdleClose(id);
     clearTimeout(this.queueTimers.get(id)); this.starting.delete(id);
     if (s.nativeTerminal || this.live.get(id)?.nativeTerminal) {
       // Closing a conversation is explicit termination, unlike changing views.
@@ -1272,7 +1392,7 @@ class NativeChat {
       if (transport) { transport.pendingPrompt = null; transport.close(); this.live.delete(id); }
       const terminalId = s.terminalId; s.terminalId = null;
       if (terminalId) this.terminal?.kill(terminalId);
-      s.nativePendingPrompt = null; s.nativeInputNotice = ''; s.terminalHasInput = false;
+      this.cancelPendingPrompt(s); s.nativeInputNotice = ''; s.terminalHasInput = false;
       s.state = 'idle'; s.turnId = null; s.approval = null; s.approvals = [];
     } else {
       if (s.terminalId) { const terminalId = s.terminalId; s.terminalId = null; this.terminal?.kill(terminalId); }
@@ -1290,7 +1410,7 @@ class NativeChat {
     const s = this.sessions.get(id);
     if (!s) return true;
     if (!unused(s) || this.handoffs.has(id) || this.starting.has(id) || this.stopping.has(id)) return false;
-    clearTimeout(this.queueTimers.get(id)); clearTimeout(this.idleTimers?.get(id));
+    clearTimeout(this.queueTimers.get(id)); this.cancelIdleClose(id);
     const transport = this.live.get(id);
     if (transport) { transport.pendingPrompt = null; transport.close(); this.live.delete(id); }
     // Unlinked first, so the pty's exit finds no chat to report it on.
@@ -1328,13 +1448,14 @@ class NativeChat {
     if (!this.terminal?.list || !(idleMs >= 0)) return [];
     let ptys: PtyInfo[] = [];
     try { ptys = (await this.terminal.list(repoDir || undefined)) || []; } catch { return []; }
-    const byChat = new Map(ptys.filter(p => p.alive !== false && p.meta?.nativeChatId).map(p => [p.meta.nativeChatId, p]));
+    const byId = new Map(ptys.filter(p => p.alive !== false && p.meta?.nativeChatId).map(p => [p.id, p]));
     const onScreen = new Set(visible);
     const parked: string[] = [];
     for (const s of this.sessions.values()) {
       if (repoDir && s.repoDir !== repoDir) continue;
-      const pty = s.terminalId && byChat.get(s.id);
-      if (!pty || s.archived || s.keepAwake || onScreen.has(s.id)) continue;
+      // A replacement CLI for the same chat has its own activity clock.
+      const pty = s.terminalId && byId.get(s.terminalId);
+      if (!pty || pty.meta.nativeChatId !== s.id || s.archived || s.keepAwake || onScreen.has(s.id)) continue;
       if (['working', 'approval'].includes(s.state) || s.terminalHasInput || this.handoffs.has(s.id) || this.starting.has(s.id) || this.stopping.has(s.id)) continue;
       if (now - Math.max(pty.lastDataAt || 0, pty.lastInputAt || 0) < idleMs) continue;
       this.park(s);
@@ -1343,7 +1464,7 @@ class NativeChat {
     return parked;
   }
   park(s: ChatSession): void {
-    clearTimeout(this.idleTimers?.get(s.id));
+    this.cancelIdleClose(s.id);
     const terminalId = s.terminalId;
     // Clear the link first: the pty's exit then finds no session and is not
     // reported as a crash ("The native CLI exited…").
@@ -1359,12 +1480,15 @@ class NativeChat {
     return job.finally(() => this.stopping.delete(id));
   }
   async stopTurn(id: string): Promise<ChatSession> {
-    this.starting.delete(id);
+    const starting = this.starting.delete(id);
     clearTimeout(this.queueTimers.get(id)); this.get(id).queuePaused = true;
     const s = this.get(id), transport = this.live.get(id);
-    if (transport?.nativeTerminal && transport.pendingPrompt) {
-      if (transport.pendingPrompt.delivering) s.terminalHasInput = true;
-      transport.pendingPrompt = null; transport.turnId = null; s.nativePendingPrompt = null; s.nativeInputNotice = s.terminalHasInput ? 'Your unsent message is still in Terminal.' : '';
+    // The Chat row exists even while the terminal is opening, before the
+    // transport has a pending prompt of its own.
+    if (transport?.nativeTerminal && (transport.pendingPrompt || (starting && !s.turnId))) {
+      if (transport.pendingPrompt?.delivering) s.terminalHasInput = true;
+      transport.pendingPrompt = null; transport.turnId = null;
+      s.nativeInputNotice = s.terminalHasInput ? 'Your unsent message is still in Terminal.' : '';
     } else if (transport && s.turnId) {
       if (s.engine === 'codex') await transport.request('turn/interrupt', { threadId: s.threadId, turnId: s.turnId });
       else await this.interruptProviderTurn(s);
@@ -1372,8 +1496,9 @@ class NativeChat {
       if (s.engine !== 'codex') await transport.shutdown!(); else transport.close(); // not a native terminal and not Codex: a provider's transport, which has shutdown
       this.live.delete(id);
     }
+    this.cancelPendingPrompt(s);
     s.state = 'idle'; s.approval = null; s.approvals = []; s.turnId = null; this.changed(s); return s;
   }
-  close(): void { this.closing = true; const unsaved = new Set([...this.dirty, ...this.writes.keys(), ...this.live.keys(), ...[...this.sessions.values()].filter(s => s.terminalId).map(s => s.id)]); for (const timer of this.queueTimers.values()) clearTimeout(timer); for (const timer of this.idleTimers?.values() || []) clearTimeout(timer); for (const s of this.sessions.values()) if (s.terminalId && !s.nativeTerminal) this.terminal?.kill(s.terminalId); for (const t of this.live.values()) t.close(); this.live.clear(); clearTimeout(this.saveTimer as NodeJS.Timeout | undefined); this.saveTimer = null; for (const id of unsaved) this.writeSync(id); this.dirty.clear(); } // chats with a live CLI too: transports set some fields directly
+  close(): void { this.closing = true; const unsaved = new Set([...this.dirty, ...this.writes.keys(), ...this.live.keys(), ...[...this.sessions.values()].filter(s => s.terminalId).map(s => s.id)]); for (const timer of this.queueTimers.values()) clearTimeout(timer); for (const timer of this.idleTimers.values()) clearTimeout(timer); this.idleTimers.clear(); for (const s of this.sessions.values()) if (s.terminalId && !s.nativeTerminal) this.terminal?.kill(s.terminalId); for (const t of this.live.values()) t.close(); this.live.clear(); clearTimeout(this.saveTimer as NodeJS.Timeout | undefined); this.saveTimer = null; for (const id of unsaved) this.writeSync(id); this.dirty.clear(); } // chats with a live CLI too: transports set some fields directly
 }
 export { NativeChat, CodexTransport, itemMessage, readRollout, capDetail };

@@ -17,6 +17,8 @@ import type * as terminalModule from '../terminal';
 import type { ClaudePermissionMode, PermissionModeId } from '../../shared/chatPermissions';
 import type { ChatSession, ChatState } from '../../shared/radialApi';
 
+export class SavedTerminalExited extends Error {}
+
 /**
  * The chat a native terminal serves (nativeChat's session): read for its thread,
  * title and settings, and updated with the terminal's id, input state and notices.
@@ -232,12 +234,15 @@ class InteractiveTransport {
     this.session.nativeInputNotice = message;
     this.event('native/input', { message });
   }
-  async initialize(): Promise<void> {
+  async initialize(restoreTerminalId?: string): Promise<void> {
     fs.mkdirSync(this.runtimeDir, { recursive: true, mode: 0o700 });
     this.journal = path.join(this.runtimeDir, 'events.jsonl');
     this.threadId = this.session.threadId;
     const existing = (await this.terminal.list(this.cwd)).find(t => t.alive !== false && t.meta?.nativeChatId === this.session.id);
     if (this.closed) return;
+    // Only automatic restore requires the saved PTY. If it disappeared
+    // after the first scan, leave opening a new CLI to the user's next send.
+    if (restoreTerminalId && existing?.id !== restoreTerminalId) throw new SavedTerminalExited();
     if (existing) {
       this.threadId ||= existing.meta.nativeThreadId;
       if (!uuid.test(this.threadId || '')) throw new Error('The running CLI has no saved conversation ID. Continue in Terminal.');

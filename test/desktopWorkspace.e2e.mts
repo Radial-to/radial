@@ -11,6 +11,7 @@ interface ProjectTab {
   repoDir: string;
   suspended: boolean;
   _previewReady: boolean;
+  _previewHasDraft?: boolean;
   _documentLoading: boolean;
   _nav: unknown;
   currentRoute: string;
@@ -22,6 +23,7 @@ declare function activeTab(): ProjectTab;
 declare function tabByRepo(dir: string): ProjectTab;
 declare function switchTab(id: string): Promise<void>;
 declare function loadRoute(route: string): void;
+declare function wakePreview(tab: ProjectTab): void;
 
 test('compact layout preserves the wide inspector, sleeping previews restore position and keep forms', { timeout: 60000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-workspace-'));
@@ -89,16 +91,41 @@ test('compact layout preserves the wide inspector, sleeping previews restore pos
     await focus(one);
     assert.equal(await guest('location.pathname'), '/about.html');
     await page.waitForFunction(async () => (await activeTab().webview.executeJavaScript('scrollY')) === 555);
-    await guest('document.querySelector("input").value = "Keep me"');
-    await focus(two);
-    assert.ok((await sleep()).ok);
-    await page.waitForFunction(dir => tabByRepo(dir).suspended, one);
-    await page.evaluate(dir => tabByRepo(dir).webview.executeJavaScript('document.readyState'), one);
-    assert.equal(await guests(), 2);
-    await focus(one);
-    assert.equal(await guest('document.querySelector("input").value'), 'Keep me');
+    for (const reload of ['banner', 'menu']) {
+      await guest('document.querySelector("input").value = "Keep me"');
+      await focus(two);
+      assert.ok((await sleep()).ok);
+      await page.waitForFunction(dir => tabByRepo(dir).suspended, one);
+      await page.evaluate(dir => tabByRepo(dir).webview.executeJavaScript('document.readyState'), one);
+      assert.equal(await guests(), 2);
+      await focus(one);
+      assert.equal(await guest('document.querySelector("input").value'), 'Keep me');
+      await page.locator('#savedPreviewNotice').waitFor();
+      if (reload === 'banner') await page.locator('#savedPreviewNotice button').click();
+      else {
+        // A narrow preview hides the toolbar arrows. The menu still runs
+        // the same reload command as the toolbar and Cmd/Ctrl+R.
+        await app.evaluate(({ Menu, BrowserWindow }) => {
+          const item = Menu.getApplicationMenu()!.getMenuItemById('shortcut-reload-preview')!;
+          const win = BrowserWindow.getAllWindows()[0];
+          item.click({ triggeredByAccelerator: false }, win, win.webContents);
+        });
+      }
+      await page.waitForFunction(async () => activeTab()._previewReady && !activeTab()._nav && (await activeTab().webview.executeJavaScript('document.querySelector("input")?.value')) === '');
+      assert.equal(await guest('location.pathname'), '/about.html');
+      assert.equal(await page.locator('#savedPreviewNotice').count(), 0);
+    }
+    // Simulate a fixed-port server waking at the same URL. Dismissing the
+    // banner alone would leave this draft in the old document.
+    await guest('document.querySelector("input").value = "Same port"');
+    await page.evaluate(() => {
+      const tab = activeTab();
+      tab._previewHasDraft = true;
+      wakePreview(tab);
+    });
     await page.locator('#savedPreviewNotice button').click();
-    await page.waitForFunction(async () => activeTab()._previewReady && !activeTab()._nav && (await activeTab().webview.executeJavaScript('document.querySelector("input")?.value')) === '');
+    await page.waitForFunction(async () => !activeTab()._documentLoading && (await activeTab().webview.executeJavaScript('document.querySelector("input")?.value')) === '');
+    assert.equal(await guest('location.pathname'), '/about.html');
     assert.equal(await page.locator('#savedPreviewNotice').count(), 0);
   } finally {
     await app.close();

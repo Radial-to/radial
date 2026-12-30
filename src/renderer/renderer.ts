@@ -577,7 +577,7 @@ function openRow(t: Tab): HTMLLIElement {
 // Every capture still costs the app a beat, and the card doesn't need to be
 // fresher than this: one per project every 2 minutes at most.
 async function captureTabThumb(tab: Tab | null | undefined): Promise<void> {
-  if (!tab || !tab.webview || tab.suspended || !tab.baseUrl) return;
+  if (!tab || tab._closed || !tab.webview || tab.suspended || !tab.baseUrl) return;
   if (tab.id !== activeId || contextMode) return;
   if (!$('emptyState') || $('emptyState').style.display !== 'none') return; // preview must be on-screen
   if (tab._thumb && Date.now() - (tab._thumbAt || 0) < 2 * 60 * 1000) return;
@@ -1672,9 +1672,20 @@ function renderSavedPreview(): void {
   const reload = document.createElement('button');
   reload.className = 'bb-act';
   reload.textContent = 'Reload preview';
-  reload.onclick = () => loadRoute(tab._previewLocation || tab.currentRoute, null, tab);
+  reload.onclick = () => reloadSavedPreview(tab);
   notice.append(reload);
   document.body.append(notice);
+}
+
+function reloadSavedPreview(tab: Tab): void {
+  if (!tab.baseUrl || tab.suspended || tab._closed) return;
+  const route = tab._previewLocation || tab.currentRoute;
+  // A fixed-port server can wake at the exact same URL. Normal navigation
+  // would treat that document as current and leave the offline form in place.
+  if (!previewShows(tab, route)) { loadRoute(route, null, tab); return; }
+  try { tab.webview.reload(); } catch { return; }
+  tab._previewOffline = tab._previewHasDraft = false;
+  renderSavedPreview();
 }
 
 function wakePreview(tab: Tab): void {
@@ -1695,9 +1706,8 @@ function wakePreview(tab: Tab): void {
 }
 
 async function closeTab(id: string | null, { confirm = false, force = false, anchor = null }: { confirm?: boolean; force?: boolean; anchor?: HTMLElement | null } = {}): Promise<void> { // force: the CLI already required --yes for live terminals
-  const idx = tabs.findIndex((t) => t.id === id);
-  if (idx === -1) return;
-  const tab = tabs[idx];
+  const tab = tabs.find(t => t.id === id);
+  if (!tab || tab._closed) return;
   // Saved conversations come back when the project reopens, so an idle project
   // closes in one step. Ask only when closing would stop work: a chat mid-turn,
   // or a shell / other CLI terminal that Radial cannot bring back. From the
@@ -1718,9 +1728,22 @@ async function closeTab(id: string | null, { confirm = false, force = false, anc
     // The explicit close affordances (rail menu) stay one-step.
     if (!(await confirmAction('Your saved edits and conversations are kept.', { title: `Close ${tab.name}?`, okLabel: 'Close project', danger: false }))) return;
   }
-  tab._closed = true; // a relaunch of its parked agents that is still going stops here (relaunchSleptForTab)
+  // A second close can win while the confirmation is open.
+  if (tab._closed || !tabs.includes(tab)) return;
+  tab._closed = true;
+  // Keep the preview and terminal handles intact if the close request fails.
+  try { await window.radial.closeProject(tab.repoDir); }
+  catch (error) { tab._closed = false; throw error; }
+  clearNavigationTimers(tab._nav);
+  tab._nav = null;
+  clearTimeout(tab._prewarmTimer);
+  clearTimeout(_autoPullTimers.get(tab.repoDir));
+  _autoPullTimers.delete(tab.repoDir);
+  wakeOver(tab);
+  shownAgain(tab);
   if (tab.terminals) {
     for (const t of tab.terminals) {
+      clearTimeout(t._idleTimer);
       // Slept agents have no PTY — drop their resume records so closing the
       // project doesn't resurrect them on a later reopen.
       if (t._slept) { try { window.radial.termDiscardSlept(tab.repoDir, t.sleptId!); } catch {} continue; }
@@ -1730,10 +1753,12 @@ async function closeTab(id: string | null, { confirm = false, force = false, anc
     tab.terminals = []; tab.term = null;
   }
   if (tab.webview) tab.webview.remove();
-  await window.radial.closeProject(tab.repoDir);
+  // Other projects may have closed or moved while the server stopped.
+  const idx = tabs.indexOf(tab);
+  if (idx === -1) return;
   tabs.splice(idx, 1);
   if (activeId === id) {
-    const next = tabs[idx] || tabs[idx - 1] || null;
+    const next = tabs.slice(idx).find(t => !t._closed) || tabs.slice(0, idx).reverse().find(t => !t._closed);
     if (next) switchTab(next.id);
     else showEmpty();
   }
@@ -1780,7 +1805,7 @@ function switchTab(id: string): Promise<void> {
 // A → B → A ends on A.
 async function switchTabNow(id: string): Promise<void> {
   const tab = tabs.find((t) => t.id === id);
-  if (!tab) return;
+  if (!tab || tab._closed) return;
   refreshPreviewLoading(); // preserve any in-flight load on the tab we are leaving
   closeSettings(); closeOnboarding(); closeLinkPicker(); closeSitemapView(); closeCommentPopover(); hideQuickEdit(); hideAdjustUndo();
   if (contextMode) closeContextView(); // context surface is per-project; leave it on switch / tab click
@@ -1844,6 +1869,7 @@ async function switchTabNow(id: string): Promise<void> {
   saveSession();
 
   const r = await waking;
+  if (tab._closed) return;
   if (r && r.resumed && r.url && inFront(tab)) {
     const needsLoad = tab.suspended || tab.baseUrl !== r.url || !tab.webview.isConnected;
     tab.suspended = false;
@@ -4233,7 +4259,7 @@ function renderPagesButton(tab: Tab | null = activeTab()): void {
 // as warm after the request completes, and the base URL is part of the key so a
 // restarted dev server starts warmups afresh.
 function prewarmRoute(tab: Tab | null | undefined, route: string): void {
-  if (!tab || !tab.baseUrl || !route || routeNav.sameRoute(route, tab.currentRoute)) return;
+  if (!tab || tab._closed || !tab.baseUrl || !route || routeNav.sameRoute(route, tab.currentRoute)) return;
   const key = `${tab.baseUrl}\n${routeNav.normRoute(route)}`;
   tab._prewarmed = tab._prewarmed || new Set();
   tab._prewarming = tab._prewarming || new Set();
@@ -7021,7 +7047,7 @@ async function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPr
       prompt: selectionPreamble(selections),
     });
     for (const path of payload.images || []) refs.push({
-      label: path.split('/').pop() || 'Reference image', image: true,
+      label: path.split(/[/\\]/).pop() || 'Reference image', image: true,
       prompt: 'Reference image (read for visual context): ' + path + '\n\n',
     });
     try {
@@ -13478,11 +13504,14 @@ async function updateCommentChecked(tab: Tab, id: string, patch: Partial<ReviewC
 // Load comments for the badge + canvas pins without needing the panel open.
 // Resolved comments are kept (shown muted); the badge counts only open ones.
 async function refreshComments(tab: Tab | null | undefined): Promise<ReviewComment[]> {
-  if (!tab) return [];
+  if (!tab || tab._closed) return [];
   const list = await loadComments(tab);
+  if (tab._closed) return list;
+  // Each preview owns its pins, but the badge belongs to the project in front.
+  sendCommentPins(tab, list);
+  if (!inFront(tab)) return list;
   const open = list.filter((c) => !c.resolved).length;
   $('commentsCount').textContent = open ? `· ${open}` : '';
-  sendCommentPins(tab, list);
   maybeAutoPull(tab); // every comment mutation funnels through here
   renderQuickAdjust(); // an open Comments panel re-renders from tab.comments
   return list;
@@ -13600,6 +13629,7 @@ function ctxFileLabel(file: string): string { return file === 'AGENTS.md' ? 'AGE
 
 async function renderComments(tab: Tab): Promise<void> {
   const list = await loadComments(tab);
+  if (tab._closed || !inFront(tab)) return;
   $('commentsCount').textContent = (() => { const o = list.filter((c) => !c.resolved).length; return o ? `· ${o}` : ''; })();
   refreshCommentsToAgentBar(tab, list);
   sendCommentPins(tab, list);
@@ -14025,22 +14055,24 @@ function setAutoPull(tab: Tab | null | undefined, on: boolean): void {
   if (on) { toast('Comments now auto-pull to the agent as they arrive', 'ok'); maybeAutoPull(tab); }
   else {
     clearTimeout(_autoPullTimers.get(tab.repoDir));
+    _autoPullTimers.delete(tab.repoDir);
     toast('Comment auto-pull off. Back to the Pull button.', '');
   }
 }
 const _autoPullTimers = new Map<string, TimerId>(); // repoDir -> debounce timer
 function maybeAutoPull(tab: Tab | null | undefined): void {
-  if (!tab || tab.id !== activeId || !autoPullOn(tab)) return;
+  if (!tab || tab._closed || !inFront(tab) || !autoPullOn(tab)) return;
   const open = (tab.comments || []).filter((c) => !c.resolved && !c.addressed);
   if (!open.length) return;
   clearTimeout(_autoPullTimers.get(tab.repoDir));
-  _autoPullTimers.set(tab.repoDir, setTimeout(() => { autoPullNow(tab); }, 2500));
+  _autoPullTimers.set(tab.repoDir, setTimeout(() => { _autoPullTimers.delete(tab.repoDir); autoPullNow(tab); }, 2500));
 }
 async function autoPullNow(tab: Tab | null | undefined): Promise<void> {
   if (!tab || !autoPullOn(tab) || tab._commentsSending) return; // a pull on its way already: these go with the next
   // Switched away mid-debounce → hold; the switch-back refresh re-arms the timer.
-  if (tab.id !== activeId) return;
+  if (tab._closed || !inFront(tab)) return;
   const list: ReviewComment[] = await loadComments(tab);
+  if (tab._closed || !inFront(tab) || !autoPullOn(tab) || tab._commentsSending) return;
   const items = list.filter((c) => !c.resolved && !c.addressed && commentSendable(c));
   const prompt = commentsPrompt(items);
   if (!prompt) return;
@@ -14055,6 +14087,7 @@ async function autoPullNow(tab: Tab | null | undefined): Promise<void> {
     if (!(await sent.delivered)) return;
     for (const c of items) { try { await window.radial.commentsUpdate(tab.repoDir, c.id, { addressed: true }); } catch {} }
     await refreshComments(tab);
+    if (tab._closed || !inFront(tab)) return;
     if (commentsOpen) renderComments(tab);
     toast(`${count} auto-pulled. The agent is on it.`, 'ok');
   } finally { tab._commentsSending = false; }
@@ -15531,6 +15564,7 @@ function threadPreviewFor(tab: Tab): ThreadPreview<TermSession> {
       if (!term._slept && (!term._nativeChatId || tab.terminals?.includes(term))) window.radial.termSetMeta(term.id, { preview: term.preview, previewSelectedAt: term.previewSelectedAt });
     },
     restore: async (view, current) => {
+      if (tab._closed) return;
       // A waking project's preview has no server yet: the session's view comes back once its wake is over (and
       // not at all when the wake failed), while the session itself shows at once. One that woke behind another
       // project waits until it is shown again, so a late wake never touches the project in front. Either way its
@@ -15540,7 +15574,7 @@ function threadPreviewFor(tab: Tab): ThreadPreview<TermSession> {
         while (tab.suspended || !inFront(tab)) {
           if (tab.suspended) { await whenWoken(tab); if (tab.suspended) return; }
           else await whenShown(tab);
-          if (!current()) return;
+          if (tab._closed || !current()) return;
         }
         woke = true;
       }
@@ -15561,7 +15595,7 @@ function threadPreviewFor(tab: Tab): ThreadPreview<TermSession> {
         const timer = setTimeout(resolve, 10000);
         loadRoute(view.route, null, tab, () => { clearTimeout(timer); resolve(); });
       });
-      if (!current()) return;
+      if (tab._closed || !current()) return;
       const x = Number(view.scroll?.x) || 0, y = Number(view.scroll?.y) || 0;
       // Wait for the destination's layout before scrolling; a document commit
       // can precede its DOM, fonts, and the first frame of client rendering.
@@ -17902,6 +17936,7 @@ function triggerNavReload() {
     b.classList.remove('spinning'); void b.offsetWidth; b.classList.add('spinning'); // restart the spin on each trigger
     b.addEventListener('animationend', () => b.classList.remove('spinning'), { once: true });
   }
+  if (t?._previewOffline) { reloadSavedPreview(t); return; }
   try { if (t && t.webview) t.webview.reload(); } catch {}
 }
 $('navReload').onclick = triggerNavReload;
@@ -18469,7 +18504,7 @@ window.radial.onDevMemoryStopped(({ repoDir, gb }) => {
 
 window.radial.onSessionResumed(({ repoDir, url }) => {
   const tab = tabByRepo(repoDir);
-  if (!tab) return;
+  if (!tab || tab._closed) return;
   const moved = tab.baseUrl !== url;
   tab.suspended = false;
   tab.baseUrl = url;
@@ -18559,9 +18594,10 @@ window.radial.onContextChanged(async ({ repoDir }) => {
 });
 window.radial.onCommentsChanged(async ({ repoDir }) => {
   const tab = tabByRepo(repoDir);
-  if (!tab) return;
+  if (!tab || tab._closed) return;
   const before = new Map((tab.comments || []).map((c) => [c.id, !!c.resolved]));
   const list: ReviewComment[] = await refreshComments(tab);
+  if (tab._closed) return;
   if (commentsOpen && tab.id === activeId) renderComments(tab);
   const flipped = list.filter((c) => c.resolved && c.resolvedBy && before.get(c.id) === false);
   const onVercel = flipped.filter((c) => c.source === 'vercel').length;
