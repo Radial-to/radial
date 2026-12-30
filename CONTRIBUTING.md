@@ -1,20 +1,38 @@
-# Contributing
+# Contributing to Radial Desktop
 
-Thanks for wanting to help with Radial for Mac.
+If something breaks while you’re using Radial, we’d like to hear about it. Anyone can open a pull request for a focused bug fix. A reproducible [issue](https://github.com/Radial-to/radial/issues/new/choose) is just as useful if you don’t have a fix.
 
-## Issues, not pull requests
+**Report security problems privately.** Follow [SECURITY.md](SECURITY.md). Keep private project files, chat transcripts, credentials, and personal details out of public reports and screenshots.
 
-For now we take issues only. Report bugs and share ideas in [issues](https://github.com/Radial-to/radial/issues/new/choose); pull requests are turned off. A clear issue with the steps to reproduce helps us most.
+## What to send
 
-Security problems go to [SECURITY.md](SECURITY.md), not to public issues.
+- **Bug fixes.** Search open issues and pull requests first. If you can reproduce the problem, a small fix with a regression test is welcome. You can put the reproduction steps directly in the PR.
+- **Platform problems.** Windows and Linux are in beta. Tell us which build you used and what happened on your machine. A small example that works on one platform and fails on another helps a lot.
+- **Docs and tests.** Corrections to setup instructions and tests that reproduce a real problem are welcome.
+- **Features and design changes.** [Open an issue](https://github.com/Radial-to/radial/issues/new/choose) first. Describe what you were trying to do, where you got stuck, and how you handle it today. Wait for a maintainer to agree on the scope before building it. If a maintainer already requested the work, link that conversation.
+
+Please check with us before starting a large refactor or adding a dependency. We may close work that duplicates an existing fix or changes the product direction without prior discussion.
+
+## How to get a fix reviewed
+
+1. Fork the repo and create a branch from `main`. Keep the change to one problem.
+2. Show how to reproduce it with a small local project. Include your OS, Radial version or commit, and, for agent problems, the provider and CLI version.
+3. Explain what went wrong and why the fix works. Include a before and after screenshot for visual changes. Use sample content.
+4. Run the relevant checks below. List what passed, what failed, and which platforms you couldn’t test. Testing on one OS is fine.
+5. Open the PR against `main` and link any related issue. If you used a coding agent, review the diff and try the fix yourself. Be ready to explain the change.
+
+For example, “My draft disappears when I switch projects” is a useful start. Add the steps “Open two folders, type in the first chat without sending, switch to the other project, then switch back” and we can try the same thing.
+
+Maintainers review changes, merge PRs, and publish official releases. The Desktop workflow produces unsigned builds for testing.
 
 ## Build and test
 
-You need a Mac with Apple silicon, Node 24 and the Xcode command line tools.
+Use Node 24. For a Mac build, use Apple silicon and the Xcode command line tools. For other systems, see [Windows and Linux](#try-windows-or-linux).
 
 ```sh
 npm ci
 npm start           # run the app from the source
+npm run typecheck   # check TypeScript
 npm test            # unit tests
 npm run test:e2e    # end-to-end tests that drive the app
 ```

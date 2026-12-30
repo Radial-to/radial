@@ -120,7 +120,7 @@ Turn them off with `radial telemetry off`, or set `DO_NOT_TRACK=1`. They're also
 
 ## Issues
 
-Found a bug or have an idea? [Open an issue](https://github.com/Radial-to/radial/issues/new/choose). For now we're not taking pull requests: describe the problem or the idea in an issue instead. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
+Found a bug? [Open an issue](https://github.com/Radial-to/radial/issues/new/choose) or send a focused pull request. For features and design changes, discuss the idea with a maintainer first. The [contribution guide](CONTRIBUTING.md) covers local setup, testing, and what to include in a PR.
 
 Please don't report security problems in public issues. See [SECURITY.md](SECURITY.md).
 
