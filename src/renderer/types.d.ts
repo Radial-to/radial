@@ -131,6 +131,8 @@ type Point = [number, number];
 interface RadialDomIds {
   app: HTMLDivElement;
   projectsRail: HTMLElement;
+  railHome: HTMLButtonElement;
+  railCompose: HTMLButtonElement;
   railCollapse: HTMLButtonElement;
   railProjects: HTMLDivElement;
   settingsBtn: HTMLButtonElement;

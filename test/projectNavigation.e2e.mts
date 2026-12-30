@@ -76,6 +76,7 @@ test('first-run and Settings share project navigation without losing chats', { t
     await page.locator('#projectsRail').waitFor();
     assert.equal(await sidebar.getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('#railCollapse').isVisible(), false);
+    assert.equal(await page.locator('#railHome .rail-name').isVisible(), true, 'tabs already clear the Mac controls');
     assert.deepEqual(await nav.locator('.pn-tab').first().boundingBox(), tabPosition);
     assert.equal(await sidebar.evaluate(el => document.activeElement === el), true);
     await page.keyboard.press('Enter');
@@ -114,6 +115,23 @@ test('first-run and Settings share project navigation without losing chats', { t
     await settings('sidebar');
     await page.locator('#projectsRail').waitFor();
     assert.equal(await nav.isVisible(), false);
+    // Reload reset the simulated Mac inset on Linux and Windows.
+    await nav.evaluate(el => el.classList.add('mac'));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 760));
+    await page.waitForFunction(() => window.innerWidth <= 1100);
+    const logo = page.locator('#railHome');
+    const logoBox = (await logo.boundingBox())!;
+    const composeBox = (await page.locator('#railCompose').boundingBox())!;
+    const toggleBox = (await page.locator('#railCollapse').boundingBox())!;
+    assert.ok(logoBox.x >= 76, 'Home clears the Mac controls in the narrow sidebar');
+    assert.equal(logoBox.y + logoBox.height / 2, toggleBox.y + toggleBox.height / 2);
+    assert.ok(logoBox.x + logoBox.width <= composeBox.x && composeBox.x + composeBox.width <= toggleBox.x);
+    await logo.press('ArrowDown');
+    assert.ok(await page.locator('#railProjects').evaluate(el => el.contains(document.activeElement)));
+    await page.keyboard.press('ArrowUp');
+    assert.ok(await logo.evaluate(el => el === document.activeElement));
+    await logo.press('Enter');
+    await page.locator('#homeGrid').waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

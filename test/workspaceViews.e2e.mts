@@ -90,7 +90,7 @@ test('Home library and settings: navigation, filters, themes, and layout', { tim
     assert.equal(await win.locator('#hgChatInput').evaluate(el => getComputedStyle(el).resize), 'none');
     assert.ok(await win.locator('#hgChatInput').evaluate(el => el.getBoundingClientRect().height) >= 108);
     await win.evaluate(() => document.body.classList.add('is-fullscreen'));
-    assert.equal(await win.evaluate(() => $('railCollapse').getBoundingClientRect().bottom <= document.querySelector('.rail-proj[data-home]')!.getBoundingClientRect().top), true, 'sidebar toggle does not overlap Home');
+    assert.equal(await win.evaluate(() => $('railHome').getBoundingClientRect().right <= $('railCompose').getBoundingClientRect().left), true, 'Home and New chat have separate targets');
     await win.locator('#railCollapse').click();
     assert.equal(await win.locator('#projectsRail').isVisible(), false, 'Home can collapse the projects sidebar');
     await win.locator('#railReopen').click();

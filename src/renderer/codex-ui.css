@@ -8,7 +8,7 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 .rail-brand { display: flex; color: var(--text); flex: none; }
 .rail-proj, .rail-thread, .rail-term-add, .rail-foot-btn { min-height: 32px; border-radius: var(--r-md); }
 .rail-proj { font-weight: var(--fw-medium); }
-.rail-proj[data-home] { color: var(--text); min-height: 36px; gap: 8px; }
+.rail-proj[data-home] { color: var(--text); min-height: 36px; }
 .rail-proj[data-home] > .rail-name { font-size: var(--fs-lg); font-weight: var(--fw-semibold); letter-spacing: -.025em; }
 .rail-section-heading { margin: 16px 0 4px; }
 .rail-section-heading .rail-head { font-weight: var(--fw-medium); }

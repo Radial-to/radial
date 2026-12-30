@@ -44,7 +44,12 @@ test('sidebar toggle stays in the header across Home, projects and fullscreen', 
       const more = (await recent.locator('.rail-more').boundingBox())!;
       const before = (await page.locator('#railCollapse').boundingBox())!;
       assert.ok(Math.abs((more.x + more.width / 2) - (before.x + before.width / 2)) < 1, 'sidebar toggle aligns with the hovered chat menu');
-      for (const selector of ['.rail-home-new-chat', '.rail-new-project', '.rail-new-chat']) {
+      const home = (await page.locator('#railHome').boundingBox())!;
+      const compose = (await page.locator('#railCompose').boundingBox())!;
+      assert.equal(home.y + home.height / 2, before.y + before.height / 2, 'Home shares the toggle row');
+      assert.equal(compose.y, before.y);
+      assert.ok(home.x + home.width <= compose.x && compose.x + compose.width <= before.x);
+      for (const selector of ['.rail-new-project', '.rail-new-chat']) {
         const action = (await page.locator(selector).boundingBox())!;
         assert.ok(Math.abs((action.x + action.width / 2) - (before.x + before.width / 2)) < 1, `${selector} aligns with the sidebar toggle`);
       }

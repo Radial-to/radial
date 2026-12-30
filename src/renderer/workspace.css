@@ -281,7 +281,7 @@ body[data-project-nav]:not(.pn-sidebar) #projectsRail,
 body[data-project-nav] :is(#railReopen, #nativeChatTitle) { display: none; }
 /* Opening the project list keeps the tab bar and its controls in place. */
 body[data-project-nav=tabs].pn-sidebar #projectsRail { top: var(--pn-top); }
-body[data-project-nav=tabs].pn-sidebar .rail-chrome { display: none; }
+body[data-project-nav=tabs].pn-sidebar #railCollapse { display: none; }
 #projectNav :is([data-nav=sidebar], [data-nav=home]) { width: 28px; padding: 0; flex: none; }
 #projectNav [data-nav=sidebar][aria-expanded=true] { color: var(--text); background: var(--bg-pressed); }
 .pn-projects { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-left: 6px; border-left: 1px solid var(--border-strong); margin-left: 2px; }
