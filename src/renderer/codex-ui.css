@@ -5,7 +5,7 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 #projectsRail { border-right-color: var(--border); }
 /* Room past the last row: a full list still scrolls a little further. */
 #railProjects { padding: 4px 8px 48px; overflow-x: hidden; }
-.rail-brand { display: flex; color: var(--text); flex: none; }
+.rail-brand { display: grid; place-items: center; width: 18px; height: 18px; color: var(--text); flex: none; }
 .rail-proj, .rail-thread, .rail-term-add, .rail-foot-btn { min-height: 32px; border-radius: var(--r-md); }
 .rail-proj { font-weight: var(--fw-medium); }
 .rail-proj[data-home] { color: var(--text); min-height: 36px; }
