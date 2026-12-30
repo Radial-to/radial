@@ -247,8 +247,13 @@ test('radial serve’s page work in a headless browser: fields as the window lis
     t.diagnostic(`recolored heading at 1440: ${row.changedPercent}% changed, bands ${JSON.stringify(row.bands)}`);
 
     // 7. Idle: with nothing to do, the pages close and then the browser stops; the next op starts it again.
-    await until('the browser stops when idle', 60000, () => browserChildren(corePid).length === 0);
-    assert.match(fs.readFileSync(path.join(data, 'logs', 'core.log'), 'utf8'), /\[page\] The browser stopped: nothing used it for a while\./);
+    // Chrome can exit before close() resolves and the host logs the reason.
+    // A previous idle stop doesn't count if a later operation restarted Chrome.
+    await until('the browser exits and logs an idle stop after its last start', 60000, () => {
+      const log = fs.readFileSync(path.join(data, 'logs', 'core.log'), 'utf8');
+      return log.lastIndexOf('[page] The browser stopped: nothing used it for a while.') > log.lastIndexOf('[page] The browser started (')
+        && browserChildren(corePid).length === 0;
+    });
     assert.equal((await json<'fields'>(['fields', site, '/scaffold.html'])).code, 0);
     const [browserPid] = browserChildren(corePid);
     assert.ok(browserPid, 'started again');
