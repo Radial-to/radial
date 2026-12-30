@@ -12,6 +12,25 @@ const { NativeChat } = require('../src/main/nativeChat') as typeof import('../sr
 /** The chats this test saves, one for each case. */
 type ChatId = 'idle' | 'onscreen' | 'awake' | 'recent' | 'working' | 'typing' | 'elsewhere';
 
+test('an idle snapshot cannot park a replacement terminal for the same chat', async t => {
+  const dir = tmpDir('radial-park-replaced-'); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const killed: string[] = [];
+  const terminal: FakeTerminal<'list' | 'kill'> = {
+    list: async () => [{ id: 'old', repoDir: dir, alive: true, lastDataAt: 1, lastInputAt: 0, meta: { nativeChatId: session.id, engine: 'claude' } }],
+    kill: id => killed.push(id), start: async () => null,
+  };
+  const chat = new NativeChat({ file: path.join(dir, 'chats.json'), terminal: terminal as NativeChatTerminal, context: () => '', emit: () => {} });
+  t.after(() => chat.close());
+  const session = chat.create(dir, false, 'claude');
+  session.nativeTerminal = true;
+  session.terminalId = 'old';
+  const sweep = chat.parkIdle({ idleMs: 1000, now: 10000, repoDir: dir });
+  session.terminalId = 'replacement';
+  assert.deepEqual(await sweep, []);
+  assert.deepEqual(killed, []);
+  assert.equal(session.terminalId, 'replacement');
+});
+
 test('parkIdle stops idle chat CLIs and keeps every exemption running', async t => {
   const dir = tmpDir('radial-park-'); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'chats.json');

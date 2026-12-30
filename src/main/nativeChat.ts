@@ -616,15 +616,29 @@ class NativeChat {
   }
   async restoreNativeTerminals(): Promise<void> {
     if (!this.terminal?.list) return;
-    const sessions = [...this.sessions.values()].filter(s => s.nativeTerminal && !s.archived && s.terminalId);
+    const sessions = [...this.sessions.values()].filter(s => s.nativeTerminal && !s.archived && s.terminalId)
+      .map(s => ({ s, terminalId: s.terminalId }));
     if (!sessions.length) return;
+    // While the daemon lists terminals a chat can close or acquire another CLI.
+    const pending = (s: ChatSession, terminalId: ChatSession['terminalId']) =>
+      !this.closing && !s.archived && this.sessions.get(s.id) === s && s.terminalId === terminalId && !this.live.has(s.id);
     let alive: PtyInfo[];
     try { alive = await this.terminal.list(); }
-    catch { for (const s of sessions) { s.nativeInputNotice = 'Could not reconnect to the native CLI. Open Terminal to retry.'; this.changed(s); } return; }
-    await Promise.all(sessions.map(async s => {
+    catch {
+      for (const { s, terminalId } of sessions) {
+        if (!pending(s, terminalId)) continue;
+        s.nativeInputNotice = 'Could not reconnect to the native CLI. Open Terminal to retry.'; this.changed(s);
+      }
+      return;
+    }
+    await Promise.all(sessions.map(async ({ s, terminalId }) => {
+      if (!pending(s, terminalId)) return;
       if (!alive.some(t => t.alive !== false && t.meta?.nativeChatId === s.id)) { s.terminalId = null; s.state = 'idle'; s.queuePaused = true; this.changed(s); return; }
       try { await this.connect(s); s.recovery = ''; }
-      catch (error) { s.error = (error as Error).message; s.state = 'error'; this.changed(s); }
+      catch (error) {
+        if (!pending(s, terminalId)) return;
+        s.error = (error as Error).message; s.state = 'error'; this.changed(s);
+      }
     }));
   }
   async restoreProject(repoDir: string, home = false): Promise<void> {
@@ -1411,13 +1425,14 @@ class NativeChat {
     if (!this.terminal?.list || !(idleMs >= 0)) return [];
     let ptys: PtyInfo[] = [];
     try { ptys = (await this.terminal.list(repoDir || undefined)) || []; } catch { return []; }
-    const byChat = new Map(ptys.filter(p => p.alive !== false && p.meta?.nativeChatId).map(p => [p.meta.nativeChatId, p]));
+    const byId = new Map(ptys.filter(p => p.alive !== false && p.meta?.nativeChatId).map(p => [p.id, p]));
     const onScreen = new Set(visible);
     const parked: string[] = [];
     for (const s of this.sessions.values()) {
       if (repoDir && s.repoDir !== repoDir) continue;
-      const pty = s.terminalId && byChat.get(s.id);
-      if (!pty || s.archived || s.keepAwake || onScreen.has(s.id)) continue;
+      // A replacement CLI for the same chat has its own activity clock.
+      const pty = s.terminalId && byId.get(s.terminalId);
+      if (!pty || pty.meta.nativeChatId !== s.id || s.archived || s.keepAwake || onScreen.has(s.id)) continue;
       if (['working', 'approval'].includes(s.state) || s.terminalHasInput || this.handoffs.has(s.id) || this.starting.has(s.id) || this.stopping.has(s.id)) continue;
       if (now - Math.max(pty.lastDataAt || 0, pty.lastInputAt || 0) < idleMs) continue;
       this.park(s);
