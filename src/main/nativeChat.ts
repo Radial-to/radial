@@ -578,7 +578,10 @@ class NativeChat {
   declare saveTimer?: NodeJS.Timeout | null;
   declare closing?: boolean;
   /** A finished turn's CLI, closed after a minute idle. */
-  declare idleTimers?: Map<string, NodeJS.Timeout>;
+  private readonly idleTimers = new Map<string, NodeJS.Timeout>();
+  // Reply and command chunks often alternate. Keep just their last positions
+  // per transcript. Hydrating history replaces the array and drops both hints.
+  private readonly streamPositions = new WeakMap<ChatMessage[], { reply?: number; command?: number }>();
   constructor({ file, context, emit, terminal, transport = options => options.engine && options.engine !== 'codex' ? (options.session && options.terminal ? new InteractiveTransport(options as InteractiveOptions) : providerTransport(options as ProviderOptions)) : new CodexTransport({ ...options, bin: process.env.RADIAL_USERDATA && process.env.RADIAL_CHAT_TEST_CLI || undefined }) }: NativeChatOptions) { // a provider engine (checked); a native terminal only with a session and a terminal, as connect passes them
     this.resources = new ChatResources(path.join(path.dirname(file), 'chat-attachments')); this.queueTimers = new Map();
     this.file = file; this.cliEnv = { RADIAL_CLI_SOCK: cliSocket(path.dirname(file)) }; this.context = context; this.emit = emit; this.terminal = terminal; this.transportFactory = transport; this.handoffs = new Map(); this.starting = new Map(); this.stopping = new Map();
@@ -762,8 +765,25 @@ class NativeChat {
     else Object.assign(s, selection);
     this.changed(s); return s;
   }
+  private cancelIdleClose(id: string): void {
+    clearTimeout(this.idleTimers.get(id));
+    this.idleTimers.delete(id);
+  }
+  private scheduleIdleClose(s: ChatSession): void {
+    // A duplicated completion must not leave an untracked timer behind.
+    this.cancelIdleClose(s.id);
+    const transport = this.live.get(s.id);
+    if (!transport || s.keepAwake || s.terminalId || s.archived || this.closing) return;
+    this.idleTimers.set(s.id, setTimeout(() => {
+      this.idleTimers.delete(s.id);
+      if (this.live.get(s.id) !== transport || s.keepAwake || s.terminalId ||
+          s.state === 'working' || s.state === 'approval' || this.starting.has(s.id) || this.handoffs.has(s.id)) return;
+      this.live.delete(s.id);
+      transport.close();
+    }, 60000));
+  }
   async connect(s: ChatSession, attachOnly = false): Promise<NativeChatTransport> {
-    clearTimeout(this.idleTimers?.get(s.id));
+    this.cancelIdleClose(s.id);
     if (this.live.has(s.id)) { const existing = this.live.get(s.id)!; await existing.connected; return existing; }
     const transport: NativeChatTransport = this.transportFactory({ engine: s.engine, session: s, terminal: this.terminal, runtimeRoot: path.join(path.dirname(this.file), 'native-cli-sessions'), env: this.cliEnv, contextText: this.context(s.repoDir, s.home), cwd: s.repoDir, shared: true,
       terminalParams: (method, params) => {
@@ -1056,6 +1076,16 @@ class NativeChat {
     if (!s.threadId) { this.live.get(s.id)?.close(); this.live.delete(s.id); }
     s.terminalId = null; s.viewMode = 'chat'; s.awaitingTerminalThread = false; this.changed(s);
   }
+  private streamMessage(messages: ChatMessage[], kind: 'reply' | 'command', id: string): ChatMessage | undefined {
+    let positions = this.streamPositions.get(messages);
+    const index = positions?.[kind];
+    if (index !== undefined && messages[index]?.id === id) return messages[index];
+    const found = messages.findIndex(message => message.id === id);
+    if (found < 0) return undefined;
+    if (!positions) this.streamPositions.set(messages, positions = {});
+    positions[kind] = found;
+    return messages[found];
+  }
   event(s: ChatSession, event: NativeChatEvent): void {
     const { method, params = {} } = event; // one bag of params for every method (NativeChatEventParams): the default keeps TypeScript from telling them apart by method
     if (params.threadId && s.threadId && params.threadId !== s.threadId) return;
@@ -1063,7 +1093,7 @@ class NativeChat {
     if (method === 'native/input' || method === 'native/settings') { this.changed(s); if (method === 'native/input') this.scheduleQueue(s); return; }
     if (method === 'thread/started' && s.awaitingTerminalThread) { s.threadId = params.thread!.id; /* thread/started carries its thread */ s.awaitingTerminalThread = false; this.changed(s); return; }
     if (method === 'item/agentMessage/delta') {
-      let message = s.messages.find(m => m.id === params.itemId);
+      let message = this.streamMessage(s.messages, 'reply', params.itemId!);
       if (!message) { message = { id: params.itemId!, role: 'assistant', text: '', turnId: params.turnId || s.turnId }; s.messages.push(message); } // a delta names its item
       message.text += params.delta; this.touch(s, message);
     } else if (method === 'item/started' || method === 'item/completed') {
@@ -1077,8 +1107,7 @@ class NativeChat {
       if (existing && message.role !== 'user') { Object.assign(existing, message); this.touch(s, existing); } else if (!existing) s.messages.push(message);
     } else if (method === 'turn/started') { s.turnId = params.turn!.id; s.state = 'working'; } // turn events carry their turn
     else if (method === 'turn/completed') { if (s.turnId && params.turn!.id && params.turn!.id !== s.turnId) return; s.error = params.turn!.error?.message || s.error || ''; s.state = params.turn!.status === 'failed' || s.error ? 'error' : 'idle'; if (params.turn!.status === 'interrupted' || s.state === 'error') s.queuePaused = true; s.approval = null; s.approvals = []; s.turnId = null; s.pendingUserId = null;
-      this.idleTimers ||= new Map();
-      if (!s.keepAwake && !s.terminalId) this.idleTimers.set(s.id, setTimeout(() => { this.live.get(s.id)?.close(); this.live.delete(s.id); this.idleTimers!.delete(s.id); }, 60000)); // made just above, never unset
+      this.scheduleIdleClose(s);
     }
     else if (method === 'turn/plan/updated') {
       const id = 'plan:' + (params.turnId || s.turnId || 'current');
@@ -1108,7 +1137,7 @@ class NativeChat {
       if (settings.modelProvider) s.resolvedProvider = settings.modelProvider;
     }
     else if (method === 'item/commandExecution/outputDelta') {
-      const message = s.messages.find(item => item.id === params.itemId);
+      const message = this.streamMessage(s.messages, 'command', params.itemId!);
       if (message) { message.detail = (message.detail || '') + params.delta; capDetail(message); this.touch(s, message); }
     }
     else if (method === 'transport/error') { s.state = 'error'; s.error = params.message; this.live.get(s.id)?.close(); this.live.delete(s.id); s.approval = null; s.approvals = []; }
@@ -1257,13 +1286,13 @@ class NativeChat {
     if (patch.archived === false && s.archived) { s.archived = false; s.viewMode = 'chat'; s.queuePaused = true; }
     if (typeof patch.title === 'string' && patch.title.trim()) { s.title = patch.title.trim().slice(0, 80); s.titleAuto = false; }
     if (typeof patch.pinned === 'boolean') s.recentPinnedAt = patch.pinned ? Date.now() : 0;
-    if (typeof patch.keepAwake === 'boolean') { s.keepAwake = patch.keepAwake; if (s.keepAwake) clearTimeout(this.idleTimers?.get(id)); else if (s.state === 'idle' && !s.terminalId) { this.live.get(id)?.close(); this.live.delete(id); } }
+    if (typeof patch.keepAwake === 'boolean') { s.keepAwake = patch.keepAwake; this.cancelIdleClose(id); if (!s.keepAwake && s.state === 'idle' && !s.terminalId) { this.live.get(id)?.close(); this.live.delete(id); } }
     this.changed(s); return s;
   }
   async archive(id: string): Promise<ChatSession> {
     try { await this.handoffs.get(id); } catch {}
     const s = this.get(id);
-    s.archived = true; s.queuePaused = true;
+    s.archived = true; s.queuePaused = true; this.cancelIdleClose(id);
     clearTimeout(this.queueTimers.get(id)); this.starting.delete(id);
     if (s.nativeTerminal || this.live.get(id)?.nativeTerminal) {
       // Closing a conversation is explicit termination, unlike changing views.
@@ -1290,7 +1319,7 @@ class NativeChat {
     const s = this.sessions.get(id);
     if (!s) return true;
     if (!unused(s) || this.handoffs.has(id) || this.starting.has(id) || this.stopping.has(id)) return false;
-    clearTimeout(this.queueTimers.get(id)); clearTimeout(this.idleTimers?.get(id));
+    clearTimeout(this.queueTimers.get(id)); this.cancelIdleClose(id);
     const transport = this.live.get(id);
     if (transport) { transport.pendingPrompt = null; transport.close(); this.live.delete(id); }
     // Unlinked first, so the pty's exit finds no chat to report it on.
@@ -1343,7 +1372,7 @@ class NativeChat {
     return parked;
   }
   park(s: ChatSession): void {
-    clearTimeout(this.idleTimers?.get(s.id));
+    this.cancelIdleClose(s.id);
     const terminalId = s.terminalId;
     // Clear the link first: the pty's exit then finds no session and is not
     // reported as a crash ("The native CLI exited…").
@@ -1374,6 +1403,6 @@ class NativeChat {
     }
     s.state = 'idle'; s.approval = null; s.approvals = []; s.turnId = null; this.changed(s); return s;
   }
-  close(): void { this.closing = true; const unsaved = new Set([...this.dirty, ...this.writes.keys(), ...this.live.keys(), ...[...this.sessions.values()].filter(s => s.terminalId).map(s => s.id)]); for (const timer of this.queueTimers.values()) clearTimeout(timer); for (const timer of this.idleTimers?.values() || []) clearTimeout(timer); for (const s of this.sessions.values()) if (s.terminalId && !s.nativeTerminal) this.terminal?.kill(s.terminalId); for (const t of this.live.values()) t.close(); this.live.clear(); clearTimeout(this.saveTimer as NodeJS.Timeout | undefined); this.saveTimer = null; for (const id of unsaved) this.writeSync(id); this.dirty.clear(); } // chats with a live CLI too: transports set some fields directly
+  close(): void { this.closing = true; const unsaved = new Set([...this.dirty, ...this.writes.keys(), ...this.live.keys(), ...[...this.sessions.values()].filter(s => s.terminalId).map(s => s.id)]); for (const timer of this.queueTimers.values()) clearTimeout(timer); for (const timer of this.idleTimers.values()) clearTimeout(timer); this.idleTimers.clear(); for (const s of this.sessions.values()) if (s.terminalId && !s.nativeTerminal) this.terminal?.kill(s.terminalId); for (const t of this.live.values()) t.close(); this.live.clear(); clearTimeout(this.saveTimer as NodeJS.Timeout | undefined); this.saveTimer = null; for (const id of unsaved) this.writeSync(id); this.dirty.clear(); } // chats with a live CLI too: transports set some fields directly
 }
 export { NativeChat, CodexTransport, itemMessage, readRollout, capDetail };
