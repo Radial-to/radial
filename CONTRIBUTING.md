@@ -9,7 +9,7 @@ If something breaks while you’re using Radial, we’d like to hear about it. A
 - **Bug fixes.** Search open issues and pull requests first. If you can reproduce the problem, a small fix with a regression test is welcome. You can put the reproduction steps directly in the PR.
 - **Platform problems.** Windows and Linux are in beta. Tell us which build you used and what happened on your machine. A small example that works on one platform and fails on another helps a lot.
 - **Docs and tests.** Corrections to setup instructions and tests that reproduce a real problem are welcome.
-- **Features and design changes.** [Open an issue](https://github.com/Radial-to/radial/issues/new/choose) first. Describe what you were trying to do, where you got stuck, and how you handle it today. Wait for a maintainer to agree on the scope before building it. If a maintainer already requested the work, link that conversation.
+- **Features and design changes.** We welcome ideas. [Start with an issue](https://github.com/Radial-to/radial/issues/new?template=idea.yml) so we can discuss the feature together. Describe what you were trying to do, where you got stuck, and how you handle it today. Wait for a maintainer to agree on the scope before building it. If a maintainer already requested the work, link that conversation.
 
 Please check with us before starting a large refactor or adding a dependency. We may close work that duplicates an existing fix or changes the product direction without prior discussion.
 

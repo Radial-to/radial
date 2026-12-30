@@ -118,9 +118,9 @@ The `radial-cli` package from npm sends anonymous usage events: which commands a
 
 Turn them off with `radial telemetry off`, or set `DO_NOT_TRACK=1`. They're also off whenever `CI` is set. `radial telemetry status` shows whether they're on, and where the local log of every event sent is. The list of events is at [radial.to/docs/usage-data](https://radial.to/docs/usage-data). Copies built from source send nothing.
 
-## Issues
+## Contributing
 
-Found a bug? [Open an issue](https://github.com/Radial-to/radial/issues/new/choose) or send a focused pull request. For features and design changes, discuss the idea with a maintainer first. The [contribution guide](CONTRIBUTING.md) covers local setup, testing, and what to include in a PR.
+Found a bug? [Open an issue](https://github.com/Radial-to/radial/issues/new/choose) or send a focused pull request. Have a feature or design idea? [Start a discussion in an issue](https://github.com/Radial-to/radial/issues/new?template=idea.yml) before building it. The [contribution guide](CONTRIBUTING.md) covers local setup, testing, and what to include in a PR.
 
 Please don't report security problems in public issues. See [SECURITY.md](SECURITY.md).
 
