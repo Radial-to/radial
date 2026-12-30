@@ -72,7 +72,8 @@ const projectNavigation = (() => {
     showingSidebar = !collapse;
     render();
     const nav = $('projectNav')!;
-    const toggle = nav.querySelector<HTMLElement>('[data-nav=sidebar]');
+    const toggle = settingsOpen ? $(collapse ? 'settingsClose' : 'railCollapse')
+      : nav.querySelector<HTMLElement>('[data-nav=sidebar]');
     (toggle || (collapse ? nav.querySelector('button') : $('railCollapse')))?.focus({ preventScroll: true });
     applyDockLayout();
     return true;

@@ -1252,12 +1252,14 @@ body.rail-collapsed.is-fullscreen .right-dock .side-tabs { padding-left: 4px; }
 }
 /* Keep Home and both actions on the same line, outside the scrolling list. */
 .rail-chrome { display: flex; align-items: center; flex: none; height: 44px; padding: 0 12px 0 8px; }
-#railHome { border: 0; padding: 0 6px 0 8px; gap: 6px; font-family: inherit; }
+#railHome { min-width: 0; border: 0; padding: 0 6px 0 8px; gap: 6px; font-family: inherit; }
 #railCompose { margin-left: auto; }
-/* The window controls share this line on macOS unless tabs sit above it. */
-body:not(.is-fullscreen, [data-project-nav=tabs]):has(#projectNav.mac) .rail-chrome { padding-left: 78px; }
-body:not(.is-fullscreen, [data-project-nav=tabs]):has(#projectNav.mac) #railHome { padding: 0 5px; }
-body:not(.is-fullscreen, [data-project-nav=tabs]):has(#projectNav.mac) #railHome .rail-name { display: none; }
+/* Settings hides the tab bar, so the rail shares the Mac title bar again. */
+body:not(.is-fullscreen, [data-project-nav=tabs]:not(.settings-open)):has(#projectNav.mac) {
+  .rail-chrome { padding-left: 78px; }
+  #railHome { padding: 0 5px; }
+  #railHome .rail-name { display: none; }
+}
 html.sidebar-transparent body:not(.is-fullscreen) #projectsRail { background: color-mix(in srgb, var(--bg-rail) 72%, transparent); }
 /* Fullscreen windows can't be dragged, so drag regions serve nothing there —
    and they EAT clicks: Electron hit-tests them by rect (z-order ignored), and
@@ -1637,7 +1639,7 @@ body:not(.rail-collapsed) #railReopen, body.focus-mode #railReopen { display: no
 @media (max-width: 1100px) {
   :root { --rail-w: 156px; }
   /* Leave room for three 28px controls after the traffic lights. */
-  :root:has(body:not(.is-fullscreen, [data-project-nav=tabs]) #projectNav.mac) { --rail-w: 180px; }
+  :root:has(body:not(.is-fullscreen, [data-project-nav=tabs]:not(.settings-open)) #projectNav.mac) { --rail-w: 180px; }
 }
 .right-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 6px; border-bottom: 1px solid var(--border); }
 .right-tab { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 0; color: var(--muted);

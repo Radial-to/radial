@@ -82,6 +82,17 @@ test('first-run and Settings share project navigation without losing chats', { t
     await page.keyboard.press('Enter');
     assert.equal(await sidebar.getAttribute('aria-expanded'), 'false');
     assert.equal(await page.locator('#projectsRail').isVisible(), false);
+    await sidebar.click();
+    await page.locator('#settingsBtn').click();
+    await page.locator('#settingsView').waitFor();
+    assert.equal((await page.locator('#projectsRail').boundingBox())!.y, 0, 'Settings leaves no gap above Home');
+    assert.ok((await page.locator('#railHome').boundingBox())!.x >= 76, 'Settings clears the Mac controls');
+    await page.locator('#railCollapse').click();
+    assert.equal(await page.locator('#projectsRail').isVisible(), false);
+    assert.ok(await page.locator('#settingsClose').evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Enter');
+    await nav.waitFor();
+    assert.equal(await sidebar.getAttribute('aria-expanded'), 'false');
     assert.equal(await page.evaluate(() => localStorage.getItem('radial.projectNavigation')), null);
     assert.equal(await input.inputValue(), 'Keep this draft');
     await home.click();
