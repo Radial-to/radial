@@ -1535,7 +1535,15 @@
     });
     setMode('chat'); refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 400);
   }
-  function stage(text: string): boolean {
+  // A session launched in Chat need not have an xterm. Resolve its CLI
+  // handle without building sidebar rows for the entire chat history.
+  function agentChat(id: string): NativeChatRecord | undefined {
+    if (id.startsWith('native:')) return cache.get(id.slice(7));
+    for (const session of cache.values()) if (session.terminalId === id) return session;
+    return undefined;
+  }
+  function stage(text: string, expectedId?: string): boolean {
+    if (expectedId && (current?.id !== expectedId || mode !== 'chat')) return false;
     if (sending || loading || switching) return false;
     const input = $('nativeChatInput');
     input.value = [input.value, text].filter(Boolean).join('\n\n');
@@ -1543,5 +1551,5 @@
     input.dispatchEvent(new Event('input')); input.focus();
     return true;
   }
-  window.RadialNativeChat = { configure, quickEdit, refresh: () => composer && refresh(), send, history: () => enabled ? [...cache.values()].map(session => ({ session, term: termFor(session) })) : [], sendError: () => uiError || current?.error || (current?.state === 'approval' ? 'This chat is waiting for your approval. Respond to the pending request before sending another message.' : current?.state === 'working' ? 'This chat is still working. Wait for it to finish or stop it before sending another message.' : 'Could not send. Your message is still here to retry.'), terms, wireRow, createFor, select, firstChat, discard, persistPreview, selected: id => current?.id === id && (mode === 'chat' || terminalChatId === id), visibleId: () => enabled ? (mode === 'terminal' ? terminalChatId : current?.id) || null : null, enabled: () => enabled, active: () => enabled && mode === 'chat', terminal: (id, pickedIn) => { if (enabled) { if (pickedIn) pick(keyOf(pickedIn), id || null, false); terminalChatId = id || null; setMode('terminal'); } }, stage };
+  window.RadialNativeChat = { configure, agentChat, quickEdit, refresh: () => composer && refresh(), send, history: () => enabled ? [...cache.values()].map(session => ({ session, term: termFor(session) })) : [], sendError: () => uiError || current?.error || (current?.state === 'approval' ? 'This chat is waiting for your approval. Respond to the pending request before sending another message.' : current?.state === 'working' ? 'This chat is still working. Wait for it to finish or stop it before sending another message.' : 'Could not send. Your message is still here to retry.'), terms, wireRow, createFor, select, firstChat, discard, persistPreview, selected: id => current?.id === id && (mode === 'chat' || terminalChatId === id), visibleId: () => enabled ? (mode === 'terminal' ? terminalChatId : current?.id) || null : null, enabled: () => enabled, active: () => enabled && mode === 'chat', terminal: (id, pickedIn) => { if (enabled) { if (pickedIn) pick(keyOf(pickedIn), id || null, false); terminalChatId = id || null; setMode('terminal'); } }, stage };
 })();

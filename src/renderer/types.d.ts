@@ -1180,7 +1180,8 @@ interface RadialNativeChatApi {
    * none when the window only puts back what the project showed.
    */
   terminal(id?: string | null, pickedIn?: AnyTab | null): void;
-  stage(text: string): boolean;
+  agentChat(id: string): NativeChatRecord | undefined;
+  stage(text: string, expectedId?: string): boolean;
 }
 
 /** One running process on Home's activity list (workspaceHome render). */

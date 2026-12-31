@@ -1127,12 +1127,13 @@ export interface CliReplies {
   close: { ok: true };
   visibleAgents: { ok: true; chatIds: string[]; termIds: string[] };
   /**
+   * Chat reports queued when a busy turn has accepted the follow-up for later.
    * The core's own send, with no window (radial serve), can also say: waiting,
    * the CLI is asking a question of its own, so the text goes in once that is
    * answered; resumedFrom, the session was asleep, and id is the one that woke
    * with its conversation.
    */
-  agentSend: { ok: true; id: string; submitted: boolean; landed: boolean; sentAt: number; waiting?: boolean; resumedFrom?: string };
+  agentSend: { ok: true; id: string; submitted: boolean; landed: boolean; sentAt: number; waiting?: boolean; queued?: boolean; resumedFrom?: string };
   home: { ok: true; id: string; engine: ChatEngine | 'shell'; started: boolean };
   /**
    * waiting: the session's CLI asked a question of its own first (signing in,
@@ -1609,7 +1610,7 @@ export interface RadialApi {
   nativeChatUndoEdit(id: string, toolId: string, file: string): Promise<{ ok: true }>;
   nativeChatGet(id: string): Promise<ChatSession>;
   nativeChatCreate(dir: string, home?: boolean, engine?: ChatEngine): Promise<ChatSession>;
-  nativeChatSend(id: string, text: string, displayText?: string, attachments?: { path: string }[], delivery?: 'composer' | 'queueIfBusy', visuals?: ChatVisualMark[]): Promise<ChatSession>;
+  nativeChatSend(id: string, text: string, displayText?: string, attachments?: { path: string }[], delivery?: 'composer' | 'queueIfBusy', visuals?: ChatVisualMark[]): Promise<ChatSession & { queued?: true }>;
   nativeChatUpdate(id: string, patch: ChatUpdate): Promise<ChatSession>;
   /** Fire-and-forget: the preview is saved as it scrolls, and nothing waits on it. */
   nativeChatSavePreview(id: string, preview: PreviewView, previewSelectedAt: number): void;

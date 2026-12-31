@@ -868,7 +868,7 @@ class NativeChat {
       throw error;
     }
   }
-  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession> {
+  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession & { queued?: true }> {
     await this.restoring;
     const s = this.get(id);
     if (s.archived) throw new Error('Reopen this conversation before sending.');
@@ -878,7 +878,10 @@ class NativeChat {
     // A renderer snapshot can miss a new turn or jump ahead of a scheduled follow-up.
     const busy = this.starting.has(id) || s.state === 'working' || s.state === 'approval';
     if ((delivery === 'composer' || delivery === 'queueIfBusy') && !this.stopping.has(id) && (busy || (s.queue?.length && !s.queuePaused && s.state === 'idle'))) {
-      return this.enqueue(id, text, displayText, attachments, visuals);
+      const session = this.enqueue(id, text, displayText, attachments, visuals);
+      // A receipt for this send only. A queue may already exist when a
+      // different message starts immediately (for instance after Stop).
+      return delivery === 'queueIfBusy' ? { ...session, queued: true } : session;
     }
     if (this.stopping.has(id) || busy) throw new Error('Wait for this turn or stop it before sending another message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');

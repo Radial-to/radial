@@ -167,7 +167,9 @@ test('quick edits queue during startup and keep their place between turns', asyn
   try {
     const s = f.chat.create(f.dir);
     const quick = (text: string) => f.chat.send(s.id, 'Selected #hero\n' + text, text, [], 'queueIfBusy');
-    await Promise.all([quick('First'), quick('Second')]);
+    const [direct, queued] = await Promise.all([quick('First'), quick('Second')]);
+    assert.equal(queued.queued, true);
+    assert.equal(direct.queued, undefined, 'a queued receipt belongs only to that request');
     assert.deepEqual(s.messages.map(m => m.text), ['First']);
     assert.deepEqual(s.queue?.map(m => m.displayText), ['Second']);
     await assert.rejects(f.chat.send(s.id, 'Direct send'), /Wait for this turn/);
@@ -178,7 +180,7 @@ test('quick edits queue during startup and keep their place between turns', asyn
     assert.deepEqual(s.messages.map(m => m.sourceText), ['Selected #hero\nFirst', 'Selected #hero\nSecond']);
     f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'failed' } } });
     assert.equal(s.queuePaused, true, 'failure without an error message pauses the queue');
-    await quick('New request');
+    assert.equal((await quick('New request')).queued, undefined, 'a paused queue does not make an immediate send queued');
     await quick('Fourth');
     assert.equal(s.queuePaused, true, 'adding to a paused queue does not release earlier work');
     assert.deepEqual(s.queue?.map(m => m.displayText), ['Third', 'Fourth']);

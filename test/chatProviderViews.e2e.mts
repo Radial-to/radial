@@ -95,6 +95,33 @@ for (const { trust, savedChat, cancel } of [
     assert.deepEqual(fs.readdirSync(path.join(profile, 'native-fixture')).filter(name => name.endsWith('.state.json')),
       [chat.threadId + '.state.json'], 'the task starts exactly one CLI even when it asks for trust');
     assert.equal(await page.locator('#nativeChatTerminalNotice').isVisible(), false);
+    if (savedChat && !trust) {
+      const followUp = async (text: string, ...flags: string[]) => {
+        const { stdout } = await promisify(execFile)('/bin/sh', [
+          path.resolve('bin/radial'), 'agent', 'send', start.id, text, ...flags, '--json',
+        ], { env, timeout: 15000 });
+        return JSON.parse(stdout);
+      };
+      const draft = page.locator('#nativeChatInput');
+      await draft.fill('My own draft');
+      assert.equal((await followUp('Check the footer', '--no-submit')).landed, true);
+      const staged = 'My own draft\n\nCheck the footer';
+      assert.equal(await draft.inputValue(), staged);
+      const queued = await followUp('Check the logo');
+      assert.equal(queued.queued, true);
+      assert.equal(queued.landed, false);
+      const finish = () => fs.appendFileSync(path.join(profile, 'native-fixture', chat.threadId + '.commands.jsonl'), '{"type":"finish"}\n');
+      finish();
+      await page.locator('.native-chat-message.assistant').filter({ hasText: 'Response in progress 2' }).waitFor();
+      finish();
+      await page.locator('#nativeChatStop').waitFor({ state: 'hidden' });
+      assert.equal((await followUp('Check the nav')).landed, true);
+      await page.locator('.native-chat-message.assistant').filter({ hasText: 'Response in progress 3' }).waitFor();
+      const after: FixtureState = JSON.parse(fs.readFileSync(path.join(profile, 'native-fixture', chat.threadId + '.state.json'), 'utf8'));
+      assert.deepEqual(after.prompts, ['Fix the hero', 'Check the logo', 'Check the nav']);
+      assert.equal(await draft.inputValue(), staged);
+      assert.equal(await chatButton.getAttribute('aria-pressed'), 'true');
+    }
   } finally {
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -18882,6 +18882,16 @@ async function taskDelivery(chat: ChatSession): Promise<ChatSession> {
     unsubscribe();
   }
 }
+async function chatDelivery(initial: ChatSession) {
+  const pendingId = initial.nativePendingPrompt?.id;
+  const chat = await taskDelivery(initial);
+  // Stop also clears the pending prompt. Check the user row for this
+  // request, since an earlier turn may already have an acknowledgement.
+  const canceled = chat.state === 'idle' && chat.queuePaused && !chat.messages.some(m => m.id === initial.pendingUserId && m.cliId);
+  const pending = !!pendingId && chat.nativePendingPrompt?.id === pendingId;
+  const waiting = pending && (!!chat.nativeQuestion || (!!chat.terminalId && !!await window.radial.termAsking(chat.terminalId).catch(() => false)));
+  return { chat, landed: !pending && !canceled && chat.state !== 'error', waiting };
+}
 // The agent op's own chat, for a task the project's first chat can't take: a
 // new chat, made and shown as New chat makes one, titled from the task (or its
 // label) like other chats, with the task as its first message. Submitted, the
@@ -18903,17 +18913,8 @@ async function startTaskChat(tab: Tab, eng: ChatEngine, task: string, label: str
     await whenTermReady(term);
     if (submit) { waiting = await termAsking(term); landed = !waiting; }
     else ({ landed, waiting } = await typeTask(term, task, false));
-  } else if (!submit) landed = window.RadialNativeChat.stage(task);
-  else if (chat.nativeTerminal) {
-    const pendingId = chat.nativePendingPrompt?.id;
-    chat = await taskDelivery(chat);
-    // Stop also clears the pending prompt. A paused, idle chat with only
-    // the local request row never received an acknowledgement from the CLI.
-    const canceled = chat.state === 'idle' && chat.queuePaused && !chat.messages.find(m => m.role === 'user')?.cliId;
-    const pending = !!pendingId && chat.nativePendingPrompt?.id === pendingId;
-    landed = !pending && !canceled && chat.state !== 'error';
-    if (pending && chat.terminalId) waiting = !!chat.nativeQuestion || !!await window.radial.termAsking(chat.terminalId).catch(() => false);
-  }
+  } else if (!submit) landed = window.RadialNativeChat.stage(task, chat.id);
+  else if (chat.nativeTerminal) ({ chat, landed, waiting } = await chatDelivery(chat));
   return { id: chat.terminalId || 'native:' + chat.id, chat, landed, waiting };
 }
 window.radial.onCliRequest(async ({ reqId, op, payload }) => {
@@ -18971,6 +18972,29 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       // A CLI asking a question of its own gets nothing typed now: its Enter would answer
       // the question. The text goes in once the question is answered (typeTask), and the
       // reply says it waits, as the core's send does.
+      const panel = window.RadialNativeChat;
+      const target = panel.enabled() && panel.agentChat(p.id!);
+      if (target && target.viewMode !== 'terminal') {
+        if (target.archived || (target.parkedAt && !target.terminalId) ||
+            !agentTabs().some(tab => tab.repoDir === target.repoDir && !!tab.home === target.home)) {
+          return reply({ ok: false, code: 'not-found', error: 'That conversation is no longer open.' });
+        }
+        if (panel.visibleId() !== target.id) await panel.select(target.id);
+        const chat = panel.agentChat(p.id!);
+        if (!panel.active() || panel.visibleId() !== target.id || chat?.id !== target.id ||
+            chat.viewMode === 'terminal' || chat.archived || (chat.parkedAt && !chat.terminalId)) {
+          return reply({ ok: false, code: 'error', error: 'The chat changed before the follow-up could be sent.' });
+        }
+        const submitted = p.submit !== false;
+        const receipt = { id: p.id!, submitted, sentAt: Date.now() };
+        if (!submitted) return reply({ ok: true, ...receipt, landed: panel.stage(p.text!, chat.id) });
+        // Send only the caller's text. The person's draft and files stay put.
+        const sent = await window.radial.nativeChatSend(chat.id, p.text!, p.text!, [], 'queueIfBusy');
+        if (sent.queued) return reply({ ok: true, ...receipt, queued: true, landed: false, ...(sent.nativeQuestion ? { waiting: true } : {}) });
+        const result = await chatDelivery(sent);
+        if (result.chat.state === 'error') return reply({ ok: false, code: 'error', error: result.chat.error || 'Could not send the follow-up.' });
+        return reply({ ok: true, ...receipt, landed: result.landed, ...(result.waiting ? { waiting: true } : {}) });
+      }
       const term = findTermById(p.id!);
       if (!term) return reply({ ok: false, code: 'not-found', error: `No session ${p.id} in the window.` });
       if (term._exited || term._slept) return reply({ ok: false, code: 'error', error: `${p.id} has ended.` });
