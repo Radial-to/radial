@@ -848,15 +848,21 @@ class NativeChat {
         transport.inherited = await codexConfigPermissions(transport, s.repoDir);
         requireCurrent();
       }
-      if (attachOnly && !s.threadId && s.engine === 'codex') return;
-      // Recover an empty Cursor session whose earlier handoff failed before
-      // the terminal could create its database. Keep its original native ID.
-      if (!transport.nativeTerminal && attachOnly && s.engine === 'cursor' && s.threadId && !s.providerPersisted && !s.messages.length) { transport.threadId = s.threadId; return; }
+      // An empty Codex terminal starts its own thread. Cursor may still
+      // have its original ID but no database to resume after a handoff.
+      const emptyCodex = s.engine === 'codex' && !s.threadId;
+      const emptyCursor = s.engine === 'cursor' && !transport.nativeTerminal && s.threadId && !s.providerPersisted && !s.messages.length;
+      if (attachOnly && (emptyCodex || emptyCursor)) {
+        if (emptyCursor) transport.threadId = s.threadId;
+        if (s.parkedAt !== undefined) { delete s.parkedAt; this.changed(s); }
+        return;
+      }
       const policy = s.engine === 'codex' && this.codexPermissions(s, transport);
       const options: ThreadOptions = { cwd: s.repoDir, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox } : {}), approvalsReviewer: 'user', developerInstructions: this.context(s.repoDir, s.home) };
       if (s.model) options.model = s.model;
       const result = await transport.request(s.threadId ? 'thread/resume' : 'thread/start', s.threadId ? { ...options, threadId: s.threadId } : options);
       requireCurrent();
+      delete s.parkedAt;
       s.threadId = result.thread.id as string | null; /* a native terminal's is the session's own (string or null) once initialized; the others' a string */ if (result.model) s.resolvedModel = result.model; if (result.modelName) s.modelName = result.modelName; s.resolvedEffort = result.reasoningEffort; s.resolvedProvider = result.modelProvider || s.resolvedProvider; if (transport.nativeTerminal && transport.items!.size) await this.hydrate(s, transport); /* a native terminal keeps items */ this.changed(s);
     })();
     try { await transport.connected; return transport; }
@@ -868,7 +874,22 @@ class NativeChat {
       throw error;
     }
   }
-  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession> {
+  private messageFiles(s: ChatSession, attachments: NativeChatAttachmentRef[]): ChatFile[] {
+    if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
+    return attachments.map(item => {
+      try {
+        const file = this.resources.describe(s, item.path);
+        if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.');
+        return file;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new Error(`Can’t find “${path.basename(item.path)}”. Restore the file or remove it from the message.`);
+        }
+        throw error;
+      }
+    });
+  }
+  async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession & { queued?: true }> {
     await this.restoring;
     const s = this.get(id);
     if (s.archived) throw new Error('Reopen this conversation before sending.');
@@ -878,12 +899,14 @@ class NativeChat {
     // A renderer snapshot can miss a new turn or jump ahead of a scheduled follow-up.
     const busy = this.starting.has(id) || s.state === 'working' || s.state === 'approval';
     if ((delivery === 'composer' || delivery === 'queueIfBusy') && !this.stopping.has(id) && (busy || (s.queue?.length && !s.queuePaused && s.state === 'idle'))) {
-      return this.enqueue(id, text, displayText, attachments, visuals);
+      const session = this.enqueue(id, text, displayText, attachments, visuals);
+      // A receipt for this send only. A queue may already exist when a
+      // different message starts immediately (for instance after Stop).
+      return delivery === 'queueIfBusy' ? { ...session, queued: true } : session;
     }
     if (this.stopping.has(id) || busy) throw new Error('Wait for this turn or stop it before sending another message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
-    if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
-    const files = attachments.map(item => { const file = this.resources.describe(s, item.path); if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.'); return file; });
+    const files = this.messageFiles(s, attachments);
     const prompt = text + (files.length ? '\n\nAttached files (read these local files for context):\n' + files.map(item => JSON.stringify(item.path)).join('\n') : '');
     const input: NativeChatInput[] = [{ type: 'text', text: prompt, text_elements: [] }, ...files.filter(item => item.mime.startsWith('image/')).map((item): NativeChatInput => ({ type: 'localImage', path: item.path }))];
     s.recovery = ''; s.unsupportedRequest = null;
@@ -927,8 +950,7 @@ class NativeChat {
     const s = this.get(id);
     if (s.archived || s.viewMode === 'terminal' || this.handoffs.has(id)) throw new Error('Switch to Chat before queuing a message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
-    if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
-    const files = attachments.map(item => { const file = this.resources.describe(s, item.path); if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.'); return file; });
+    const files = this.messageFiles(s, attachments);
     if ((s.queue || []).length >= 5) throw new Error('You can queue up to 5 messages.');
     s.queue ||= [];
     // Adding a follow-up must never release earlier work paused by Stop or recovery.
@@ -940,6 +962,7 @@ class NativeChat {
   removeQueued(id: string, messageId: string): ChatSession {
     const s = this.get(id);
     if (!s.queue?.some(item => item.id === messageId)) throw new Error('That message has already left the queue.');
+    if (s.queueError?.id === messageId) delete s.queueError;
     s.queue = s.queue.filter(item => item.id !== messageId); this.changed(s); return s;
   }
   reorderQueue(id: string, messageIds: string[]): ChatSession {
@@ -958,6 +981,7 @@ class NativeChat {
     // leave an idle chat with an error. An explicit Resume retries validation.
     if (s.state === 'error') s.state = 'idle';
     if (s.state === 'idle') s.error = '';
+    delete s.queueError;
     s.queuePaused = false;
     this.changed(s);
     this.scheduleQueue(s);
@@ -971,7 +995,14 @@ class NativeChat {
       if (this.closing || s.queuePaused || !s.queue?.length || s.state !== 'idle' || s.error || s.archived || (s.nativeTerminal && s.terminalHasInput) || this.handoffs.has(s.id) || this.starting.has(s.id) || this.stopping.has(s.id)) return;
       const next = s.queue.shift()!; this.changed(s); // the queue isn't empty: checked above
       try { await this.send(s.id, next.text, next.displayText, next.attachments, 'fromQueue', next.visuals); if ((s.state as ChatState) === 'error') { /* send changed it: TypeScript still has it 'idle' from the check above */ s.queuePaused = true; this.changed(s); } }
-      catch (error) { s.queue.unshift(next); s.queuePaused = true; s.error = (error as Error).message; this.changed(s); }
+      catch (error) {
+        // Nothing was submitted. Retrying the previous turn would replay
+        // unrelated work. Keep the error with the unsent queue entry.
+        s.queue.unshift(next);
+        s.queuePaused = true;
+        s.queueError = { id: next.id, message: (error as Error).message };
+        this.changed(s);
+      }
     }, 100));
   }
   async hydrate(s: ChatSession, transport: Pick<NativeChatTransport, 'request' | 'nativeTerminal'>): Promise<void> {
@@ -1485,7 +1516,17 @@ class NativeChat {
     this.live.get(s.id)?.close(); this.live.delete(s.id);
     this.changed(s);
   }
-  stop(id: string): Promise<ChatSession> {
+  stop(id: string, pendingId?: string): Promise<ChatSession> {
+    // Cancel pending send must never turn into an interrupt. Validate against
+    // the live delivery, then clear it synchronously in stopTurn before a paste.
+    if (pendingId !== undefined) {
+      const pending = this.get(id).nativePendingPrompt;
+      const live = this.live.get(id);
+      if (!pending || pending.id !== pendingId || pending.delivering || !live?.nativeTerminal ||
+          live.pendingPrompt !== pending || this.stopping.has(id)) {
+        return Promise.reject(new Error('This message is no longer waiting to send. Check the chat before continuing.'));
+      }
+    }
     if (this.stopping.has(id)) return this.stopping.get(id)!;
     const job = this.stopTurn(id);
     this.stopping.set(id, job);

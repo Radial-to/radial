@@ -34,6 +34,7 @@ test('switching projects swaps the agent pane at once instead of leaving the pre
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(20000);
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
+    await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'terminal'));
     const attached = (dir: string) => page.waitForFunction(dir => { const tab = tabByRepo(dir); return tab && agentTab() === tab && tab.term?.el?.classList.contains('active') && tab.term.xterm && $('termOpening').hidden; }, dir);
     for (const dir of projects.slice(0, 2)) { await page.evaluate(dir => openProjectPath(dir), dir); await attached(dir); }
     // Second → First: First's terminal is already mounted, so it shows synchronously.

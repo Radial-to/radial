@@ -43,7 +43,9 @@
       finally { loading--; refresh(); changed(); }
     }
     let activeIndex = 0, pendingMention = false;
+    let mentionEnd: number | undefined;
     function closePicker() {
+      mentionEnd = undefined;
       pendingMention = false;
       clearTimeout(timer);
       request++;
@@ -84,7 +86,7 @@
         button.onclick = () => { closePicker(); input.focus(); select(item); };
         picker.append(button);
       }
-      if (!items.length) heading.textContent = 'No matching project files';
+      if (!items.length) heading.textContent = 'No matching project files. Press Esc to dismiss.';
       form.append(picker);
       highlight(0);
     }
@@ -101,6 +103,7 @@
             refresh(); changed();
           } catch (error) { changed((error as Error).message); }
         }, 'Project files');
+        mentionEnd = mention?.end;
       } catch (error) { if (seq === request) changed((error as Error).message); }
       finally { if (seq === request) pendingMention = false; }
     }
@@ -121,6 +124,7 @@
       const end = input.selectionStart;
       const mention = input.value.slice(0, end).match(/(?:^|\s)@([^\n@]*)$/);
       if (mention) {
+        mentionEnd = end;
         pendingMention = true;
         const query = mention[1];
         timer = setTimeout(() => showFiles({ start: end - query.length - 1, end, query }), 120);
@@ -129,6 +133,11 @@
         const matches = commands().filter(item => item.name.toLowerCase().includes(query));
         if (matches.length) showChoices(matches, item => { input.value = ''; changed(); item.action(); }, 'Chat commands');
       }
+    });
+    // Once the caret leaves the query, Enter must not attach a stale
+    // result or delete the text at the old position.
+    input.addEventListener('selectionchange', () => {
+      if (mentionEnd !== undefined && (input.selectionStart !== mentionEnd || input.selectionEnd !== mentionEnd)) closePicker();
     });
     input.addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -142,7 +151,8 @@
       if (event.key === 'Escape') closePicker();
       else if (choice && event.key === 'ArrowDown') highlight(activeIndex + 1);
       else if (choice && event.key === 'ArrowUp') highlight(activeIndex - 1);
-      else if (choice && (event.key === 'Enter' || event.key === 'Tab')) choice.click();
+      // Consume Enter even with no matches. Escape dismisses the picker.
+      else if (event.key === 'Enter' || (choice && event.key === 'Tab')) choice?.click();
       else return;
       event.preventDefault(); event.stopImmediatePropagation();
     }, true);

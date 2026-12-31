@@ -100,10 +100,13 @@ test('chat composer supports attachments, file context, queueing and choices out
   try {
     const page = await app.firstWindow(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
-    await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat')); // This covers the Chat view; projects open in Terminal by default.
     await page.evaluate(dir => openProjectPath(dir), repo);
     await page.locator('#nativeChatPanel').waitFor({ state: 'visible' });
     const input = page.locator('#nativeChatInput');
+    // Use the Codex fixture regardless of installed providers.
+    await page.locator('#nativeChatModel').click();
+    await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: 'Test Codex', exact: true }).click();
     const picker = page.locator('#nativeChatContextPicker');
     await page.getByRole('button', { name: 'Add files and context' }).click();
     await page.getByRole('menuitem', { name: 'Reference project file' }).click();
@@ -129,7 +132,15 @@ test('chat composer supports attachments, file context, queueing and choices out
     }), false);
     assert.equal(await picker.getByRole('option').count(), 0);
     await picker.getByText('No matching project files').waitFor();
+    await input.press('Enter');
+    assert.ok(await picker.isVisible(), 'Enter on an empty file picker must not submit the unfinished reference');
+    assert.equal(await input.inputValue(), '@indexmissing');
     await input.press('Escape');
+    await input.fill('Check @index');
+    await picker.getByRole('option').waitFor();
+    await input.press('ArrowLeft');
+    await picker.waitFor({ state: 'hidden', timeout: 2000 });
+    assert.equal(await input.inputValue(), 'Check @index');
     await input.fill('Check  on mobile');
     await input.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(6, 6));
     await page.keyboard.insertText('@index');
@@ -167,12 +178,25 @@ test('chat composer supports attachments, file context, queueing and choices out
     await page.locator('.chat-context-chip').getByRole('button', { name: /^Remove / }).first().click(); await page.locator('.chat-context-chip').getByRole('button', { name: /^Remove / }).first().click();
     await page.locator('#nativeChatInput').fill('Show working indicator'); await page.locator('#nativeChatSend').click();
     await page.locator('#nativeChatWorking').waitFor({ state: 'visible' });
+    const missing = path.join(repo, 'brief.txt');
+    fs.writeFileSync(missing, 'Temporary brief');
+    await input.fill('@brief');
+    await picker.getByRole('option', { name: 'brief.txt' }).click();
+    await input.fill('Review the brief');
+    await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+    await page.locator('[data-queue-id]').waitFor();
+    fs.unlinkSync(missing);
     await page.locator('#nativeChatInput').fill('Rich response demo queued'); await page.getByRole('button', { name: 'Queue message', exact: true }).click();
-    await page.locator('#nativeChatQueue').waitFor({ state: 'visible' });
-    assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), id)).queue!.length, 1);
+    await page.waitForFunction(() => document.querySelectorAll('[data-queue-id]').length === 2);
     await page.locator('#nativeChatStop').click();
     await page.getByRole('button', { name: 'Resume queue', exact: true }).waitFor();
     assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), id)).messages.filter(m => m.role === 'user').length, 2, 'Stop does not dispatch queued work');
+    await page.getByRole('button', { name: 'Resume queue', exact: true }).click();
+    await page.getByText(/Can’t find “brief.txt”/).waitFor({ timeout: 5000 });
+    assert.equal(await page.getByRole('button', { name: 'Retry last message' }).isVisible(), false, 'the previous turn did not fail');
+    await page.getByRole('button', { name: 'Remove queued message: Review the brief' }).click();
+    await page.getByText(/Can’t find “brief.txt”/).waitFor({ state: 'hidden', timeout: 3000 });
+    assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), id)).queuePaused, true);
     await page.getByRole('button', { name: 'Resume queue', exact: true }).click();
     await until('the queued message sent as the third', 30000, () => page.evaluate(async id => (await window.radial.nativeChatGet(id)).messages.filter(m => m.role === 'user').length === 3, id));
     await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('#nativeChatStop')!.hidden);

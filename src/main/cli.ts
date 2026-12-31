@@ -488,9 +488,11 @@ function printHuman(io: Pick<CliIo, 'stdout'>, verb: string, r: HumanReply, flag
     case 'rules add': return out('Added the rule to AGENTS.md.');
     case 'undo': return out(`Undid the last edit (${r.relFile}).`);
     case 'redo': return out(`Redid the edit (${r.relFile}).`);
-    case 'agent send': return out(`${r.resumedFrom ? `Woke ${r.resumedFrom} with its conversation as ${r.id}, and ${r.submitted ? 'sent' : 'staged'} the text` : `${r.submitted ? 'Sent' : 'Staged'} into ${r.id}`}${r.waiting
-      ? ` (its CLI is asking a question of its own first, which \`radial agent question ${r.id}\` shows; the text goes in once that is answered)`
-      : r.landed === false ? ' (could not confirm it landed; check the terminal)' : ''}`);
+    case 'agent send':
+      if (r.queued) return out(`Queued in Chat for ${r.id}` + (r.waiting ? `. Waiting for an answer. View the question with \`radial agent question ${r.id}\`.` : ''));
+      return out(`${r.resumedFrom ? `Woke ${r.resumedFrom} with its conversation as ${r.id}, and ${r.submitted ? 'sent' : 'staged'} the text` : `${r.submitted ? 'Sent' : 'Staged'} into ${r.id}`}${r.waiting
+        ? ` (its CLI is asking a question of its own first, which \`radial agent question ${r.id}\` shows; the text goes in once that is answered)`
+        : r.landed === false ? ' (could not confirm it landed; check the terminal)' : ''}`);
     case 'home': return out(`Home agent ${r.started ? 'started' : 'already running'}: ${r.id} (${r.engine})`);
     // already: the file was copied and the source already pointed at it; the reply has no newSrc or copiedTo.
     case 'edit image': return out(r.already ? `Already uses that image (${r.relFile}:${r.line})` : `Saved → ${r.relFile}:${r.line}  src: ${r.newSrc}  (copied to ${r.copiedTo})`);

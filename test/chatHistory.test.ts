@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HistoryCache, visibleGroups } from '../src/renderer/chat/history';
+import { activityLabel, HistoryCache, visibleGroups } from '../src/renderer/chat/history';
 import type { ChatEvent, ChatMessage, ChatSummary } from '../src/shared/radialApi';
 
 const idle = { home: false, state: 'idle' } as const;
@@ -123,4 +123,16 @@ test('paging preserves entire tool runs and pairs each review with its own promp
   const home = visibleGroups(messages, { ...idle, home: true }, 40);
   assert.equal(home.groups.some(group => group.edits), false);
   assert.equal(home.earlier, false);
+});
+
+test('activity describes a known step without exposing paths, arguments or guessed results', () => {
+  const command = (text: string): ChatMessage => ({ id: 'run', role: 'tool', name: 'Terminal', text, status: 'completed' });
+  assert.equal(activityLabel([command("/bin/zsh -lc 'cat src/index.html'")]), 'Read index.html');
+  assert.equal(activityLabel([command('rg private-query .')]), 'Searched files');
+  assert.equal(activityLabel([command('git status --short')]), 'Checked changes');
+  assert.equal(activityLabel([command('cat index.html && npm test')]), 'Ran a command');
+  assert.equal(activityLabel([{ ...command('npm test'), status: 'failed' }]), 'Ran a command');
+  assert.equal(activityLabel([{ ...command(JSON.stringify({ file_path: 'C:\\site\\hero.tsx' })), name: 'Edit' }]), 'Edited hero.tsx');
+  assert.equal(activityLabel([command('ls'), { ...command('npm test -- --run'), status: 'inProgress' }]), 'Running tests');
+  assert.equal(activityLabel([command('ls'), edit('src/file.ts'), edit('src/file.ts')]), 'Ran 1 command, edited 1 file');
 });

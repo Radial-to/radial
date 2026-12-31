@@ -171,7 +171,7 @@ contextBridge.exposeInMainWorld('radial', {
   nativeChatSavePreview: (id, preview, previewSelectedAt) => ipcRenderer.send('nativeChat:savePreview', id, preview, previewSelectedAt),
   nativeChatArchive: id => ipcRenderer.invoke('nativeChat:archive', id),
   nativeChatDiscard: id => ipcRenderer.invoke('nativeChat:discard', id),
-  nativeChatStop: id => ipcRenderer.invoke('nativeChat:stop', id),
+  nativeChatStop: (id, pendingId) => ipcRenderer.invoke('nativeChat:stop', id, pendingId),
   nativeChatQueue: (...args) => ipcRenderer.invoke('nativeChat:queue', ...args),
   nativeChatRemoveQueued: (id, messageId) => ipcRenderer.invoke('nativeChat:removeQueued', id, messageId),
   nativeChatReorderQueue: (id, messageIds) => ipcRenderer.invoke('nativeChat:reorderQueue', id, messageIds),

@@ -71,6 +71,12 @@ test('local changes are reviewable in the answer and a reader can leave and retu
       document.body.style.backgroundColor = 'tan';
       new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))
     `));
+    const headingEdit = review.locator('summary').filter({ hasText: 'index.html' });
+    await headingEdit.hover();
+    await page.waitForFunction(() => activeTab().webview.executeJavaScript(
+      "document.querySelector('h1').getAnimations().some(animation => animation.id === 'radial-edit-peek')"));
+    assert.equal(await headingEdit.evaluate(el => el.closest('details')!.open), false);
+    assert.equal(await page.evaluate(() => activeTab().webview.executeJavaScript('scrollY === 0')), true);
     await review.getByRole('button', { name: 'Compare' }).click();
     const compare = page.getByRole('dialog', { name: 'Compare page previews' });
     const currentImage = await compare.locator('img').getAttribute('src');

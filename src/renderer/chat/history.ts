@@ -94,3 +94,68 @@ export function visibleGroups(messages: ChatMessage[], chat: Pick<ChatSession, '
   const offset = first < 0 ? hidden : Math.min(first, hidden);
   return { groups: offset ? groups.slice(offset) : groups, earlier: start > 0 || offset > 0 };
 }
+
+/** Summarize only unambiguous actions. Never promote raw arguments, queries,
+ * tool output or an arbitrary shell pipeline into the collapsed activity row. */
+function stepLabel(step: ChatMessage): string | undefined {
+  const live = step.status === 'inProgress';
+  if (!live && step.status !== 'completed') return;
+  const file = (path: unknown) => {
+    if (typeof path !== 'string') return;
+    const name = path.split(/[\\/]/).pop();
+    return name && /^[\p{L}\p{N}_. -]{1,48}$/u.test(name) ? name : undefined;
+  };
+  if (step.name === 'File changes' && step.changes?.length === 1) {
+    const name = file(step.changes[0].path);
+    if (name) return (live ? 'Editing ' : 'Edited ') + name;
+  }
+  if (step.name === 'Search') return live ? 'Searching the web' : 'Searched the web';
+  if (step.name === 'Grep' || step.name === 'Glob') return live ? 'Searching files' : 'Searched files';
+  let command = step.text;
+  if (['Read', 'Edit', 'Write', 'MultiEdit', 'Bash'].includes(step.name || '')) {
+    if (step.text.length > 16384) return;
+    try {
+      const args = JSON.parse(step.text);
+      if (step.name !== 'Bash') {
+        const name = file(args.file_path);
+        if (name) return (step.name === 'Read' ? live ? 'Reading ' : 'Read ' : live ? 'Editing ' : 'Edited ') + name;
+        return;
+      }
+      command = args.command;
+    } catch { return; }
+  } else if (step.name !== 'Terminal') return;
+  if (typeof command !== 'string' || command.length > 1024) return;
+  command = command.trim().replace(/^(?:\/bin\/)?(?:ba|z)?sh -lc '([^']+)'$/, '$1');
+  if (/[;&|`$<>\r\n()]/.test(command)) return;
+  const read = command.match(/^cat (?:-- )?([^\s-]\S*)$/);
+  if (read && file(read[1])) return (live ? 'Reading ' : 'Read ') + file(read[1]);
+  if (/^(?:rg|grep|find) /.test(command)) return live ? 'Searching files' : 'Searched files';
+  if (/^git (?:diff|status)(?: |$)/.test(command)) return live ? 'Checking changes' : 'Checked changes';
+  if (/^(?:(?:npm|pnpm|yarn|bun) (?:run )?test|node --test|pytest)(?: |$)/.test(command)) return live ? 'Running tests' : 'Ran tests';
+  if (/^(?:npm|pnpm|yarn|bun) (?:run )?build(?: |$)/.test(command)) return live ? 'Running build' : 'Ran build';
+  return;
+}
+
+export function activityLabel(tools: ChatMessage[]): string {
+  const live = tools.find(tool => tool.status === 'inProgress');
+  if (live || tools.length === 1) {
+    const label = stepLabel(live || tools[0]);
+    if (label) return label;
+  }
+  if (live) {
+    if (live.name === 'Terminal') return 'Running a command';
+    if (live.name === 'File changes') return 'Editing files';
+    return live.name || 'Working';
+  }
+  const commands = tools.filter(tool => tool.name === 'Terminal').length;
+  const edits = tools.filter(tool => tool.changes?.length && tool.status === 'completed');
+  if (edits.length && commands + edits.length === tools.length) {
+    const count = new Set(edits.flatMap(tool => tool.changes!.map(change => change.path))).size;
+    const files = count === 1 ? '1 file' : count + ' files';
+    if (!commands) return 'Edited ' + files;
+    return 'Ran ' + commands + (commands === 1 ? ' command' : ' commands') + ', edited ' + files;
+  }
+  if (commands === tools.length) return commands === 1 ? 'Ran a command' : 'Ran ' + commands + ' commands';
+  if (tools.length === 1) return tools[0].name || '1 step';
+  return tools.length + ' steps';
+}

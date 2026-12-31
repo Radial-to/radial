@@ -29,7 +29,13 @@ interface FixtureState { engine: 'claude' | 'cursor'; args: string[]; sessionId:
 /** A line of the fixture's commands file: print a reply, end the turn, or stream a long one. */
 type FixtureCommand = { type: 'output'; text: string } | { type: 'finish' } | { type: 'stream'; seconds?: number; fps?: number; every?: number; size?: number };
 
-test('agent start retains the submitted task when folder trust is answered in Chat', {
+for (const { trust, savedChat, cancel, staged = false } of [
+  { trust: true, savedChat: false, cancel: false },
+  { trust: true, savedChat: true, cancel: false },
+  { trust: true, savedChat: true, cancel: false, staged: true },
+  { trust: false, savedChat: true, cancel: false },
+  { trust: false, savedChat: true, cancel: true },
+]) test(`agent start in ${savedChat ? 'saved Chat view' : 'a fresh project'} handles ${staged ? 'folder trust after staging' : trust ? 'folder trust in Chat' : cancel ? 'cancel during startup' : 'cold startup without a question'}`, {
   timeout: 90000, skip: process.platform === 'win32',
 }, async () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'radial-handoff-')));
@@ -43,7 +49,8 @@ test('agent start retains the submitted task when folder trust is answered in Ch
     ...process.env, HOME: dir, PATH: bin + path.delimiter + process.env.PATH, RADIAL_URL: '', RADIAL_CLI_SOCK: '',
     RADIAL_USERDATA: profile, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CURSOR_CONFIG_DIR: path.join(dir, 'cursor'),
     RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLAUDE: fixture, RADIAL_CHAT_TEST_CURSOR: fixture,
-    RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_NATIVE_FIXTURE_TRUST: '1',
+    RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_NATIVE_FIXTURE_TRUST: trust ? '1' : '0',
+    RADIAL_NATIVE_FIXTURE_SPLIT: staged ? '1' : '', RADIAL_NATIVE_FIXTURE_WAIT: cancel ? '1' : '0',
     RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1',
   };
   const app = await launchApp({
@@ -55,26 +62,87 @@ test('agent start retains the submitted task when folder trust is answered in Ch
     page.setDefaultTimeout(15000);
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
     await page.locator('#appSplash').waitFor({ state: 'hidden' });
-    const { stdout } = await promisify(execFile)('/bin/sh', [
-      path.resolve('bin/radial'), 'agent', 'start', project, 'Fix the hero', '--submit', '--engine', 'claude', '--json',
+    if (savedChat) await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat'));
+    const agent = (...args: string[]) => promisify(execFile)('/bin/sh', [
+      path.resolve('bin/radial'), 'agent', ...args,
     ], { env, timeout: 45000 });
-    const start = JSON.parse(stdout);
-    assert.equal(start.waiting, true);
-    assert.equal(start.landed, false);
+    const command = agent('start', project, ...(staged ? ['My draft'] : ['Fix the hero', '--submit']), '--engine', 'claude', '--json');
+    if (cancel) {
+      await page.locator('.native-chat-message.user').filter({ hasText: 'Fix the hero' }).waitFor();
+      await page.locator('#nativeChatStop').click();
+    }
+    const { stdout } = await command;
+    const handle = JSON.parse(stdout).id;
+    if (staged) assert.match(handle, /^native:/);
+    const start = JSON.parse(staged ? (await agent('send', handle, 'Fix the hero', '--json')).stdout : stdout);
+    assert.equal(!!start.waiting, trust, 'only a real question reports waiting');
+    assert.equal(start.landed, !trust && !cancel);
     const chats = await page.evaluate(dir => window.radial.nativeChatList(dir), project);
     assert.equal(chats.length, 1);
     const [chat] = chats;
-    assert.ok(chat.nativeQuestion);
-    assert.ok(chat.nativePendingPrompt, 'Chat owns the pending task before switching views');
-    await page.locator('[data-chat-view=chat]').click();
-    await page.locator('#nativeChatApproval').getByRole('button', { name: 'Yes, I trust this folder' }).click();
+    const chatButton = page.locator('[data-chat-view=chat]');
+    assert.equal(await chatButton.getAttribute('aria-pressed'), String(savedChat));
+    if (trust) {
+      assert.ok(chat.nativeQuestion);
+      assert.ok(chat.nativePendingPrompt, 'Chat owns the pending task before switching views');
+      if (!savedChat) await chatButton.click();
+      if (savedChat) {
+        const queued = await agent('send', handle, 'Review the layout');
+        assert.match(queued.stdout, /Queued in Chat/);
+        const hint = queued.stdout.match(/\x60radial agent question ([^\x60]+)\x60/);
+        assert.ok(hint, queued.stdout);
+        const question = JSON.parse((await agent('question', hint[1], '--json')).stdout);
+        assert.equal(question.asking, true);
+        assert.equal(question.id, chat.terminalId);
+        assert.equal(start.id, chat.terminalId);
+        if (staged) assert.equal(await page.locator('#nativeChatInput').inputValue(), 'My draft');
+        const stillWaiting = await page.evaluate(id => window.radial.nativeChatGet(id), chat.id);
+        assert.ok(stillWaiting.nativeQuestion);
+        assert.deepEqual(stillWaiting.queue?.map(m => m.text), ['Review the layout']);
+      }
+      await page.locator('#nativeChatApproval').getByRole('button', { name: 'Yes, I trust this folder' }).click();
+    }
+    if (cancel) {
+      assert.equal(chat.nativePendingPrompt, null);
+      assert.equal(chat.state, 'idle');
+      return;
+    }
     await page.locator('.native-chat-message.assistant').filter({ hasText: 'Response in progress 1' }).waitFor();
     const state: FixtureState = JSON.parse(fs.readFileSync(path.join(profile, 'native-fixture', chat.threadId + '.state.json'), 'utf8'));
     assert.deepEqual(state.prompts, ['Fix the hero']);
+    assert.deepEqual(fs.readdirSync(path.join(profile, 'native-fixture')).filter(name => name.endsWith('.state.json')),
+      [chat.threadId + '.state.json'], 'the task starts exactly one CLI even when it asks for trust');
     assert.equal(await page.locator('#nativeChatTerminalNotice').isVisible(), false);
+    if (savedChat && !trust) {
+      const followUp = async (text: string, ...flags: string[]) => {
+        const { stdout } = await promisify(execFile)('/bin/sh', [
+          path.resolve('bin/radial'), 'agent', 'send', start.id, text, ...flags, '--json',
+        ], { env, timeout: 15000 });
+        return JSON.parse(stdout);
+      };
+      const draft = page.locator('#nativeChatInput');
+      await draft.fill('My own draft');
+      assert.equal((await followUp('Check the footer', '--no-submit')).landed, true);
+      const staged = 'My own draft\n\nCheck the footer';
+      assert.equal(await draft.inputValue(), staged);
+      const queued = await followUp('Check the logo');
+      assert.equal(queued.queued, true);
+      assert.equal(queued.landed, false);
+      const finish = () => fs.appendFileSync(path.join(profile, 'native-fixture', chat.threadId + '.commands.jsonl'), '{"type":"finish"}\n');
+      finish();
+      await page.locator('.native-chat-message.assistant').filter({ hasText: 'Response in progress 2' }).waitFor();
+      finish();
+      await page.locator('#nativeChatStop').waitFor({ state: 'hidden' });
+      assert.equal((await followUp('Check the nav')).landed, true);
+      await page.locator('.native-chat-message.assistant').filter({ hasText: 'Response in progress 3' }).waitFor();
+      const after: FixtureState = JSON.parse(fs.readFileSync(path.join(profile, 'native-fixture', chat.threadId + '.state.json'), 'utf8'));
+      assert.deepEqual(after.prompts, ['Fix the hero', 'Check the logo', 'Check the nav']);
+      assert.equal(await draft.inputValue(), staged);
+      assert.equal(await chatButton.getAttribute('aria-pressed'), 'true');
+    }
   } finally {
     await app.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -180,8 +248,82 @@ for (const engine of ['claude', 'cursor'] satisfies ChatEngine[]) test(`${engine
     const terminals = await page.evaluate(() => window.radial.termList(null));
     assert.equal(terminals.find(terminal => terminal.id === initial.terminalId)?.alive, true);
     assert.equal(await page.evaluate(() => window.viewTestConfirmations), 0);
+
+    // A real Terminal draft must stay put. A Chat-only user can continue
+    // without typing into that CLI, losing either draft or resending anything.
+    await view('terminal');
+    await page.evaluate(terminalId => window.radial.termInput(terminalId, 'Keep my terminal note'), initial.terminalId);
+    await waitForSession(current => current.terminalHasInput);
+    await view('chat');
+    await page.locator('#nativeChatTerminalNotice').getByRole('button', { name: 'New chat' }).click();
+    await page.waitForFunction(id => document.getElementById('nativeChatToolbar')!.dataset.chatId !== id, id);
+    assert.equal(await page.locator('#nativeChatInput').inputValue(), 'Unsent GUI draft');
+    assert.equal(await page.locator('#nativeChatTerminalNotice').isVisible(), false);
+    assert.equal(await page.locator('.native-chat-message').count(), 0);
+    assert.equal((await session()).terminalHasInput, true);
+    assert.equal(fixtureState().draft, 'Keep my terminal note');
+    assert.equal(fixtureState().prompts.length, 2);
   } finally {
     await app.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+test('Chat can cancel an unsent request behind a Terminal draft and continue without replay', { timeout: 45000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-waiting-draft-'));
+  fs.writeFileSync(path.join(dir, 'radial-store.json'), JSON.stringify({ projectsDir: dir, recents: [], session: { open: [], active: null } }));
+  const app = await launchApp({
+    executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
+    args: process.env.RADIAL_APP_PATH ? [] : ['.'],
+    env: { ...process.env, RADIAL_USERDATA: dir, CURSOR_CONFIG_DIR: path.join(dir, 'cursor'),
+      RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CURSOR: path.resolve('test/fixtures/native-interactive.cjs'),
+      RADIAL_NATIVE_FIXTURE_WAIT: '1', RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' },
+  });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(12000);
+    await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
+    await page.evaluate(() => window.RadialNativeChat.createFor(homeTab, 'cursor'));
+    const id = (await page.locator('#nativeChatToolbar').getAttribute('data-chat-id'))!;
+    const input = page.locator('#nativeChatInput');
+    await input.fill('Waiting for startup');
+    await page.locator('#nativeChatSend').click();
+    async function until(predicate: (chat: ChatSession) => boolean) {
+      const deadline = Date.now() + 12000;
+      do {
+        const chat = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+        if (predicate(chat)) return chat;
+        await delay(50);
+      } while (Date.now() < deadline);
+      assert.fail('The expected native session state did not arrive');
+    }
+    const source = await until(chat => !!chat.terminalId && !!chat.nativePendingPrompt);
+    const stateFile = path.join(dir, 'native-fixture', source.threadId + '.state.json');
+    await until(() => fs.existsSync(stateFile));
+    await input.fill('Separate follow-up');
+    await page.locator('[data-chat-view=terminal]').click();
+    await page.locator('[data-chat-view=terminal][aria-pressed=true]:enabled').waitFor();
+    await page.evaluate(terminal => window.radial.termInput(terminal, 'Keep my draft'), source.terminalId!);
+    await until(chat => !!chat.terminalHasInput);
+    await page.locator('[data-chat-view=chat]').click();
+    const notice = page.locator('#nativeChatTerminalNotice');
+    await notice.getByRole('button', { name: 'Cancel pending send' }).waitFor();
+    assert.equal(await page.locator('#nativeChatWorking').isVisible(), false);
+    assert.equal(await page.locator('#nativeChatSend').isDisabled(), true);
+    assert.equal(await page.locator('#nativeChatStop').isVisible(), false);
+    await notice.getByRole('button', { name: 'Cancel pending send' }).click();
+    await notice.getByRole('button', { name: 'New chat' }).click();
+    await page.locator('#nativeChatExchange').getByRole('button', { name: 'Add last request' }).click();
+    assert.equal(await input.inputValue(), 'Previous request: Waiting for startup\n\nSeparate follow-up');
+    const original = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+    assert.equal(original.nativePendingPrompt, null);
+    assert.equal(original.terminalHasInput, true);
+    const state: FixtureState = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.equal(state.draft, 'Keep my draft');
+    assert.equal(state.interrupts, 0);
+    assert.deepEqual(state.prompts, []);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

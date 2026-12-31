@@ -2079,10 +2079,18 @@ ipcRenderer.on('radial:adjust-revert', () => {
 ipcRenderer.on('radial:adjust-forget', () => { __adjustOrig.clear(); });
 
 // Scroll to + flash a commented element (used by the comment review flow).
-ipcRenderer.on('radial:highlight', (_e: OverlayHostEvent, { selector, alt, text }: Partial<HighlightRequest> = {}) => {
+ipcRenderer.on('radial:highlight', (_e: OverlayHostEvent, { selector, alt, text, peek }: Partial<HighlightRequest> = {}) => {
   if (!selector && !(alt && alt.length) && !text) return;
   const el = resolveCommentEl({ selector, alt, selText: text });
   if (!el) return;
+  if (peek) {
+    // A file hover never moves the page or changes the site's markup.
+    const box = el.getBoundingClientRect();
+    if (box.bottom <= 0 || box.top >= innerHeight || box.right <= 0 || box.left >= innerWidth) return;
+    el.animate([{ outline: '2px solid #0088ff' }, { outline: '2px solid transparent' }],
+      { id: 'radial-edit-peek', duration: 1100, easing: 'ease-in' });
+    return;
+  }
   injectStyles();
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   el.classList.add('radial-review-flash');

@@ -19,6 +19,34 @@ function fixture(initialize: () => Promise<void> = async () => {}) {
   const chat = new NativeChat(options); return { dir, calls, chat, options, cleanup() { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 160));
+for (const engine of ['codex', 'cursor'] as const) {
+  test(`reattaching an empty ${engine} chat clears its parked state without starting a thread`, async () => {
+    const f = fixture();
+    try {
+      const s = f.chat.create(f.dir, false, engine);
+      if (engine === 'cursor') s.threadId = 'pending-cursor';
+      f.chat.park(s);
+      assert.ok(s.parkedAt);
+      await f.chat.connect(s, true);
+      assert.equal(s.parkedAt, undefined);
+      assert.equal(s.threadId, engine === 'cursor' ? 'pending-cursor' : null);
+      assert.ok(!f.calls.some(c => c.method?.startsWith('thread/')));
+    } finally { f.cleanup(); }
+  });
+}
+test('resuming a parked Codex conversation in Chat clears the parked marker without a terminal', async () => {
+  const f = fixture();
+  try {
+    const s = f.chat.create(f.dir);
+    await f.chat.connect(s);
+    f.chat.park(s);
+    assert.ok(s.parkedAt);
+    await f.chat.send(s.id, 'Review the navigation');
+    assert.equal(s.state, 'working');
+    assert.equal(s.terminalId, null);
+    assert.equal(s.parkedAt, undefined);
+  } finally { f.cleanup(); }
+});
 for (const reason of ['startup failure', 'disconnect', 'Stop during startup', 'restart'] as const) {
   test(`the next Terminal prompt stays distinct after ${reason}`, async () => {
     let release!: () => void;
@@ -128,7 +156,9 @@ test('Resume rechecks missing files and keeps the rest of the queue in order', a
     fs.unlinkSync(file);
     await dispatch();
     assert.equal(s.queuePaused, true);
-    assert.ok(s.error);
+    assert.ok(!s.error, 'a missing attachment is not a failed provider turn');
+    assert.equal(s.queueError?.id, s.queue?.[0].id);
+    assert.match(s.queueError!.message, /notes\.txt/);
     assert.deepEqual(s.queue?.map(item => item.text), ['Review notes', 'Next']);
     f.chat.resumeQueue(s.id);
     await dispatch();
@@ -138,6 +168,7 @@ test('Resume rechecks missing files and keeps the rest of the queue in order', a
     f.chat.resumeQueue(s.id);
     await dispatch();
     assert.deepEqual(s.messages.map(m => m.text), ['Review notes']);
+    assert.equal(s.queueError, undefined);
     assert.equal(s.messages[0].attachments?.[0].name, 'notes.txt');
     assert.deepEqual(s.queue?.map(item => item.text), ['Next']);
   } finally { f.cleanup(); }
@@ -167,7 +198,9 @@ test('quick edits queue during startup and keep their place between turns', asyn
   try {
     const s = f.chat.create(f.dir);
     const quick = (text: string) => f.chat.send(s.id, 'Selected #hero\n' + text, text, [], 'queueIfBusy');
-    await Promise.all([quick('First'), quick('Second')]);
+    const [direct, queued] = await Promise.all([quick('First'), quick('Second')]);
+    assert.equal(queued.queued, true);
+    assert.equal(direct.queued, undefined, 'a queued receipt belongs only to that request');
     assert.deepEqual(s.messages.map(m => m.text), ['First']);
     assert.deepEqual(s.queue?.map(m => m.displayText), ['Second']);
     await assert.rejects(f.chat.send(s.id, 'Direct send'), /Wait for this turn/);
@@ -178,7 +211,7 @@ test('quick edits queue during startup and keep their place between turns', asyn
     assert.deepEqual(s.messages.map(m => m.sourceText), ['Selected #hero\nFirst', 'Selected #hero\nSecond']);
     f.chat.event(s, { method: 'turn/completed', params: { turn: { id: s.turnId, status: 'failed' } } });
     assert.equal(s.queuePaused, true, 'failure without an error message pauses the queue');
-    await quick('New request');
+    assert.equal((await quick('New request')).queued, undefined, 'a paused queue does not make an immediate send queued');
     await quick('Fourth');
     assert.equal(s.queuePaused, true, 'adding to a paused queue does not release earlier work');
     assert.deepEqual(s.queue?.map(m => m.displayText), ['Third', 'Fourth']);

@@ -95,10 +95,15 @@ process.stdin.resume();
 let pending = '', paste = false;
 let trust = engine === 'claude' && process.env.RADIAL_NATIVE_FIXTURE_TRUST === '1', focused = 1;
 function showTrust() {
-  process.stdout.write(['\x1b[2J\x1b[H' + '─'.repeat(process.stdout.columns || 80), ' Accessing workspace:', ' Sample website',
+  const frame = ['\x1b[2J\x1b[H' + '─'.repeat(process.stdout.columns || 80), ' Accessing workspace:', ' Sample website',
     ' Quick safety check: Is this a project you created or one you trust?',
     (focused === 1 ? ' ❯ ' : '   ') + 'No, exit', (focused === 2 ? ' ❯ ' : '   ') + 'Yes, I trust this folder',
-    ' Enter to confirm · Esc to cancel'].join('\r\n'));
+    ' Enter to confirm · Esc to cancel'].join('\r\n');
+  if (focused === 2 && process.env.RADIAL_NATIVE_FIXTURE_SPLIT) {
+    const split = frame.indexOf(' Quick safety');
+    process.stdout.write(frame.slice(0, split));
+    setTimeout(() => process.stdout.write(frame.slice(split)), 12);
+  } else process.stdout.write(frame);
 }
 process.stdout.on('resize', () => { if (trust) showTrust(); });
 process.stdin.on('data', data => {
@@ -131,7 +136,7 @@ process.stdin.on('data', data => {
 // Performance runs: a resumed CLI repaints its conversation first, like Claude Code.
 const history = Number(process.env.RADIAL_NATIVE_FIXTURE_RESUME_BYTES) || 0;
 if (history && flag === '--resume') { const line = 'Earlier in this conversation the agent changed a file and summarized it. '; for (let n = 0; n < history; n += 8 * line.length) process.stdout.write((line.repeat(8) + '\r\n')); }
-save(); hook('SessionStart'); if (trust) showTrust(); else prompt();
+save(); hook('SessionStart'); if (trust) showTrust(); else if (process.env.RADIAL_NATIVE_FIXTURE_WAIT !== '1') prompt();
 setInterval(() => {
   if (!fs.existsSync(commandFile)) return;
   const lines = fs.readFileSync(commandFile, 'utf8').split('\n').filter(Boolean);

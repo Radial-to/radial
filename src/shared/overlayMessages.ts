@@ -469,7 +469,7 @@ export interface SelectNodeRequest { selector: string; light?: boolean }
 /** radial:adjust-preview: inline styles to try on the selection, by CSS property. */
 export interface AdjustPreviewRequest { selector: string; styles: Record<string, string> }
 /** radial:highlight: scroll to and flash a commented element; a synced Vercel comment adds its fallbacks (alt selectors, the selected text). */
-export interface HighlightRequest { selector: string; alt?: string[]; text?: string }
+export interface HighlightRequest { selector: string; alt?: string[]; text?: string; peek?: boolean }
 /** radial:resolve-style: the properties to trace ('*anchor' asks for the element's best rule); radial:style-source answers. */
 export interface ResolveStyleRequest { selector: string; props: string[] }
 /** radial:style-audit: a subtree to audit, or (no selector) the whole page. */

@@ -32,6 +32,7 @@ declare let homeActive: boolean;
 declare function agentTab(): AnyTab | null;
 declare function activeTab(): Tab | null;
 declare function findTermById(id: string): TermSession | null;
+declare function chatDelivery(initial: ChatSession): Promise<{ landed: boolean }>;
 declare function agentTabs(): AnyTab[];
 declare function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPrompt): Promise<boolean | undefined>;
 
@@ -313,7 +314,7 @@ test('agent lane end to end: submit → bell, staged → unsent, output/list/kil
 // it. Otherwise the task gets a chat of its own, made as New chat makes one,
 // titled from the task, with the task as its first message (submitted, or
 // staged in its CLI's input), and the open's first chat goes if unused.
-test('agent start with chats on: the task goes into the first chat the open starts; another engine, or a used first chat, gets a chat of its own', async (t) => {
+test('agent start with chats on: launch only the requested CLI, preserve live terminals and reuse an untouched Terminal session', async (t) => {
   const _electron = loadElectron();
   if (!_electron) { t.skip('Playwright not available'); return; }
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-agent-chats-'));
@@ -350,11 +351,11 @@ test('agent start with chats on: the task goes into the first chat the open star
     await until('renderer', 20000, () => win.evaluate(() => typeof homeTab === 'object' && typeof agentTab === 'function' && !!window.RadialNativeChat?.enabled()));
     await until('socket', 15000, () => fs.existsSync(path.join(scratch, 'cli.sock')));
 
-    // 1. The same engine: one session, the open's first chat, with the task as its first message.
+    // 1. A fresh Chat project starts the task directly, with no spare CLI.
     const start = await json<'agentStart'>(['agent', 'start', sites[0], 'Fix the hero', '--submit', '--label', 'Hero fix']);
     assert.equal(start.code, 0, start.stderr + start.stdout);
     assert.equal(start.json.engine, 'claude'); assert.equal(start.json.submitted, true); assert.equal(start.json.label, 'Hero fix');
-    assert.equal(start.json.reused, true, 'the task went to the first chat the open started');
+    assert.equal(start.json.reused, false, 'the project had no terminal to reuse');
     let repoDir = await settled('Hero site');
     const heroChats = await chats(repoDir), [chat] = heroChats;
     assert.equal(heroChats.length, 1, 'no second chat');
@@ -375,6 +376,16 @@ test('agent start with chats on: the task goes into the first chat the open star
     assert.equal(await win.evaluate((id) => window.RadialNativeChat.history().some(({ session }) => session.id === id), codexChat.id), true, 'it shows in Recents');
     await until('the task is its first message', 20000, async () => { const s = await win.evaluate((id) => window.radial.nativeChatGet(id), codexChat.id); return s.messages[0]?.role === 'user' && s.messages[0].text === 'Rewrite the footer'; });
     assert.deepEqual(await alive(sites[1]), [other.json.id], 'one CLI in the project');
+
+    // Returning to a CLI task must not switch its PTY to Chat behind the caller.
+    await win.evaluate(id => window.RadialNativeChat.select(id), chat.id);
+    assert.equal((await win.evaluate(id => window.radial.nativeChatGet(id), chat.id)).viewMode, 'terminal');
+    const sent = await json<'agentSend'>(['agent', 'send', start.json.id, 'Follow up', '--no-submit']);
+    assert.equal(sent.code, 0, sent.stderr + sent.stdout);
+    const heroState = path.join(scratch, 'native-fixture', chat.threadId + '.state.json');
+    await until('the staged follow-up in the original CLI', 10000, () => JSON.parse(fs.readFileSync(heroState, 'utf8')).draft === 'Follow up');
+    assert.deepEqual(fs.readdirSync(path.join(scratch, 'native-fixture')).filter(name => name.endsWith('.state.json')),
+      [chat.threadId + '.state.json'], 'requesting Codex never launched the default Claude CLI on the second site');
 
     // 3. A used first chat (it took the first task): the next task gets a chat of its own beside it, submitted to its CLI.
     const next = await json<'agentStart'>(['agent', 'start', sites[0], 'Tighten the hero copy', '--submit']);
@@ -400,7 +411,8 @@ test('agent start with chats on: the task goes into the first chat the open star
     const draftedState = await until('the draft in its CLI', 10000, async () => { const s = fixtureState(drafted.threadId); return s?.draft === 'Draft the hero alt text' ? s : null; });
     assert.deepEqual(draftedState.prompts, [], 'and was not submitted');
 
-    // 5. A staged start into the first chat: the task waits in its CLI's input, unsent.
+    // 5. An explicit Terminal preference still opens a reusable first chat.
+    await win.evaluate(() => localStorage.setItem('radial.chatView.project', 'terminal'));
     const staged = await json<'agentStart'>(['agent', 'start', sites[2], 'Rewrite the footer']);
     assert.equal(staged.code, 0, staged.stderr + staged.stdout);
     assert.equal(staged.json.reused, true); assert.equal(staged.json.submitted, false); assert.equal(staged.json.landed, true);
@@ -410,6 +422,60 @@ test('agent start with chats on: the task goes into the first chat the open star
     const state = path.join(scratch, 'native-fixture', draft.threadId + '.state.json');
     const cliState = await until('the draft in the CLI', 10000, async () => { try { const s = JSON.parse(fs.readFileSync(state, 'utf8')) as { draft: string; prompts: string[] }; return s.draft === 'Rewrite the footer' ? s : null; } catch { return null; } }) as { draft: string; prompts: string[] };
     assert.deepEqual(cliState.prompts, [], 'and was not submitted');
+
+    // A handle issued before the chat has a terminal still names that
+    // conversation after a project change or a deliberate switch of view.
+    await win.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat'));
+    const inChat = await json<'agentStart'>(['agent', 'start', sites[0], 'Check the heading', '--engine', 'claude']);
+    assert.equal(inChat.code, 0, inChat.stdout);
+    const handle = inChat.json.id;
+    assert.match(handle, /^native:/);
+    const sessionId = handle.slice(7);
+    await win.evaluate(() => localStorage.setItem('radial.chatView.project', 'terminal'));
+    await win.evaluate(id => window.RadialNativeChat.select(id), draft.id);
+    const background = await json<'agentSend'>(['agent', 'send', handle, 'Check the colors', '--no-submit']);
+    assert.equal(background.code, 0, background.stdout);
+    assert.equal(background.json.landed, true);
+    assert.equal(await win.locator('#nativeChatInput').inputValue(), 'Check the heading\n\nCheck the colors');
+    assert.equal(await win.evaluate(() => localStorage.getItem('radial.chatView.project')), 'terminal');
+    assert.equal(await win.evaluate(() => window.RadialNativeChat.visibleId()), sessionId);
+    await win.locator('[data-chat-view=terminal]').click();
+    const live = await until('Chat opened its terminal', 15000, async () => {
+      const s = await win.evaluate(id => window.radial.nativeChatGet(id), sessionId);
+      return s.viewMode === 'terminal' && s.terminalId && s.threadId ? s : null;
+    });
+    const viaHandle = await json<'agentSend'>(['agent', 'send', handle, 'Inspect the layout', '--no-submit']);
+    assert.equal(viaHandle.code, 0, viaHandle.stdout);
+    assert.equal(viaHandle.json.id, live.terminalId, 'terminal commands need the live session ID');
+    await until('the same handle reaches the live CLI', 10000, () => fixtureState(live.threadId)?.draft === 'Inspect the layout');
+    const blocked = await json<'agentSend'>(['agent', 'send', handle, 'Send only this']);
+    assert.notEqual(blocked.code, 0);
+    assert.match(blocked.stdout, /unsent draft/);
+    assert.equal(fixtureState(live.threadId)?.draft, 'Inspect the layout');
+    assert.deepEqual(fixtureState(live.threadId)?.prompts, []);
+    await win.locator('[data-chat-view=chat]').click();
+    await win.locator('#nativeChatInput').waitFor();
+    assert.equal(await win.locator('#nativeChatInput').inputValue(), 'Check the heading\n\nCheck the colors');
+
+    // A fast turn can finish before the send reply, while Stop has left
+    // the previous queue paused. Its user message was still delivered.
+    const fast = await json<'agentStart'>(['agent', 'start', sites[1], 'Show working indicator', '--submit', '--engine', 'codex']);
+    assert.equal(fast.code, 0, fast.stdout);
+    assert.match(fast.json.id, /^native:/);
+    await win.locator('#nativeChatStop').click();
+    await win.locator('#nativeChatStop').waitFor({ state: 'hidden' });
+    const done = await json<'agentSend'>(['agent', 'send', fast.json.id, 'Rich response demo']);
+    assert.equal(done.code, 0, done.stdout);
+    assert.equal(done.json.landed, true, done.stdout);
+    await win.locator('.native-chat-message.assistant').filter({ hasText: 'Preview ready' }).waitFor();
+    await win.locator('#nativeChatStop').waitFor({ state: 'hidden' });
+    // Force the fast-reply ordering even if IPC delivered the first
+    // snapshot before turn/completed on this machine.
+    const completed = await win.evaluate(async id => {
+      const session = await window.radial.nativeChatGet(id);
+      return [session.state, session.queuePaused, session.pendingUserId, (await chatDelivery(session)).landed];
+    }, fast.json.id.slice(7));
+    assert.deepEqual(completed, ['idle', true, null, true]);
     assert.deepEqual(errors, []);
   } finally {
     await closeApp(app);

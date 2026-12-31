@@ -1212,7 +1212,16 @@ document.addEventListener('paste', (e) => {
 });
 
 let _openSeq = 0; // request order: several opens at once (argv, the CLI) land as tabs in the order asked, not the order their dev servers came up
+// The CLI can receive main's open result before the renderer has mounted
+// the tab. Join that same open, without starting a second one or guessing a delay.
+const openingProjects = new Map<string, Promise<OpenProjectResultWithDir>>();
 async function openProjectPath(dir: string, opts: OpenProjectOptions = {}): Promise<OpenProjectResultWithDir> {
+  const job = openProjectTab(dir, opts);
+  openingProjects.set(dir, job);
+  try { return await job; }
+  finally { if (openingProjects.get(dir) === job) openingProjects.delete(dir); }
+}
+async function openProjectTab(dir: string, opts: OpenProjectOptions): Promise<OpenProjectResultWithDir> {
   const seq = ++_openSeq;
   // cold: open the project ASLEEP (no dev server) — how a restored session
   // boots everything except the active project. First use wakes it.
@@ -17548,11 +17557,12 @@ window.RadialNativeChat.configure({
       return { route: url.pathname + url.search + url.hash, src: frame.toDataURL() };
     } catch { return null; }
   },
-  showEdit: async (repoDir, patch) => {
+  showEdit: async (repoDir, patch, peekWanted) => {
     const tab = activeTab();
     if (!tab || !inFront(tab) || tab.repoDir !== repoDir || !tab.baseUrl || tab.suspended) return false;
     try {
-      if (new URL(tab.webview.getURL()).origin !== new URL(tab.baseUrl).origin) return false;
+      const url = tab.webview.getURL();
+      if (new URL(url).origin !== new URL(tab.baseUrl).origin) return false;
       const lines = patch.slice(0, 32000).split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1).trim());
       // Send only literal text or simple selectors to the existing review overlay.
       // A repeated match could point to the wrong element, so leave it alone.
@@ -17563,7 +17573,7 @@ window.RadialNativeChat.configure({
         const text = line.match(/>([^<>{}]{2,200})<\//);
         if (id) hints.push({ selector: '#' + CSS.escape(id[1]) });
         if (text && text[1].trim().length >= 3) hints.push({ text: text[1].trim() });
-        if (selector) hints.push({ selector: selector[1] });
+        if (selector && (!peekWanted || !/^(html|body|main)$/i.test(selector[1]))) hints.push({ selector: selector[1] });
         if (hints.length >= 8) break;
       }
       if (!hints.length) return false;
@@ -17575,8 +17585,8 @@ window.RadialNativeChat.configure({
         }
         return null;
       })()`) as { selector?: string; text?: string } | null;
-      if (!match || !inFront(tab)) return false;
-      tab.webview.send('radial:highlight', { ...match, selector: match.selector || '' });
+      if (!match || !inFront(tab) || tab.webview.getURL() !== url || (peekWanted && !peekWanted())) return false;
+      tab.webview.send('radial:highlight', { ...match, selector: match.selector || '', peek: !!peekWanted });
       return true;
     } catch { return false; }
   },
@@ -18848,6 +18858,57 @@ async function handTaskToChat(tab: Tab, chat: ChatSession, task: string, label: 
   const { landed, waiting } = await typeTask(term, task, submit);
   return { term, landed, waiting };
 }
+// In Chat view a native CLI receives the first task asynchronously. Wait
+// for delivery or a real question, without treating boot time as a question.
+async function taskDelivery(chat: ChatSession): Promise<ChatSession> {
+  const pendingId = chat.nativePendingPrompt?.id;
+  const settled = (s: ChatSession | ChatSummary) => s.nativePendingPrompt?.id !== pendingId ||
+    !!s.nativeQuestion || !!s.nativeInputNotice || s.state === 'error';
+  if (!pendingId || settled(chat)) return chat;
+  let finish!: () => void; // assigned synchronously by the Promise executor
+  const ready = new Promise<void>(resolve => { finish = resolve; });
+  const timer = window.setTimeout(finish, 8000); // same bound as agentPaste.whenReady
+  const unsubscribe = window.radial.onNativeChatEvent(event => {
+    if (event.id !== chat.id) return;
+    // The transport can still be delivering the startup snapshot preceding
+    // this send. Its missing prompt is not an acknowledgement.
+    if (event.discarded || ((event.revision ?? 0) > (chat.revision ?? 0) && settled(event))) finish();
+  });
+  try {
+    // Delivery can finish between the initial read and subscribing.
+    const latest = await window.radial.nativeChatGet(chat.id);
+    if (settled(latest)) return latest;
+    await ready;
+    return await window.radial.nativeChatGet(chat.id);
+  } finally {
+    clearTimeout(timer);
+    unsubscribe();
+  }
+}
+async function chatDelivery(initial: ChatSession) {
+  const pendingId = initial.nativePendingPrompt?.id;
+  const chat = await taskDelivery(initial);
+  // Stop and a fast completed turn both clear pendingUserId. In the
+  // latter case the latest user row already has the CLI's acknowledgement.
+  let canceled = false;
+  if (chat.state === 'idle' && chat.queuePaused) {
+    canceled = true;
+    for (let i = chat.messages.length - 1; i >= 0; i--) {
+      const row = chat.messages[i];
+      if (row.role !== 'user' || (initial.pendingUserId && row.id !== initial.pendingUserId)) continue;
+      canceled = !row.cliId;
+      break;
+    }
+  }
+  const pending = !!pendingId && chat.nativePendingPrompt?.id === pendingId;
+  const waiting = pending && (!!chat.nativeQuestion || (!!chat.terminalId && !!await window.radial.termAsking(chat.terminalId).catch(() => false)));
+  return { chat, landed: !pending && !canceled && chat.state !== 'error', waiting };
+}
+// A staged chat can acquire its terminal during a send. Return the live
+// session for CLI commands such as "agent question" as soon as it exists.
+function agentSessionId(chat: NativeChatRecord): string {
+  return chat.terminalId || 'native:' + chat.id;
+}
 // The agent op's own chat, for a task the project's first chat can't take: a
 // new chat, made and shown as New chat makes one, titled from the task (or its
 // label) like other chats, with the task as its first message. Submitted, the
@@ -18857,9 +18918,9 @@ async function handTaskToChat(tab: Tab, chat: ChatSession, task: string, label: 
 // the chat's CLI terminal, as for any session; a Codex chat shown in Chat view
 // has none, and answers with its rail row's id.
 async function startTaskChat(tab: Tab, eng: ChatEngine, task: string, label: string, submit: boolean): Promise<{ id: string; chat: ChatSession; landed: boolean; waiting: boolean }> {
-  const created = await window.RadialNativeChat.createFor(tab, eng, submit ? task : undefined);
+  const created = await window.RadialNativeChat.createFor(tab, eng, submit ? task : undefined, true);
   await window.radial.nativeChatUpdate(created.id, { title: label }).catch(() => {});
-  const chat = await window.radial.nativeChatGet(created.id);
+  let chat = await window.radial.nativeChatGet(created.id);
   const term = chat.viewMode === 'terminal' ? (tab.terminals || []).find((t) => t._nativeChatId === chat.id && t.id === chat.terminalId && !t._exited) || null : null;
   if (chat.terminalId) window.radial.termSetMeta(chat.terminalId, { label }); // `radial agent list` reads the pty's label
   let landed = true, waiting = false;
@@ -18869,8 +18930,9 @@ async function startTaskChat(tab: Tab, eng: ChatEngine, task: string, label: str
     await whenTermReady(term);
     if (submit) { waiting = await termAsking(term); landed = !waiting; }
     else ({ landed, waiting } = await typeTask(term, task, false));
-  } else if (!submit) landed = window.RadialNativeChat.stage(task);
-  return { id: chat.terminalId || 'native:' + chat.id, chat, landed, waiting };
+  } else if (!submit) landed = window.RadialNativeChat.stage(task, chat.id);
+  else if (chat.nativeTerminal) ({ chat, landed, waiting } = await chatDelivery(chat));
+  return { id: agentSessionId(chat), chat, landed, waiting };
 }
 window.radial.onCliRequest(async ({ reqId, op, payload }) => {
   const reply = (r: import('../shared/radialApi').CliResult) => window.radial.cliReply({ reqId, ...r });
@@ -18927,12 +18989,50 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       // A CLI asking a question of its own gets nothing typed now: its Enter would answer
       // the question. The text goes in once the question is answered (typeTask), and the
       // reply says it waits, as the core's send does.
-      const term = findTermById(p.id!);
+      const panel = window.RadialNativeChat;
+      const target = panel.enabled() && panel.agentChat(p.id!);
+      if (target) {
+        if (target.archived || (target.parkedAt && !target.terminalId) ||
+            !agentTabs().some(tab => tab.repoDir === target.repoDir && !!tab.home === target.home)) {
+          return reply({ ok: false, code: 'not-found', error: 'That conversation is no longer open.' });
+        }
+        if (panel.visibleId() !== target.id) await panel.select(target.id, 'followUp');
+        const chat = panel.agentChat(p.id!);
+        if (panel.visibleId() !== target.id || chat?.id !== target.id || chat.archived ||
+            (chat.parkedAt && !chat.terminalId) || panel.active() !== (target.viewMode !== 'terminal') ||
+            chat.viewMode !== target.viewMode || chat.terminalId !== target.terminalId) {
+          return reply({ ok: false, code: 'error', error: 'The chat changed before the follow-up could be sent.' });
+        }
+      }
+      if (target && target.viewMode !== 'terminal') {
+        const submitted = p.submit !== false;
+        const receipt = { submitted, sentAt: Date.now() };
+        if (!submitted) return reply({ ok: true, ...receipt, id: agentSessionId(target), landed: panel.stage(p.text!, target.id) });
+        // Send only the caller's text. The person's draft and files stay put.
+        const sent = await window.radial.nativeChatSend(target.id, p.text!, p.text!, [], 'queueIfBusy');
+        if (sent.queued) return reply({ ok: true, ...receipt, id: agentSessionId(sent), queued: true, landed: false, ...(sent.nativeQuestion ? { waiting: true } : {}) });
+        const result = await chatDelivery(sent);
+        if (result.chat.state === 'error') return reply({ ok: false, code: 'error', error: result.chat.error || 'Could not send the follow-up.' });
+        return reply({ ok: true, ...receipt, id: agentSessionId(result.chat), landed: result.landed, ...(result.waiting ? { waiting: true } : {}) });
+      }
+      // A task staged in Chat may have received a native:<id> handle
+      // before the user opened a terminal for this conversation.
+      const term = findTermById((target && target.terminalId) || p.id!);
       if (!term) return reply({ ok: false, code: 'not-found', error: `No session ${p.id} in the window.` });
       if (term._exited || term._slept) return reply({ ok: false, code: 'error', error: `${p.id} has ended.` });
       const tab = agentTabs().find((t) => (t.terminals || []).includes(term));
       if (tab) await selectProjectTerminal(tab.home ? 'home' : tab.id, term.id);
       await whenTermReady(term);
+      if (target) {
+        const live = panel.agentChat(p.id!);
+        if (live?.id !== target.id || live.terminalId !== term.id || live.viewMode !== 'terminal' ||
+            panel.visibleId() !== target.id || panel.active() || term._exited || term._slept) {
+          return reply({ ok: false, code: 'error', error: 'The terminal changed before the follow-up could be sent.' });
+        }
+        if (p.submit !== false && live.terminalHasInput) {
+          return reply({ ok: false, code: 'error', error: 'The terminal already has an unsent draft. The follow-up was not sent.' });
+        }
+      }
       const submit = p.submit !== false;
       const { landed, waiting } = await typeTask(term, p.text!, submit);
       return reply({ ok: true, id: term.id, submitted: submit, landed, sentAt: Date.now(), ...(waiting ? { waiting } : {}) });
@@ -18956,6 +19056,7 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       // chats are on, else to the project's terminal, submitted when the caller
       // said so, else staged for review. Only an API caller reaches this; the
       // app's own UI never auto-submits.
+      if (p.repoDir && !tabByRepo(p.repoDir)) await openingProjects.get(p.repoDir);
       const tab = tabByRepo(p.repoDir);
       if (!tab) return reply({ ok: false, code: 'not-open', error: 'The project is not open in the window.' });
       if (tab.id !== activeId || tab.suspended) await switchTab(tab.id);
@@ -18965,17 +19066,9 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       const eng = (p.engine as ChatEngine | null | undefined) || (_engineAvail!.claude ? 'claude' : _engineAvail!.codex ? 'codex' : _engineAvail!.cursor ? 'cursor' : null);
       if (!eng || !_engineAvail![eng]) return reply({ ok: false, code: 'no-engine', error: eng ? `${eng} is not installed on this Mac.` : 'No agent CLI (Claude Code, Codex, or Cursor) is installed on this Mac.' });
       const submit = !!p.submit, label = p.label || summarizeTask(p.task);
-      // Opening a project boots its default agent (showTermForActive). Let that
-      // settle, then hand the task to that session when it is still untouched —
-      // freshly booted, unnamed, nothing typed — rather than stacking a second
-      // one beside it. Anything the person has used gets a new session instead.
-      // That boot starts when the switch to the project (awaited above) ends with
-      // the terminal pane open, once the project's terminals are listed. Join it:
-      // the pane boots one default agent at a time, so this pass either starts it
-      // or finds it in flight and waits for it below.
-      // With chats on, the default agent is the project's first chat, which the
-      // chat panel starts when it shows the project: firstChat waits for that,
-      // and answers the chat while nobody has used it.
+      // A saved Terminal preference can already have opened a chat.
+      // Reuse it if untouched. A fresh Chat project starts nothing until
+      // startTaskChat creates the task with its requested provider.
       if (window.RadialNativeChat.enabled()) {
         const first = await window.RadialNativeChat.firstChat(tab);
         if (first?.engine === eng) {

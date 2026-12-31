@@ -143,10 +143,13 @@ test('local CLI chat renders streaming text, tools, approvals, and keeps chats p
     assert.equal(await win.evaluate(() => homeTab.terminals.filter(term => term._nativeChatId).length), 1, 'clicking the current view does not spawn a terminal');
     await win.locator('[data-chat-view="chat"]').click();
     await win.locator('#nativeChatPanel').waitFor({state:'visible'});
-    await win.evaluate(()=>localStorage.setItem('radial.chatView.project','chat')); // This covers the Chat view; projects open in Terminal by default.
     await win.evaluate(dir=>openProjectPath(dir),site);
     await win.waitForFunction(()=>!homeActive && document.querySelector('.native-chat-empty'));
     assert.equal(await win.evaluate(()=>(activeTab()!.terminals || []).length),0,'chat mode does not spawn a hidden terminal agent');
+    // Use the Codex fixture regardless of installed providers.
+    await win.locator('#nativeChatModel').click();
+    await win.getByRole('menuitemradio', { name: 'Codex', exact: true }).click();
+    await win.getByRole('menuitemradio', { name: 'Test Codex', exact: true }).click();
     await win.locator('#nativeChatInput').fill('Improve the home page');
     await win.locator('#nativeChatSend').click();
     await win.locator('#nativeChatApproval [data-decision="accept"]').waitFor();
@@ -181,7 +184,7 @@ test('local CLI chat renders streaming text, tools, approvals, and keeps chats p
     assert.equal(card.time, 'now');
     assert.match(card.project!, /Example website/);
     assert.deepEqual(card.dt, ['Provider', 'Model', 'Effort']);
-    assert.deepEqual(card.dd, ['OpenAI', 'fixture-codex', 'Medium']);
+    assert.deepEqual(card.dd, ['OpenAI', 'Test Codex', 'Medium']);
     await win.screenshot({path:path.join(scratch,'chat-hover-settings.png')});
     const context = card.html;
     const menuButton = await projectRow.evaluate(row => {
@@ -257,7 +260,7 @@ test('local CLI chat renders streaming text, tools, approvals, and keeps chats p
     await win.locator('#nativeChatSend').click();
     const row = win.locator('.native-chat-message.assistant + .native-chat-activity:has(+ #nativeChatWorking:not([hidden]))');
     await row.waitFor();
-    const disclosure = row.getByRole('button', { name: /Ran a command/ });
+    const disclosure = row.getByRole('button', { name: /Read index\.html/ });
     assert.ok(await row.evaluate(el => el.getBoundingClientRect().top - el.previousElementSibling!.querySelector('.native-chat-body')!.getBoundingClientRect().bottom <= 10));
     assert.equal(await working.evaluate(el => el.getBoundingClientRect().height), 1, 'Working remains accessible without a duplicate row');
     assert.equal(await disclosure.evaluate(el => getComputedStyle(el, '::before').animationName), 'none');

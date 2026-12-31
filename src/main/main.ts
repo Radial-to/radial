@@ -394,7 +394,7 @@ ipcMain.handle('nativeChat:update', (_event, id: string, patch: ChatUpdate): Cha
 ipcMain.on('nativeChat:savePreview', (_event, id: string, preview: PreviewView, previewSelectedAt: number) => { try { chatExperiment().update(id, { preview, previewSelectedAt }); } catch {} });
 ipcMain.handle('nativeChat:archive', (_event, id: string): Promise<ChatSession> => chatExperiment().archive(id));
 ipcMain.handle('nativeChat:discard', (_event, id: string): Promise<boolean> => chatExperiment().discard(id));
-ipcMain.handle('nativeChat:stop', (_event, id: string): Promise<ChatSession> => chatExperiment().stop(id));
+ipcMain.handle('nativeChat:stop', (_event, id: string, pendingId?: string): Promise<ChatSession> => chatExperiment().stop(id, pendingId));
 ipcMain.handle('nativeChat:queue', (_event, ...args: Parameters<RadialApi['nativeChatQueue']>): ChatSession => chatExperiment().enqueue(...args));
 ipcMain.handle('nativeChat:removeQueued', (_event, id: string, messageId: string): ChatSession => chatExperiment().removeQueued(id, messageId));
 ipcMain.handle('nativeChat:reorderQueue', (_event, id: string, messageIds: string[]): ChatSession => chatExperiment().reorderQueue(id, messageIds));

@@ -144,8 +144,8 @@ body.home-active .native-chat-head { padding: 16px 24px; }
 .chat-queue > div:not(.chat-queue-label) { display: flex; align-items: center; gap: 8px; padding-top: 6px; }
 .chat-queue > div > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-queue button, .chat-recovery button { border: 0; background: var(--bg-3); color: var(--text); padding: 5px 8px; border-radius: var(--r-sm); font: inherit; cursor: pointer; }
-.chat-recovery > span { display: block; margin-bottom: 8px; overflow-wrap: anywhere; }
-.chat-recovery button + button { margin-left: 6px; }
+.chat-recovery { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-recovery > span { flex: 0 0 100%; margin-bottom: 2px; overflow-wrap: anywhere; }
 .chat-edit-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 0 16px; color: var(--muted); font-size: var(--fs-sm); }
 .chat-edit-note button { flex: none; border: 0; padding: 6px 8px; border-radius: var(--r-sm); background: none; font: inherit; color: var(--text); cursor: pointer; }
 .chat-edit-note button:hover { background: var(--bg-hover); }
