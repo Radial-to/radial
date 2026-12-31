@@ -92,12 +92,43 @@ test('new project and empty chat pickers change native providers/models and reta
     assert.equal(await page.getByRole('button',{name:'Remove draft.txt',exact:true}).count(),1);
     assert.equal((await page.evaluate(id=>window.radial.nativeChatGet(id),id!)).engine,'cursor');
     const handoff = page.locator('#nativeChatExchange');
+    const returnToDraft = async () => {
+      await page.evaluate(dir => openProjectPath(dir), second);
+      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('#nativeChatInput')?.placeholder === 'Ask about second…');
+      assert.equal(await handoff.isVisible(), false);
+      await page.evaluate(dir => openProjectPath(dir), first);
+      await page.waitForFunction(id => document.getElementById('nativeChatToolbar')?.dataset.chatId === id, fresh);
+      assert.ok(await handoff.isVisible(), 'returning to the draft restores its context controls');
+    };
+    await returnToDraft();
+    const input = page.locator('#nativeChatInput');
+    const selection = () => input.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd));
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 13, 'backward'));
     await handoff.getByRole('button', {name: 'Add last exchange'}).click();
+    assert.equal(await selection(), 'smaller');
     const draft = await page.locator('#nativeChatInput').inputValue();
     assert.equal(draft, 'Previous request: Keep my draft\n\nCursor response: Cursor received the draft.\n\nTry a smaller logo');
     await page.locator('#nativeChatInput').fill(draft + ' please');
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.indexOf('smaller'), el.value.indexOf('smaller') + 7));
+    await returnToDraft();
+    // A file can disappear after the picker resolves it. The handoff must
+    // remain editable, including the option to remove the excerpt.
+    const file = path.join(first, 'brief.txt');
+    fs.writeFileSync(file, 'Draft brief');
+    await input.fill(draft + ' please\n@brief');
+    await page.getByRole('option', { name: 'brief.txt', exact: true }).click();
+    fs.unlinkSync(file);
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.indexOf('smaller'), el.value.indexOf('smaller') + 7));
+    await page.locator('#nativeChatSend').click();
+    await page.waitForFunction(() => document.getElementById('nativeChatStatus')?.dataset.state === 'error');
+    assert.equal(await input.inputValue(), draft + ' please\n');
+    assert.equal(await selection(), 'smaller');
+    assert.match((await page.locator('#nativeChatStatus').textContent())!, /brief\.txt/);
+    await page.getByRole('button', { name: 'Remove brief.txt', exact: true }).click();
+    assert.ok(await handoff.isVisible());
     await handoff.getByRole('button', { name: 'Remove context' }).click();
-    assert.equal(await page.locator('#nativeChatInput').inputValue(), 'Try a smaller logo please');
+    assert.equal(await selection(), 'smaller');
+    assert.equal(await page.locator('#nativeChatInput').inputValue(), 'Try a smaller logo please\n');
     await handoff.getByRole('button', { name: 'Add last exchange' }).click();
     await page.locator('#nativeChatInput').fill('Rewritten context');
     assert.equal(await handoff.isVisible(), false);

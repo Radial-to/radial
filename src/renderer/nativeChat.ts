@@ -707,7 +707,9 @@
   interface QueueHost extends HTMLElement { _signature?: string }
   function renderQueue(): void {
     const host = $('nativeChatQueue') as QueueHost, queued = current?.queue || [];
-    const signature = JSON.stringify([current?.id, queued, current?.queuePaused]);
+    // Queue entries are immutable. Editing removes the entry and a new
+    // submission gets a new ID. Don't serialize prompts and images per frame.
+    const signature = JSON.stringify([current?.id, queued.map(item => item.id), current?.queuePaused]);
     if (host._signature === signature) return;
     host._signature = signature; host.hidden = !queued.length;
     if (host.dataset.chat !== current?.id || !queued.length) { window.RadialFluidChat?.clear(host); host.replaceChildren(); }
@@ -902,8 +904,9 @@
   }
   // Offer the visible last exchange as editable text in the destination.
   // Never copy the provider prompt, hidden page context, tool I/O or past files.
-  let exchange: { target: string; provider: string; text: string; hasReply: boolean; inserted: boolean } | undefined;
-  function lastExchange(source: ChatSession, target: string): typeof exchange {
+  type Exchange = { provider: string; text: string; hasReply: boolean; inserted: boolean };
+  const exchanges = new Map<string, Exchange>();
+  function lastExchange(source: ChatSession): Exchange | undefined {
     let reply = '';
     for (let i = source.messages.length - 1; i >= 0; i--) {
       const m = source.messages[i];
@@ -914,27 +917,34 @@
       const excerpt = (text: string) => text.length <= 4000 ? text : text.slice(0, 4000) + '… [truncated]';
       const provider = providerLabels[source.engine];
       const text = 'Previous request: ' + excerpt(request) + (reply ? '\n\n' + provider + ' response: ' + excerpt(reply) : '');
-      return { target, provider, text: text.replace(/\r\n?/g, '\n') + '\n\n', hasReply: !!reply, inserted: false };
+      return { provider, text: text.replace(/\r\n?/g, '\n') + '\n\n', hasReply: !!reply, inserted: false };
     }
     return;
   }
   function checkExchange() {
+    if (!current) return;
+    const exchange = exchanges.get(current.id);
+    if (!exchange) return;
     // Once edited, that text belongs to the user. Never undo through an edit.
-    if (exchange?.inserted && !$('nativeChatInput').value.startsWith(exchange.text)) {
-      exchange = undefined;
+    if (current.messages.length || (!sending && exchange.inserted && !$('nativeChatInput').value.startsWith(exchange.text))) {
+      exchanges.delete(current.id);
       $('nativeChatExchange')!.hidden = true;
+      return;
     }
+    return exchange;
   }
   function toggleExchange() {
-    checkExchange();
-    if (!exchange || current?.id !== exchange.target || current.messages.length || loading || sending || switching || configuring || mode !== 'chat') return;
+    const exchange = checkExchange();
+    if (!exchange || !current || loading || sending || switching || configuring || mode !== 'chat') return;
     const input = $('nativeChatInput');
+    const { selectionStart, selectionEnd, selectionDirection } = input;
+    const offset = exchange.inserted ? -exchange.text.length : exchange.text.length;
     input.value = exchange.inserted ? input.value.slice(exchange.text.length) : exchange.text + input.value;
+    input.setSelectionRange(Math.max(0, selectionStart + offset), Math.max(0, selectionEnd + offset), selectionDirection);
     exchange.inserted = !exchange.inserted;
     input.dispatchEvent(new Event('input'));
     saveDraft(current.id);
     render(); input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
   }
   // Provider threads cannot be resumed by a different CLI. Copy only the
   // unsent draft into a fresh chat, leaving the source and its queue alone.
@@ -953,7 +963,8 @@
         return;
       }
       saveDraft(source);
-      exchange = lastExchange(current, chat.id);
+      const exchange = lastExchange(current);
+      if (exchange) exchanges.set(chat.id, exchange);
       saveDraft(chat.id);
       const files = composer.files(), refs = visualDrafts.get(source);
       if (refs) visualDrafts.set(chat.id, [...refs]);
@@ -1085,8 +1096,7 @@
     retry.disabled = busy || loading || switching || configuring;
     retry.hidden = recovery.hidden || !current?.messages.some(m => m.role === 'user');
     const note = $('nativeChatExchange')!;
-    if (exchange && (current?.id !== exchange.target || current.messages.length)) exchange = undefined;
-    checkExchange();
+    const exchange = checkExchange();
     note.hidden = !exchange;
     if (exchange) {
       note.querySelector('span')!.textContent = 'From ' + exchange.provider;
@@ -1096,8 +1106,9 @@
       toggle.title = exchange.inserted ? 'Keep your draft and remove the added text' : 'Add editable text from the previous chat. Nothing sends until you press Send.';
     }
 
-    $('nativeChatStatus').dataset.state = uiError || current?.error ? 'error' : current?.state || '';
-    $('nativeChatStatus').textContent = uiError || (current?.state === 'approval' && !current.approval && !current.nativeQuestion && !current.nativeInputNotice ? 'Waiting for your response' : '');
+    const queueProblem = current?.queuePaused && current.queueError?.message;
+    $('nativeChatStatus').dataset.state = uiError || current?.error || queueProblem ? 'error' : current?.state || '';
+    $('nativeChatStatus').textContent = uiError || (queueProblem ? 'Queue paused. ' + queueProblem : '') || (current?.state === 'approval' && !current.approval && !current.nativeQuestion && !current.nativeInputNotice ? 'Waiting for your response' : '');
     if (current?.pendingSettings && (current.pendingSettings.permissionMode !== 'full' || current.pendingSettings.model) && !uiError) $('nativeChatStatus').textContent += ($('nativeChatStatus').textContent ? ' · ' : '') + 'Changes apply to next message';
     window.RadialFluidChat?.sync();
     const nativeNotice = $('nativeChatTerminalNotice')!;
@@ -1210,7 +1221,11 @@
     }
     if (fromComposer) composer.closePicker();
     const attached = fromComposer ? composer.files() : files;
-    let text = prompt ?? $('nativeChatInput').value.trim(), displayText = label ?? text;
+    // The provider sees trimmed text (or a file-only prompt). If validation
+    // fails, restore what the user typed, including indentation and selection.
+    const input = $('nativeChatInput');
+    const draft = fromComposer ? { value: input.value, start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection, top: input.scrollTop } : undefined;
+    let text = prompt ?? input.value.trim(), displayText = label ?? text;
     if (!text.trim() && attached.length) text = displayText = 'Please review the attached files.';
     const refs = fromComposer && current ? visualDrafts.get(current.id) : undefined;
     if (refs?.length && text.trim()) { text = sourceFor(text, refs); visuals = marksFor(refs); }
@@ -1278,11 +1293,11 @@
       if (result.state === 'error') throw new Error(result.error || 'Could not send. Your message is still here to retry.');
       return true;
     } catch (error) {
-      if (fromComposer) { drafts.set(owner, displayText); composer.restore(attached, owner); }
+      if (draft) { drafts.set(owner, draft.value); cursors.set(owner, draft); composer.restore(attached, owner); }
       if ((current?.id || contextKey) === owner) {
         // A blocked Home request can also be retried in an empty panel. Show
         // only its short label, never the injected workspace instructions.
-        if (fromComposer) $('nativeChatInput').value = displayText;
+        if (draft) { input.value = draft.value; restoreCursor(owner); }
         else if (target.home && label && !hasDraft(owner) && !files.length && !visuals?.length) {
           $('nativeChatInput').value = label;
           drafts.set(owner, label);
@@ -1319,6 +1334,7 @@
   // A chat main deleted: out of the cache, the rail, the selection and the panel.
   function forget(id: string): void {
     const session = cache.get(id);
+    exchanges.delete(id);
     reading.delete(id); editBackups.delete(id); cursors.delete(id); cache.delete(id); termRecords.delete(id); seen.delete(id); visualDrafts.delete(id); drafts.delete(id); composer?.clear(id);
     if (session && selected.get(keyOf(session)) === id) saveSelection(keyOf(session), null);
     for (const [key, chat] of booted) if (chat === id) booted.delete(key);

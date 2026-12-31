@@ -874,6 +874,21 @@ class NativeChat {
       throw error;
     }
   }
+  private messageFiles(s: ChatSession, attachments: NativeChatAttachmentRef[]): ChatFile[] {
+    if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
+    return attachments.map(item => {
+      try {
+        const file = this.resources.describe(s, item.path);
+        if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.');
+        return file;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new Error(`Can’t find “${path.basename(item.path)}”. Restore the file or remove it from the message.`);
+        }
+        throw error;
+      }
+    });
+  }
   async send(id: string, text: string, displayText: string = text, attachments: NativeChatAttachmentRef[] = [], delivery: 'direct' | 'composer' | 'queueIfBusy' | 'fromQueue' = 'direct', visuals?: ChatVisualMark[]): Promise<ChatSession & { queued?: true }> {
     await this.restoring;
     const s = this.get(id);
@@ -891,8 +906,7 @@ class NativeChat {
     }
     if (this.stopping.has(id) || busy) throw new Error('Wait for this turn or stop it before sending another message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
-    if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
-    const files = attachments.map(item => { const file = this.resources.describe(s, item.path); if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.'); return file; });
+    const files = this.messageFiles(s, attachments);
     const prompt = text + (files.length ? '\n\nAttached files (read these local files for context):\n' + files.map(item => JSON.stringify(item.path)).join('\n') : '');
     const input: NativeChatInput[] = [{ type: 'text', text: prompt, text_elements: [] }, ...files.filter(item => item.mime.startsWith('image/')).map((item): NativeChatInput => ({ type: 'localImage', path: item.path }))];
     s.recovery = ''; s.unsupportedRequest = null;
@@ -936,8 +950,7 @@ class NativeChat {
     const s = this.get(id);
     if (s.archived || s.viewMode === 'terminal' || this.handoffs.has(id)) throw new Error('Switch to Chat before queuing a message.');
     if (typeof text !== 'string' || !text.trim() || text.length > 200000) throw new Error('Enter a message under 200,000 characters.');
-    if (!Array.isArray(attachments) || attachments.length > 10) throw new Error('Attach up to 10 files per message.');
-    const files = attachments.map(item => { const file = this.resources.describe(s, item.path); if (file.mime && file.size > 20 * 1024 * 1024) throw new Error('Previewable attachments must be under 20 MB.'); return file; });
+    const files = this.messageFiles(s, attachments);
     if ((s.queue || []).length >= 5) throw new Error('You can queue up to 5 messages.');
     s.queue ||= [];
     // Adding a follow-up must never release earlier work paused by Stop or recovery.
@@ -949,6 +962,7 @@ class NativeChat {
   removeQueued(id: string, messageId: string): ChatSession {
     const s = this.get(id);
     if (!s.queue?.some(item => item.id === messageId)) throw new Error('That message has already left the queue.');
+    if (s.queueError?.id === messageId) delete s.queueError;
     s.queue = s.queue.filter(item => item.id !== messageId); this.changed(s); return s;
   }
   reorderQueue(id: string, messageIds: string[]): ChatSession {
@@ -967,6 +981,7 @@ class NativeChat {
     // leave an idle chat with an error. An explicit Resume retries validation.
     if (s.state === 'error') s.state = 'idle';
     if (s.state === 'idle') s.error = '';
+    delete s.queueError;
     s.queuePaused = false;
     this.changed(s);
     this.scheduleQueue(s);
@@ -980,7 +995,14 @@ class NativeChat {
       if (this.closing || s.queuePaused || !s.queue?.length || s.state !== 'idle' || s.error || s.archived || (s.nativeTerminal && s.terminalHasInput) || this.handoffs.has(s.id) || this.starting.has(s.id) || this.stopping.has(s.id)) return;
       const next = s.queue.shift()!; this.changed(s); // the queue isn't empty: checked above
       try { await this.send(s.id, next.text, next.displayText, next.attachments, 'fromQueue', next.visuals); if ((s.state as ChatState) === 'error') { /* send changed it: TypeScript still has it 'idle' from the check above */ s.queuePaused = true; this.changed(s); } }
-      catch (error) { s.queue.unshift(next); s.queuePaused = true; s.error = (error as Error).message; this.changed(s); }
+      catch (error) {
+        // Nothing was submitted. Retrying the previous turn would replay
+        // unrelated work. Keep the error with the unsent queue entry.
+        s.queue.unshift(next);
+        s.queuePaused = true;
+        s.queueError = { id: next.id, message: (error as Error).message };
+        this.changed(s);
+      }
     }, 100));
   }
   async hydrate(s: ChatSession, transport: Pick<NativeChatTransport, 'request' | 'nativeTerminal'>): Promise<void> {

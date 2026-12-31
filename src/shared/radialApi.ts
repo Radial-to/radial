@@ -1288,6 +1288,8 @@ export interface ChatSummary {
   providerPersisted?: boolean;
   queue?: ChatQueuedMessage[];
   queuePaused?: boolean;
+  /** Validation failed before this queued request became a turn. */
+  queueError?: { id: string; message: string };
   pendingUserId?: string | null;
   lastSubmittedAt?: number;
   initialPrompt?: string;

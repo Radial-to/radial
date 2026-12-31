@@ -156,7 +156,9 @@ test('Resume rechecks missing files and keeps the rest of the queue in order', a
     fs.unlinkSync(file);
     await dispatch();
     assert.equal(s.queuePaused, true);
-    assert.ok(s.error);
+    assert.ok(!s.error, 'a missing attachment is not a failed provider turn');
+    assert.equal(s.queueError?.id, s.queue?.[0].id);
+    assert.match(s.queueError!.message, /notes\.txt/);
     assert.deepEqual(s.queue?.map(item => item.text), ['Review notes', 'Next']);
     f.chat.resumeQueue(s.id);
     await dispatch();
@@ -166,6 +168,7 @@ test('Resume rechecks missing files and keeps the rest of the queue in order', a
     f.chat.resumeQueue(s.id);
     await dispatch();
     assert.deepEqual(s.messages.map(m => m.text), ['Review notes']);
+    assert.equal(s.queueError, undefined);
     assert.equal(s.messages[0].attachments?.[0].name, 'notes.txt');
     assert.deepEqual(s.queue?.map(item => item.text), ['Next']);
   } finally { f.cleanup(); }
