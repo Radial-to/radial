@@ -24,8 +24,6 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 .rail-proj[data-home], .rail-recent.active { background: transparent; }
 .rail-proj[data-home]:hover, .rail-recent.active:hover { background: var(--bg-hover); }
 .rail-term { margin-left: 16px; padding-left: 15px; }
-.rail-term::before { content: ''; position: absolute; left: -1px; inset-block: 0; width: 1px; background: var(--border-strong); }
-.rail-term.active::before { background: var(--text); inset-block: 7px; width: 2px; border-radius: var(--r-pill); }
 .rail-foot { border-top: 1px solid var(--border); padding: 8px; }
 .rail-foot-btn { font-size: var(--fs-md); }
 .right-dock, html.light .right-dock { background: var(--bg-2); }
