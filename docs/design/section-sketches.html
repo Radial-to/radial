@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radial · Section studies</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; font: 14px/1.4 var(--font-sans, system-ui, sans-serif); color: var(--foreground, CanvasText) }
+main { max-width: 960px; margin: auto }
+button, input, select, textarea { font: inherit; color: inherit }
+button, select { cursor: pointer }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; background: none; border: 0; border-radius: 7px; padding: 0 10px; min-height: 32px; white-space: nowrap }
+button:disabled { opacity: .42; cursor: default }
+:focus-visible { outline: 2px solid #779dfc; outline-offset: 1px }
+[hidden] { display: none !important }
+svg { display: block; flex: none }
+nav { display: flex; gap: 5px; padding-bottom: 8px }
+nav button { min-height: 38px; font-weight: 500; flex: 1; color: var(--muted-foreground, inherit); border: 1px solid transparent }
+nav button:hover { background: color-mix(in srgb, currentColor 6%, transparent) }
+nav button[aria-pressed=true] { color: var(--foreground, inherit); background: var(--secondary, color-mix(in srgb, currentColor 10%, transparent)); border-color: var(--border, #87878740) }
+#tip { line-height: 20px; margin: 2px 0 14px; font-size: 13px; text-align: center }
+#app { background: #171717; color: #ececec; border-radius: var(--radius, 12px); overflow: hidden; border: 1px solid #363636; color-scheme: dark; font-size: 13px }
+.bar, .tools { display: flex; align-items: center; padding: 10px 12px; gap: 7px }
+.bar { background: #181818; min-height: 54px }
+.brand { padding: 0 4px; display: flex; align-items: center; gap: 10px; letter-spacing: -.2px; font-weight: 500 }
+.brand small { color: #aaa; font-size: 12px; font-weight: 400 }
+.spacer { flex: 1 }
+.segment { display: flex; border-radius: 8px; background: #222; border: 1px solid #353535; padding: 2px; gap: 1px }
+.segment button { min-height: 28px; padding: 0 8px; border-radius: 5px; color: #bdbdbd }
+.segment [aria-pressed=true] { background: #424242; color: white; box-shadow: 0 1px 2px #0003 }
+.bar button:hover:enabled, .tools button:hover:enabled { background: #383838 }
+#attach { background: #ededed; color: #171717; font-weight: 550; padding: 0 12px; margin-left: 3px }
+#attach:hover:enabled { background: #fff }
+#canvas { background: #101010 }
+#page { --blue: #4262cd; --paper: #f8f5eb; --ink: #213e35; color: var(--ink); background: var(--paper); margin: auto; container-type: inline-size; display: flex; flex-direction: column }
+#page.phone { max-width: 316px }
+.hero { position: relative; height: 150px; overflow: hidden; background: #304b43; color: #fffcf0 }
+.art { position: absolute; inset: 0; width: 100%; height: 100% }
+.hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #0a221c91, transparent 68%), linear-gradient(0deg,#10292055,transparent 75%) }
+.journal, .heroCopy { position: absolute; left: 5.5%; z-index: 1 }
+.journal { top: 15px; font: bold 18px Georgia,serif; letter-spacing: -.6px; display: flex; align-items: center; gap: 6px }
+.heroCopy { bottom: 17px }
+.kicker { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.65px; line-height: 1.4 }
+.headline, .stories, .featureTitle { font-family: Georgia, 'Times New Roman', serif; font-weight: 400; letter-spacing: -.045em; line-height: 1.06 }
+.headline { font-size: clamp(28px,6.1cqw,48px); margin-top: 3px }
+.stories { padding: 20px 5.5%; font-size: clamp(23px,4.1cqw,32px); display: flex; align-items: center; justify-content: space-between }
+.stories small { font: 12px system-ui; letter-spacing: normal }
+#slot { position: relative; border-block: 1px solid #7892ee; background: #fbfbff }
+#slot.last { order: 2 }
+#board { height: 286px; position: relative; background: radial-gradient(#d6dce9 .8px,transparent 1px) center / 15px 15px; user-select: none; touch-action: none; cursor: crosshair }
+.box { position: absolute; display: flex; flex-direction: column; gap: 6px; font-size: 13px; text-align: center; background: #eef2ffdc; color: #3a54ac; border: 1.3px dashed #738cdd; border-radius: 4px; min-height: 0; padding: 2px 6px; cursor: grab; white-space: normal }
+.box:hover { background: #e7edff }
+.box.sel { border: 1.5px solid var(--blue); background: #e4ebffeb; z-index: 2; box-shadow: 0 0 0 .5px var(--blue) }
+.box span { max-width: 100%; max-height: 100%; overflow: hidden; overflow-wrap: anywhere }
+.sel::before, .handle { position: absolute; width: 9px; height: 9px; border: 1px solid var(--blue); background: white; border-radius: 1px; content: '' }
+.sel::before { top: -5px; left: -5px }
+.handle { bottom: -5px; right: -5px; cursor: nwse-resize }
+.handle::after { position: absolute; inset: -10px; content: '' }
+.tools { min-height: 58px; flex-wrap: wrap }
+.tools label { display: flex; align-items: center; gap: 8px; color: #bcbcbc; flex: 1; min-width: 110px }
+.tools input, textarea { min-width: 0; background: #232323; border: 1px solid #414141; border-radius: 7px; color: #f0f0f0; padding: 7px 9px }
+.tools input { width: 100%; flex: 1 }
+.tools button { background: #2a2a2a }
+.tools button.icon { background: transparent; padding: 0 8px }
+#placement { background: none; color: #ddd }
+#placement:hover { background: #303030 }
+.gap { display: none; background: linear-gradient(transparent 49%, #7892ee 49% 51%, transparent 51%); padding: 12px; justify-content: center }
+.placing .gap { display: flex }
+.placing #slot { display: none }
+.gap button { background: #3754ba; color: white; box-shadow: 0 0 0 5px var(--paper) }
+.gap button:hover { background: #263f99 }
+#board:empty::before { content: 'Drag to draw your first box'; position: absolute; top: 47%; width: 100%; text-align: center; color: #526396 }
+#page.phone #board { display: flex; flex-direction: column; gap: 9px; padding: 18px; cursor: auto; height: auto; min-height: 190px }
+#page.phone .box { position: static; width: 100% !important; height: auto !important; min-height: 40px; cursor: text; padding: 8px }
+#page.phone .box.photo { min-height: 92px }
+#page.phone .sel::before, #slot[inert] .sel::before, #slot[inert] #scene { display: none }
+#slot[inert] #repeat button { background: none; border-color: transparent }
+#slot[inert] #divider { visibility: hidden }
+#draft strong { display: inline-flex; gap: 6px; align-items: center }
+#split { display: flex; margin: 0 5.5%; padding: 28px 0; align-items: stretch; min-height: 286px; position: relative }
+#split.reverse { flex-direction: row-reverse }
+#photo { position: relative; flex: 0 0 calc(var(--share) - 16px); min-height: 205px; overflow: hidden; background: #e8deca }
+#photo svg { height: 100%; width: 100% }
+#copy { margin-block: auto; flex: 1; min-width: 0; padding: 12px 0; text-align: left }
+#copy p { font: 14px/1.5 Georgia,serif; margin: 10px 0 16px; max-width: 31ch }
+.featureTitle { font-size: clamp(25px,4.8cqw,42px); margin-top: 9px }
+.read { border-bottom: 1px solid; padding-bottom: 3px; font-size: 12px; font-weight: 500 }
+#divider { position: relative; flex: 0 0 32px; display: grid; place-items: center; color: #fff; cursor: ew-resize; touch-action: none }
+#divider::before { content: ''; position: absolute; height: 100%; width: 1px; background: var(--blue) }
+#divider span { z-index: 1; border-radius: 12px; padding: 7px 2px; background: var(--blue) }
+#divider input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: inherit; margin: 0; z-index: 2; touch-action: none }
+#divider:focus-within { outline: 2px solid #86aaff }
+#repeat { margin: 24px 5.5%; position: relative; min-height: 238px; background: #223c32; color: #fff9e6; display: flex; flex-direction: column; align-items: start; justify-content: end; padding: 70px 16px 16px }
+#repeat::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg,#091e1acc, transparent 80%); pointer-events:none }
+#repeat button { z-index: 1; white-space: normal; text-align: left; justify-content: start; padding: 3px 6px; border-radius: 3px; max-width: 100%; overflow-wrap: anywhere; min-height: 28px; border: 1px dashed #ffffffa0 }
+#repeat .featureTitle { margin: 4px 0 0; font-size: clamp(25px,5.4cqw,42px) }
+#repeat button:hover, #repeat button[aria-pressed=true] { background: #17292266; border: 1px solid #fff }
+#repeat #scene { position: absolute; right: 14px; top: 14px; background: #15241ce8; border-radius: 7px; padding: 7px 10px; border: none }
+#draft { border-top: 1px solid #424242; padding: 14px 16px }
+#draft strong { font-weight: 550 }
+#summary { color: #c5c5c5; font-size: 12px; overflow-wrap: anywhere; margin: 6px 0 12px }
+textarea { width: 100%; resize: vertical; display: block; min-height: 72px; font-size: 14px }
+#draft button { padding: 0; color: #ddd }
+#draft button:hover { text-decoration: underline }
+.draftHead { display: flex; align-items: center; gap: 8px }
+#note { display: block; text-align: center; margin-top: 10px; font-size: 12px; color: var(--muted-foreground, inherit) }
+@container (max-width: 490px) {
+  .hero { height: 122px }
+  .journal { font-size: 16px }
+  #split, #split.reverse { flex-direction: column; gap: 14px; padding-block: 18px }
+  #split.reverse { flex-direction: column-reverse }
+  #divider { display: none }
+  #photo { flex-basis: 135px; min-height: 135px }
+  #copy { padding: 0 }
+  #copy p { margin: 6px 0 9px }
+  #board { height: 315px }
+  .box { font-size: 12px }
+  .stories { padding-block: 15px }
+}
+@media (max-width: 550px) {
+  .brand small, .optional, .tools label span { display: none }
+  .bar, .tools { padding: 8px; gap: 4px }
+  nav button { font-size: 13px; gap: 5px; padding-inline: 4px }
+  #editor { order: 1; flex-basis: 100% }
+  #placement { padding-inline: 4px }
+  .tools button { padding-inline: 8px }
+  .tools input, textarea { font-size: 16px }
+  .draftHead { flex-wrap: wrap }
+  #tip { min-height: 40px; font-size: 13px }
+}
+@media (max-width: 385px) {
+  .brand span, nav svg { display: none }
+  .bar button { padding-inline: 6px }
+}
+</style>
+</head>
+<body>
+<main id="radial-study">
+  <nav aria-label="Section tool">
+    <button data-mode="0" data-icon="sketch">Sketch</button>
+    <button data-mode="1" data-icon="split">Arrange</button>
+    <button data-mode="2" data-icon="copy">Remix</button>
+  </nav>
+  <p id="tip" aria-live="polite"></p>
+  <div id="app">
+    <div class="bar">
+      <div class="brand">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M1 12A11 11 0 0 1 12 1Q6 4 5 9L18 1.8 3.5 14Q1 16 1 12M23 12A11 11 0 0 1 12 23q6-3 7-8L6 22.2 20.5 10Q23 8 23 12"/>
+        </svg>
+        <span>Ridgeline</span><small>/journal</small>
+      </div>
+      <div class="spacer"></div>
+      <button id="undo" data-icon="undo" aria-label="Undo last edit" disabled></button>
+      <div class="segment" aria-label="Preview width">
+        <button id="wide" data-icon="wide" aria-label="Desktop" aria-pressed="true"></button>
+        <button id="narrow" data-icon="phone" aria-label="Phone" aria-pressed="false"></button>
+      </div>
+      <button id="attach" data-icon="chat">Add to Chat</button>
+    </div>
+    <div id="canvas">
+      <div id="page">
+        <div class="hero">
+          <div id="cover"></div>
+          <div class="journal">
+            <svg width="31" height="19" viewBox="0 0 31 19" aria-hidden="true"><path d="M1 17 11 3l4 6 5-8 10 16H1m8 0 6-8m-1 8 6-9 5 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            Ridgeline
+          </div>
+          <div class="heroCopy"><div class="kicker">Field journal &nbsp; / &nbsp; Vol. 08</div><div class="headline">Above the tree line</div></div>
+        </div>
+        <div class="gap"><button data-place="0" data-icon="plus">Insert after cover</button></div>
+        <div id="slot">
+          <div id="board" aria-label="Section sketch"></div>
+          <div id="split" hidden>
+            <div id="photo"></div>
+            <label id="divider"><span data-icon="grip"></span>
+              <input id="ratio" type="range" min="30" max="70" step="1" aria-label="Image width in percent">
+            </label>
+            <div id="copy">
+              <div class="kicker">Trail guide &nbsp; / &nbsp; Oregon</div>
+              <div class="featureTitle">The quiet coast</div>
+              <p>A three-day walk through spruce forests and along the headlands of Cape Perpetua.</p>
+              <span class="read">Explore the route &nbsp; ↗</span>
+            </div>
+          </div>
+          <div id="repeat" hidden>
+            <div id="repeatArt"></div>
+            <button id="scene" data-icon="image">Swap landscape</button>
+            <button id="subtitle" class="kicker"></button>
+            <button id="title" class="featureTitle"></button>
+          </div>
+        </div>
+        <div class="stories">Latest stories <small>View all &nbsp; ↗</small></div>
+        <div class="gap"><button data-place="1" data-icon="plus">Insert after latest stories</button></div>
+      </div>
+    </div>
+    <div class="tools" id="tools">
+      <button id="placement" data-icon="move">Move section</button>
+      <button id="clear">Start blank</button>
+      <button id="add" data-icon="plus">Box</button>
+      <label id="editor"><span>Label</span><input id="name" aria-label="Box label" maxlength="60" autocomplete="off"></label>
+      <button id="remove" class="icon" data-icon="trash" aria-label="Remove selected box"></button>
+      <div id="space" class="spacer"></div>
+      <output id="percent" for="ratio"></output>
+      <button id="swap" data-icon="flip">Swap sides</button>
+      <button id="clone" data-icon="undo">Restore cover</button>
+    </div>
+    <div id="draft" hidden>
+      <div class="draftHead">
+        <strong data-icon="clip"> Section draft</strong>
+        <div class="spacer"></div>
+        <button id="back" data-icon="sketch">Edit section</button>
+      </div>
+      <p id="summary" aria-live="polite"></p>
+      <textarea aria-label="Instructions for Chat" id="prompt" rows="2"></textarea>
+    </div>
+  </div>
+  <small id="note">Interactive concept · Edits stay here. Nothing is sent to an agent.</small>
+</main>
+<script>
+const root = document.getElementById('radial-study')
+const get = id => root.querySelector('#' + id)
+const paths = {
+  move: 'M12 2v20M7 7l5-5 5 5M7 17l5 5 5-5',
+  sketch: 'M5 3h4m4 0h4M3 5v4m0 4v4m2 4h4m9-10 3 3-7 7h-3v-3zM21 5v2',
+  split: 'M4 4h16v16H4zM13 4v16',
+  copy: 'M8 8h13v13H8zM4 16H3V3h13v1',
+  undo: 'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 0 12',
+  wide: 'M3 4h18v13H3zM12 17v4m-5 0h10',
+  phone: 'M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1M11 18h2',
+  chat: 'M5 4h14q2 0 2 2v10q0 2-2 2h-7l-5 4v-4H5q-2 0-2-2V6q0-2 2-2M8 9h8m-8 4h5',
+  plus: 'M4 12h16M12 4v16',
+  trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  image: 'M3 4h18v16H3zM4 18l6-7 4 4 2-2 5 5M15 9a1.3 1.3 0 1 0 .1 0',
+  flip: 'M3 8h17l-4-4M21 16H4l4 4',
+  grip: 'M8 8l-4 4 4 4m8-8 4 4-4 4',
+  clip: 'M20 11 11 20a6 6 0 0 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l9-9',
+}
+function icon(key, size=16) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key]}"/></svg>`
+}
+root.querySelectorAll('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)))
+// Original, local sample artwork. The two scenes share the same horizon.
+function landscape(coast, close=false) {
+  const trees = Array.from({length: 66}, (_,i) => {
+    const x = i*9-4, y = 194-Math.abs(x-335)*.23
+    const scale = .3 + Math.cos(i*17)**2 * .8
+    return `<path transform="translate(${x} ${y}) scale(${scale})" d="M0-38 7-17 4-18 10-5 6-7 13 7H-13L-6-7-10-5-4-18-7-17Z"/>`
+  }).join('')
+  return `<svg class="art" viewBox="${close?'230 0 345 224':'0 0 580 220'}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <rect width="580" height="220" fill="${coast?'#e6c49b':'#e6d6b9'}"/>
+    <circle cx="422" cy="86" r="31" fill="${coast?'#ffefc7':'#eb8958'}"/>
+    <path fill="#fff5cf" opacity=".65" d="M243 67h114l-34-4-6-4-13 1-17-5-9 6zm199 13h105l-26-5-12 1-11-5-17 5z"/>
+    <path fill="#a5ad98" d="M0 105 110 54 189 105 240 85 258 90 292 70 372 102 410 96 444 108 501 68 514 75 565 48 580 54V220H0Z"/>
+    <path fill="#6e8c80" d="M0 48 120 86 201 66 222 77 241 66 253 69 295 42 315 65 331 72 380 114 470 129 560 74 580 76V220H0Z"/>
+    <path fill="#f7edd3" d="M240 77 295 42 327 71 304 58 311 70 295 57 273 78 283 59Z"/>
+    <path fill="#3e685f" d="M0 45 108 85 180 83 210 103 248 99 274 110 294 96 351 127 383 132 425 150 527 110 551 89 580 82V220H0Z"/>
+    ${coast?`<path fill="#8ab7ac" d="M0 116H580V220H0Z"/><path fill="#f8e7bd" d="M355 126h125l-74 3zm50 10h103l-89 3zm-59 15h111l-37 3zm79 24h100l-91 3Z"/>
+      <path fill="#305c56" d="M0 87 279 107 363 129 307 141 378 150 303 175 416 195 394 220H0ZM580 85 534 129 478 147 580 150ZM435 164l12-22 15 20Z"/>
+      <path fill="#193c37" d="M0 80 250 138 290 133 325 151 264 159 389 189 319 210 473 220H0ZM580 159 492 185 464 220H580Z"/>`
+      :`<path fill="#94b5ac" d="M230 141H580V220H192Z"/><path fill="#ecd9af" d="M322 149h145l-40 2zm70 11h97l-53 2zm-86 9h101l-51 2Z"/>
+      <g fill="#264c43">${trees}<path d="M0 113 346 183 580 127V220H0Z"/></g>
+      <path fill="#143c35" d="M0 97 70 130 191 135 287 182 368 204 530 148 580 146V220H0Z"/>`}
+    <path fill="none" stroke="#273e34" stroke-width="1.4" d="M356 81q4 0 6 4 1-5 6-6m-3-8q4-1 6 3 2-4 6-5m1 12q3 0 5 3 1-4 5-4"/>
+  </svg>`
+}
+get('cover').innerHTML = landscape(false)
+get('photo').innerHTML = landscape(true,true)
+const board = get('board')
+const nameInput = get('name')
+let mode = 0, phone = false, draft = false, placing = false, drag = null
+const studies = [
+  { boxes: [
+    { x:6, y:12, w:43, h:76, text:'Coastal landscape', photo:true },
+    { x:54, y:17, w:39, h:18, text:'The quiet coast' },
+    { x:54, y:40, w:39, h:23, text:'Short trail description' },
+    { x:54, y:68, w:26, h:15, text:'Explore route ↗' }
+  ], selected:0 },
+  { width:54, reverse:false },
+  { title:'Above the tree line', subtitle:'Field journal / Vol. 08', selected:'title', coast:false }
+]
+const messages = [
+  'Build a trail guide in this spot. Use the sketch for proportions and match the journal’s type and spacing.',
+  'Add this trail guide here. Keep the image crop and use the existing link style.',
+  'Use the cover as a starting point. Keep its typography and use the edits I marked.'
+]
+const historyByMode = [[],[],[]]
+for (const study of studies) study.place = 0
+const model = () => studies[mode]
+const selected = () => model().boxes[model().selected]
+const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n))
+function checkpoint() {
+  const stack = historyByMode[mode]
+  stack.push(structuredClone(model()))
+  if (stack.length > 60) stack.shift()
+  get('undo').disabled = false
+}
+function updateBox(el,b) {
+  Object.assign(el.style,{ left:b.x+'%', top:b.y+'%', width:b.w+'%', height:b.h+'%' })
+  const large = el.clientHeight>78 && el.clientWidth>90
+  if (b.photo && large && !el.querySelector('svg')) el.insertAdjacentHTML('afterbegin',icon('image',26))
+  if (!large) el.querySelector('svg')?.remove()
+  el.querySelector('span').textContent = b.text || 'Untitled'
+  el.setAttribute('aria-label',b.text || 'Untitled box')
+}
+function readingOrder() {
+  return model().boxes.map((b,i) => ({...b,i})).sort((a,b) => a.y-b.y || a.x-b.x)
+}
+function boxes() {
+  board.replaceChildren()
+  const order = readingOrder()
+  model().boxes.forEach((b,i) => {
+    const el = document.createElement('button')
+    el.className = b.photo ? 'box photo' : 'box'
+    if (phone) el.style.order = order.findIndex(box => box.i===i)
+    el.dataset.idx = i
+    el.innerHTML = '<span></span>'
+    board.append(el)
+    updateBox(el,b)
+  })
+  selectBox(model().selected)
+}
+function selectBox(i) {
+  model().selected = i
+  for (const el of board.children) {
+    const active = +el.dataset.idx === i
+    el.classList.toggle('sel', active)
+    el.setAttribute('aria-pressed',active)
+    el.querySelector('.handle')?.remove()
+    if (active && !phone && !draft) el.insertAdjacentHTML('beforeend','<i class="handle"></i>')
+  }
+  get('remove').disabled = nameInput.disabled = !selected()
+  nameInput.value = selected()?.text || ''
+  get('attach').disabled = !model().boxes.length && !draft
+}
+function layout() {
+  const s = studies[1]
+  get('split').style.setProperty('--share',s.width+'%')
+  get('split').classList.toggle('reverse',s.reverse)
+  get('ratio').value = s.width
+  get('percent').textContent = 'Image ' + s.width + '%'
+  get('swap').lastChild.textContent = phone || get('page').clientWidth<=490 ? 'Swap order' : 'Swap sides'
+}
+function remix() {
+  const s = studies[2]
+  get('repeatArt').innerHTML = landscape(s.coast)
+  for (const key of ['title','subtitle']) {
+    get(key).textContent = s[key] || (key==='title'?'Add title':'Add caption')
+    get(key).setAttribute('aria-pressed',key===s.selected)
+  }
+  nameInput.value = s[s.selected]
+}
+function describe() {
+  const s = model()
+  const position = s.place ? 'After Latest stories' : 'Between the cover and Latest stories'
+  let description
+  if (mode===0) {
+    description = 'Desktop sketch, listed in mobile reading order — ' + readingOrder().map(b => {
+      const center = b.x+b.w/2
+      const side = center < 40 ? 'left' : center > 60 ? 'right' : 'center'
+      return `${b.text || 'Untitled'} (${side}, ${Math.round(b.w)}% wide)`
+    }).join(' · ')
+  } else if (mode===1) {
+    description = `Coast image on the ${s.reverse?'right':'left'} at ${s.width}% width. Stack ${s.reverse?'text':'image'} first on mobile.`
+  } else {
+    description = `Copy the journal cover with the ${s.coast?'coastal':'mountain'} landscape. ${s.subtitle} · ${s.title}`
+  }
+  get('summary').textContent = `/journal · ${position} — ${description}`
+}
+function render() {
+  root.querySelectorAll('[data-mode]').forEach(el => el.setAttribute('aria-pressed',mode===+el.dataset.mode))
+  get('page').classList.toggle('phone',phone)
+  get('wide').setAttribute('aria-pressed',!phone)
+  get('narrow').setAttribute('aria-pressed',phone)
+  get('slot').classList.toggle('last',!!model().place)
+  get('page').classList.toggle('placing',placing)
+  get('slot').inert = draft
+  get('tools').hidden = draft || placing
+  get('attach').hidden = draft || placing
+  get('draft').hidden = !draft
+  get('undo').disabled = !historyByMode[mode].length
+  get('undo').hidden = draft || placing
+  get('attach').disabled = nameInput.disabled = false
+  for (const id of ['board','add','remove','clear']) get(id).hidden = mode!==0
+  get('clear').disabled = !studies[0].boxes.length
+  for (const id of ['split','swap','percent','space']) get(id).hidden = mode!==1
+  for (const id of ['repeat','clone']) get(id).hidden = mode!==2
+  get('editor').hidden = mode===1
+  get('editor').querySelector('span').textContent = mode===0?'Label':'Text'
+  nameInput.setAttribute('aria-label',mode===0?'Box label':'Cover text')
+  if (mode===0) boxes()
+  if (mode===1) layout()
+  if (mode===2) remix()
+  const narrow = get('page').clientWidth<=490
+  get('tip').textContent = placing ? 'Choose a gap. Your section will move there with all your edits.' :
+    draft ? 'Review the attached section and edit the prompt. Go back to adjust the layout.' : [
+    phone ? 'Phone preview. Select a box to rename it or return to desktop to draw.' :
+    'Drag to draw. Select a box and type to label it, or drag it to line up with another box.',
+    narrow ? 'Try the mobile reading order. Swap the image and text to see which should come first.' :
+      'Drag the divider to balance image and text. Swap sides or check the phone layout.',
+    'Start with a copy of the cover. Swap the landscape and select text to rewrite it below.'
+  ][mode]
+  if (draft) {
+    describe()
+    get('prompt').value = messages[mode]
+  }
+}
+root.querySelectorAll('[data-mode]').forEach(el => el.onclick = () => {
+  mode = +el.dataset.mode
+  draft = placing = false
+  render()
+})
+get('wide').onclick = () => { phone = false; render() }
+get('narrow').onclick = () => { phone = true; render() }
+get('placement').onclick = () => { placing = true; render() }
+root.querySelectorAll('[data-place]').forEach(el => el.onclick = () => {
+  if (model().place!==+el.dataset.place) checkpoint()
+  model().place = +el.dataset.place
+  placing = false
+  render()
+})
+get('clear').onclick = () => {
+  checkpoint()
+  model().boxes = []
+  model().selected = -1
+  phone = false
+  render()
+}
+get('undo').onclick = () => {
+  studies[mode] = historyByMode[mode].pop()
+  render()
+}
+get('attach').onclick = () => { draft = true; render(); get('prompt').focus({preventScroll:true}) }
+get('back').onclick = () => { draft = false; render(); get('attach').focus({preventScroll:true}) }
+get('prompt').oninput = e => { messages[mode] = e.target.value }
+function editLabel() {
+  nameInput.focus({preventScroll:true})
+  nameInput.select()
+}
+nameInput.onfocus = () => { nameInput.dataset.edited = '' }
+nameInput.oninput = () => {
+  if (!nameInput.dataset.edited) checkpoint()
+  nameInput.dataset.edited = 'yes'
+  if (mode===0) {
+    selected().text = nameInput.value
+    updateBox(board.children[model().selected],selected())
+  } else {
+    const key = model().selected
+    model()[key] = nameInput.value
+    get(key).textContent = nameInput.value || (key==='title'?'Add title':'Add caption')
+  }
+}
+nameInput.onkeydown = e => { if (e.key==='Enter') nameInput.blur() }
+function newBox(b) {
+  checkpoint()
+  model().selected = model().boxes.push({...b,text:'New box'})-1
+  get('clear').disabled = false
+  boxes()
+}
+get('add').onclick = () => {
+  const n = model().boxes.length
+  newBox({x:n%2?54:6,y:6+(Math.floor(n/2)*22)%75,w:38,h:16})
+  editLabel()
+}
+get('remove').onclick = () => {
+  checkpoint()
+  const s = model()
+  s.boxes.splice(s.selected,1)
+  s.selected = Math.min(s.selected,s.boxes.length-1)
+  render()
+}
+board.onkeydown = e => {
+  const el = e.target.closest('.box')
+  if (!el) return
+  selectBox(+el.dataset.idx)
+  if (e.key==='Delete' || e.key==='Backspace') {
+    e.preventDefault()
+    get('remove').click()
+    return
+  }
+  if (!e.key.startsWith('Arrow')) return
+  e.preventDefault()
+  checkpoint()
+  const b = selected()
+  const dx = (e.key==='ArrowRight') - (e.key==='ArrowLeft')
+  const dy = (e.key==='ArrowDown') - (e.key==='ArrowUp')
+  if (e.shiftKey) {
+    b.w = clamp(b.w+dx,14,99-b.x)
+    b.h = clamp(b.h+dy,12,99-b.y)
+  } else {
+    b.x = clamp(b.x+dx,1,99-b.w)
+    b.y = clamp(b.y+dy,1,99-b.h)
+  }
+  updateBox(el,b)
+}
+board.onclick = e => {
+  if (e.detail===0 && e.target.closest('.box')) {
+    selectBox(+e.target.closest('.box').dataset.idx)
+    editLabel()
+  }
+}
+function point(e) {
+  const r = board.getBoundingClientRect()
+  return { x:clamp((e.clientX-r.left)*100/r.width,1,99), y:clamp((e.clientY-r.top)*100/r.height,1,99) }
+}
+// Align nearby edges without forcing a grid on an intentionally rough sketch.
+function snap(value, extent, edges, pixels) {
+  let offset = 0, distance = 5 * 100 / pixels
+  for (const edge of edges) {
+    for (const at of [value,value+extent]) {
+      if (Math.abs(edge-at) < distance) {
+        offset = edge-at
+        distance = Math.abs(offset)
+      }
+    }
+  }
+  return value + offset
+}
+board.onpointerdown = e => {
+  if (!e.isPrimary || e.button!==0) return
+  const el = e.target.closest('.box')
+  if (!el && phone) return
+  const type = !el ? 'draw' : e.target.closest('.handle') ? 'resize' : 'move'
+  if (el) selectBox(+el.dataset.idx)
+  board.setPointerCapture(e.pointerId)
+  const others = model().boxes.filter(b => !el || b!==selected())
+  drag = { ...point(e), type, start:{...selected()}, changed:false,
+    xs: [5.5,94.5,...others.flatMap(b => [b.x,b.x+b.w])],
+    ys: others.flatMap(b => [b.y,b.y+b.h]) }
+}
+board.onpointermove = e => {
+  if (!drag || !board.hasPointerCapture(e.pointerId) || phone) return
+  const p = point(e)
+  const dx = p.x-drag.x, dy = p.y-drag.y
+  if (!drag.changed) {
+    if (Math.hypot(dx,dy)<1) return
+    if (drag.type==='draw') newBox({x:1,y:1,w:14,h:12})
+    else checkpoint()
+    drag.changed = true
+  }
+  const b = selected(), start = drag.start
+  if (drag.type==='draw') {
+    b.w = Math.max(14,Math.abs(dx))
+    b.h = Math.max(12,Math.abs(dy))
+    b.x = Math.min(99-b.w,Math.min(drag.x,p.x))
+    b.y = Math.min(99-b.h,Math.min(drag.y,p.y))
+  } else if (drag.type==='resize') {
+    b.w = clamp(snap(start.x+start.w+dx,0,drag.xs,board.clientWidth)-b.x,14,99-b.x)
+    b.h = clamp(snap(start.y+start.h+dy,0,drag.ys,board.clientHeight)-b.y,12,99-b.y)
+  } else {
+    b.x = clamp(snap(start.x+dx,b.w,drag.xs,board.clientWidth),1,99-b.w)
+    b.y = clamp(snap(start.y+dy,b.h,drag.ys,board.clientHeight),1,99-b.h)
+  }
+  updateBox(board.children[model().selected],b)
+}
+board.onpointerup = () => {
+  if (!drag) return
+  if ((drag.type==='draw')===drag.changed) editLabel()
+  drag = null
+}
+board.onlostpointercapture = () => { drag = null }
+const ratio = get('ratio')
+ratio.onpointerdown = e => {
+  e.preventDefault()
+  checkpoint()
+  ratio.setPointerCapture(e.pointerId)
+}
+ratio.onpointermove = e => {
+  if (!ratio.hasPointerCapture(e.pointerId)) return
+  const r = get('split').getBoundingClientRect()
+  const fraction = (e.clientX-r.left)/r.width
+  model().width = clamp(Math.round(100*(model().reverse ? 1-fraction : fraction)),30,70)
+  layout()
+}
+ratio.oninput = () => {
+  checkpoint()
+  model().width = +ratio.value
+  layout()
+}
+get('swap').onclick = () => { checkpoint(); model().reverse = !model().reverse; layout() }
+get('scene').onclick = () => { checkpoint(); model().coast = !model().coast; remix() }
+for (const key of ['title','subtitle']) {
+  get(key).onclick = () => { model().selected = key; remix(); editLabel() }
+}
+get('clone').onclick = () => {
+  checkpoint()
+  Object.assign(model(),{title:'Above the tree line',subtitle:'Field journal / Vol. 08',coast:false,selected:'title'})
+  remix()
+  editLabel()
+}
+render()
+</script>
+</body>
+</html>
