@@ -180,6 +180,80 @@ for (const engine of ['claude', 'cursor'] satisfies ChatEngine[]) test(`${engine
     const terminals = await page.evaluate(() => window.radial.termList(null));
     assert.equal(terminals.find(terminal => terminal.id === initial.terminalId)?.alive, true);
     assert.equal(await page.evaluate(() => window.viewTestConfirmations), 0);
+
+    // A real Terminal draft must stay put. A Chat-only user can continue
+    // without typing into that CLI, losing either draft or resending anything.
+    await view('terminal');
+    await page.evaluate(terminalId => window.radial.termInput(terminalId, 'Keep my terminal note'), initial.terminalId);
+    await waitForSession(current => current.terminalHasInput);
+    await view('chat');
+    await page.locator('#nativeChatTerminalNotice').getByRole('button', { name: 'New chat' }).click();
+    await page.waitForFunction(id => document.getElementById('nativeChatToolbar')!.dataset.chatId !== id, id);
+    assert.equal(await page.locator('#nativeChatInput').inputValue(), 'Unsent GUI draft');
+    assert.equal(await page.locator('#nativeChatTerminalNotice').isVisible(), false);
+    assert.equal(await page.locator('.native-chat-message').count(), 0);
+    assert.equal((await session()).terminalHasInput, true);
+    assert.equal(fixtureState().draft, 'Keep my terminal note');
+    assert.equal(fixtureState().prompts.length, 2);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Chat can cancel an unsent request behind a Terminal draft and continue without replay', { timeout: 45000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-waiting-draft-'));
+  fs.writeFileSync(path.join(dir, 'radial-store.json'), JSON.stringify({ projectsDir: dir, recents: [], session: { open: [], active: null } }));
+  const app = await launchApp({
+    executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
+    args: process.env.RADIAL_APP_PATH ? [] : ['.'],
+    env: { ...process.env, RADIAL_USERDATA: dir, CURSOR_CONFIG_DIR: path.join(dir, 'cursor'),
+      RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CURSOR: path.resolve('test/fixtures/native-interactive.cjs'),
+      RADIAL_NATIVE_FIXTURE_WAIT: '1', RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' },
+  });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(12000);
+    await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
+    await page.evaluate(() => window.RadialNativeChat.createFor(homeTab, 'cursor'));
+    const id = (await page.locator('#nativeChatToolbar').getAttribute('data-chat-id'))!;
+    const input = page.locator('#nativeChatInput');
+    await input.fill('Waiting for startup');
+    await page.locator('#nativeChatSend').click();
+    async function until(predicate: (chat: ChatSession) => boolean) {
+      const deadline = Date.now() + 12000;
+      do {
+        const chat = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+        if (predicate(chat)) return chat;
+        await delay(50);
+      } while (Date.now() < deadline);
+      assert.fail('The expected native session state did not arrive');
+    }
+    const source = await until(chat => !!chat.terminalId && !!chat.nativePendingPrompt);
+    const stateFile = path.join(dir, 'native-fixture', source.threadId + '.state.json');
+    await until(() => fs.existsSync(stateFile));
+    await input.fill('Separate follow-up');
+    await page.locator('[data-chat-view=terminal]').click();
+    await page.locator('[data-chat-view=terminal][aria-pressed=true]:enabled').waitFor();
+    await page.evaluate(terminal => window.radial.termInput(terminal, 'Keep my draft'), source.terminalId!);
+    await until(chat => !!chat.terminalHasInput);
+    await page.locator('[data-chat-view=chat]').click();
+    const notice = page.locator('#nativeChatTerminalNotice');
+    await notice.getByRole('button', { name: 'Cancel pending send' }).waitFor();
+    assert.equal(await page.locator('#nativeChatWorking').isVisible(), false);
+    assert.equal(await page.locator('#nativeChatSend').isDisabled(), true);
+    assert.equal(await page.locator('#nativeChatStop').isVisible(), false);
+    await notice.getByRole('button', { name: 'Cancel pending send' }).click();
+    await notice.getByRole('button', { name: 'New chat' }).click();
+    await page.locator('#nativeChatExchange').getByRole('button', { name: 'Add last request' }).click();
+    assert.equal(await input.inputValue(), 'Previous request: Waiting for startup\n\nSeparate follow-up');
+    const original = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+    assert.equal(original.nativePendingPrompt, null);
+    assert.equal(original.terminalHasInput, true);
+    const state: FixtureState = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.equal(state.draft, 'Keep my draft');
+    assert.equal(state.interrupts, 0);
+    assert.deepEqual(state.prompts, []);
   } finally {
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });

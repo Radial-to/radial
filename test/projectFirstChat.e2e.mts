@@ -62,6 +62,7 @@ test('a project\'s first chat stands down for a chat or terminal picked while it
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(20000);
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
+    await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'terminal'));
     const open = async (dir: string) => { await page.evaluate(dir => openProjectPath(dir), dir); await page.waitForFunction(() => window.__hold?.started); return page.evaluate(() => agentTab()!.repoDir!); };
 
     // 1. A chat created (the sidebar's New chat) before the first chat is made: no first chat at all.

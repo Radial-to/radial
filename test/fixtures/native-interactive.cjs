@@ -131,7 +131,7 @@ process.stdin.on('data', data => {
 // Performance runs: a resumed CLI repaints its conversation first, like Claude Code.
 const history = Number(process.env.RADIAL_NATIVE_FIXTURE_RESUME_BYTES) || 0;
 if (history && flag === '--resume') { const line = 'Earlier in this conversation the agent changed a file and summarized it. '; for (let n = 0; n < history; n += 8 * line.length) process.stdout.write((line.repeat(8) + '\r\n')); }
-save(); hook('SessionStart'); if (trust) showTrust(); else prompt();
+save(); hook('SessionStart'); if (trust) showTrust(); else if (process.env.RADIAL_NATIVE_FIXTURE_WAIT !== '1') prompt();
 setInterval(() => {
   if (!fs.existsSync(commandFile)) return;
   const lines = fs.readFileSync(commandFile, 'utf8').split('\n').filter(Boolean);

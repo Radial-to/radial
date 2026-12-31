@@ -55,6 +55,8 @@ test('restart restores open projects and selected Claude/Codex conversations wit
   const requests=()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse as (text: string) => CodexRequest):[];
   try {
     let page=await ready();
+    await page.waitForFunction(id=>document.getElementById('nativeChatToolbar')!.dataset.chatId===id,saved[0].id);
+    await page.locator('[data-chat-view=terminal]').click();
     await started(page,saved[0].id);
     // A conversation nobody opened waits: no CLI starts for it at launch.
     assert.ok(!requests().some(r=>r.method==='thread/resume'&&r.threadId===saved[1].threadId),'an unopened Codex chat does not reconnect at launch');

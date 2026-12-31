@@ -40,11 +40,16 @@ test('new project and empty chat pickers change native providers/models and reta
     const page=await app.firstWindow();page.setDefaultTimeout(10000);
     const errors: string[]=[];page.on('pageerror',e=>errors.push(e.message));
     await page.waitForFunction(()=>typeof openProjectPath==='function'&&window.RadialNativeChat?.enabled());
-    await page.evaluate(()=>localStorage.setItem('radial.chatView.project','chat')); // This covers the Chat view; projects open in Terminal by default.
     await page.evaluate(dir=>openProjectPath(dir),first);
     await page.locator('#nativeChatInput').fill('Keep my draft');
     await page.locator('#nativeChatForm input[type=file]').setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('Provider context')});
     await page.getByRole('button',{name:'Remove notes.txt',exact:true}).waitFor();
+    // The local machine may prefer Claude. Exercise an actual change from
+    // Codex, so we verify permissions reset only across providers.
+    const defaultLabel = await page.locator('#nativeChatModel').textContent();
+    await page.locator('#nativeChatModel').click();
+    await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: 'Test Codex', exact: true }).click();
     await page.locator('#nativeChatPermissions').click();await page.getByRole('menuitemradio',{name:'Full access · no approvals',exact:true}).click();
     await page.locator('#nativeChatModel').click();
     for(const label of ['Codex','Claude Code','Cursor']) {const row=page.getByRole('menuitemradio',{name:label,exact:true});await row.waitFor();assert.ok(await row.locator('.fluid-central-icon svg').count() > 0);}
@@ -58,7 +63,7 @@ test('new project and empty chat pickers change native providers/models and reta
     await page.locator('#nativeChatModel').click();await page.getByRole('menuitemradio',{name:'Cursor',exact:true}).click();
     await page.getByRole('menuitemradio',{name:'Test Cursor',exact:true}).click();
     await page.evaluate(dir=>openProjectPath(dir),second);
-    await page.waitForFunction(()=>document.getElementById('nativeChatModel')!.textContent==='Codex');
+    await page.waitForFunction(label=>document.getElementById('nativeChatModel')!.textContent===label,defaultLabel);
     await page.evaluate(dir=>openProjectPath(dir),first);
     await page.waitForFunction(()=>document.getElementById('nativeChatModel')!.textContent==='Test Cursor');
     assert.equal(await page.locator('#nativeChatInput').inputValue(),'Keep my draft');
@@ -86,6 +91,17 @@ test('new project and empty chat pickers change native providers/models and reta
     assert.equal(await page.getByRole('button',{name:'Remove Header',exact:true}).count(),1);
     assert.equal(await page.getByRole('button',{name:'Remove draft.txt',exact:true}).count(),1);
     assert.equal((await page.evaluate(id=>window.radial.nativeChatGet(id),id!)).engine,'cursor');
+    const handoff = page.locator('#nativeChatExchange');
+    await handoff.getByRole('button', {name: 'Add last exchange'}).click();
+    const draft = await page.locator('#nativeChatInput').inputValue();
+    assert.equal(draft, 'Previous request: Keep my draft\n\nCursor response: Cursor received the draft.\n\nTry a smaller logo');
+    await page.locator('#nativeChatInput').fill(draft + ' please');
+    await handoff.getByRole('button', { name: 'Remove context' }).click();
+    assert.equal(await page.locator('#nativeChatInput').inputValue(), 'Try a smaller logo please');
+    await handoff.getByRole('button', { name: 'Add last exchange' }).click();
+    await page.locator('#nativeChatInput').fill('Rewritten context');
+    assert.equal(await handoff.isVisible(), false);
+    assert.equal((await page.evaluate(id => window.radial.nativeChatGet(id), fresh!)).messages.length, 0);
     await page.evaluate(()=>window.RadialNativeChat.createFor(agentTab()!,'codex'));
     const emptyId=await page.locator('#nativeChatToolbar').getAttribute('data-chat-id');
     await page.locator('#nativeChatInput').fill('Another unsent draft');

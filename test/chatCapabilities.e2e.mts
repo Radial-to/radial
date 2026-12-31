@@ -100,10 +100,13 @@ test('chat composer supports attachments, file context, queueing and choices out
   try {
     const page = await app.firstWindow(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
-    await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat')); // This covers the Chat view; projects open in Terminal by default.
     await page.evaluate(dir => openProjectPath(dir), repo);
     await page.locator('#nativeChatPanel').waitFor({ state: 'visible' });
     const input = page.locator('#nativeChatInput');
+    // Use the Codex fixture regardless of installed providers.
+    await page.locator('#nativeChatModel').click();
+    await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: 'Test Codex', exact: true }).click();
     const picker = page.locator('#nativeChatContextPicker');
     await page.getByRole('button', { name: 'Add files and context' }).click();
     await page.getByRole('menuitem', { name: 'Reference project file' }).click();

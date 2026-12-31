@@ -30,7 +30,7 @@ declare function initHomeTab(): Promise<void>;
 declare function showHomeDock(): void;
 declare function openProjectPath(dir: string): Promise<OpenResult>;
 
-test('Projects open chats in Terminal, Home opens Chat, and each remembers its own choice across restarts', { timeout: 120000 }, async () => {
+test('Projects and Home open in Chat, and each remembers its own choice across restarts', { timeout: 120000 }, async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-chat-view-'));
   const projects = ['First site', 'Second site'].map(name => {
     const dir = path.join(scratch, name); fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'index.html'), `<title>${name}</title><h1>Hello</h1>`); return dir;
@@ -63,10 +63,13 @@ test('Projects open chats in Terminal, Home opens Chat, and each remembers its o
     let page = await pageReady();
     await home(page); await view(page, 'chat');
     assert.equal(await chatId(page), '', 'Home opens as Chat and starts nothing until you send');
-    await open(page, projects[0]); await view(page, 'terminal');
-    const first = await chatId(page);
-    assert.ok(first, 'a project opens its conversation in Terminal');
+    await open(page, projects[0]); await view(page, 'chat');
+    assert.equal(await chatId(page), '', 'a fresh project starts no provider until the first message');
     assert.deepEqual(await stored(page), [null, null], 'defaults are not saved as choices');
+    await page.locator('[data-chat-view="terminal"]').click(); await view(page, 'terminal');
+    const first = await chatId(page);
+    assert.ok(first, 'switching to Terminal starts the conversation');
+    assert.deepEqual(await stored(page), ['terminal', null]);
     await open(page, projects[1]); await view(page, 'terminal');
     const second = await chatId(page);
     assert.notEqual(first, second);

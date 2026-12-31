@@ -324,6 +324,42 @@ test('queued Chat messages continue on the same native CLI while Terminal is vis
   assert.equal(f.starts.length, 1); assert.deepEqual(f.kills, []); assert.equal(chat.live.get(s.id), transport);
 });
 
+test('cancelling a waiting send preserves Terminal input and never interrupts a later delivery', async t => {
+  const f = fixture(t), chat = f.chat();
+  const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  await chat.send(s.id, 'Waiting for setup');
+  const pendingId = s.nativePendingPrompt!.id;
+  const terminal = chat.live.get(s.id) as Interactive;
+  clearInterval(terminal.timer);
+  terminal.noteInput('Unsent native draft');
+  chat.enqueue(s.id, 'Follow-up');
+  await assert.rejects(chat.stop(s.id, 'stale'), /no longer waiting/);
+  assert.equal(s.nativePendingPrompt?.id, pendingId);
+  await chat.stop(s.id, pendingId);
+  assert.equal(s.terminalHasInput, true);
+  assert.equal(s.nativePendingPrompt, null);
+  assert.equal(s.queuePaused, true);
+  assert.equal(s.queue?.length, 1);
+  assert.deepEqual(s.messages.map(m => m.text), ['Waiting for setup']);
+  await f.render('→ Plan, search, build anything', terminal);
+  await f.advance(200);
+  assert.deepEqual(f.writes, []);
+});
+
+test('a stale cancel cannot interrupt a prompt once the paste begins', async t => {
+  const f = fixture(t), chat = f.chat();
+  const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;
+  await chat.send(s.id, 'Send once');
+  const pendingId = s.nativePendingPrompt!.id;
+  const terminal = chat.live.get(s.id) as Interactive;
+  clearInterval(terminal.timer);
+  await f.render('→ Plan, search, build anything', terminal);
+  assert.equal(s.nativePendingPrompt?.delivering, true);
+  await assert.rejects(chat.stop(s.id, pendingId), /no longer waiting/);
+  await f.advance(100);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[200~Send once\x1b[201~', '\r']);
+});
+
 for (const reason of ['a crash', 'Stop', 'archiving'] as const) test(`after ${reason}, Terminal neither replays a waiting Chat prompt nor hides the next request`, async t => {
   const f = fixture(t), chat = f.chat();
   const s = chat.create(f.dir, false, 'cursor'); s.threadId = threadId;

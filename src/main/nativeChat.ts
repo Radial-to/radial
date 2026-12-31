@@ -1485,7 +1485,17 @@ class NativeChat {
     this.live.get(s.id)?.close(); this.live.delete(s.id);
     this.changed(s);
   }
-  stop(id: string): Promise<ChatSession> {
+  stop(id: string, pendingId?: string): Promise<ChatSession> {
+    // Cancel pending send must never turn into an interrupt. Validate against
+    // the live delivery, then clear it synchronously in stopTurn before a paste.
+    if (pendingId !== undefined) {
+      const pending = this.get(id).nativePendingPrompt;
+      const live = this.live.get(id);
+      if (!pending || pending.id !== pendingId || pending.delivering || !live?.nativeTerminal ||
+          live.pendingPrompt !== pending || this.stopping.has(id)) {
+        return Promise.reject(new Error('This message is no longer waiting to send. Check the chat before continuing.'));
+      }
+    }
     if (this.stopping.has(id)) return this.stopping.get(id)!;
     const job = this.stopTurn(id);
     this.stopping.set(id, job);

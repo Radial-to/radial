@@ -1212,7 +1212,16 @@ document.addEventListener('paste', (e) => {
 });
 
 let _openSeq = 0; // request order: several opens at once (argv, the CLI) land as tabs in the order asked, not the order their dev servers came up
+// The CLI can receive main's open result before the renderer has mounted
+// the tab. Join that same open, without starting a second one or guessing a delay.
+const openingProjects = new Map<string, Promise<OpenProjectResultWithDir>>();
 async function openProjectPath(dir: string, opts: OpenProjectOptions = {}): Promise<OpenProjectResultWithDir> {
+  const job = openProjectTab(dir, opts);
+  openingProjects.set(dir, job);
+  try { return await job; }
+  finally { if (openingProjects.get(dir) === job) openingProjects.delete(dir); }
+}
+async function openProjectTab(dir: string, opts: OpenProjectOptions): Promise<OpenProjectResultWithDir> {
   const seq = ++_openSeq;
   // cold: open the project ASLEEP (no dev server) — how a restored session
   // boots everything except the active project. First use wakes it.
@@ -17548,11 +17557,12 @@ window.RadialNativeChat.configure({
       return { route: url.pathname + url.search + url.hash, src: frame.toDataURL() };
     } catch { return null; }
   },
-  showEdit: async (repoDir, patch) => {
+  showEdit: async (repoDir, patch, peekWanted) => {
     const tab = activeTab();
     if (!tab || !inFront(tab) || tab.repoDir !== repoDir || !tab.baseUrl || tab.suspended) return false;
     try {
-      if (new URL(tab.webview.getURL()).origin !== new URL(tab.baseUrl).origin) return false;
+      const url = tab.webview.getURL();
+      if (new URL(url).origin !== new URL(tab.baseUrl).origin) return false;
       const lines = patch.slice(0, 32000).split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1).trim());
       // Send only literal text or simple selectors to the existing review overlay.
       // A repeated match could point to the wrong element, so leave it alone.
@@ -17563,7 +17573,7 @@ window.RadialNativeChat.configure({
         const text = line.match(/>([^<>{}]{2,200})<\//);
         if (id) hints.push({ selector: '#' + CSS.escape(id[1]) });
         if (text && text[1].trim().length >= 3) hints.push({ text: text[1].trim() });
-        if (selector) hints.push({ selector: selector[1] });
+        if (selector && (!peekWanted || !/^(html|body|main)$/i.test(selector[1]))) hints.push({ selector: selector[1] });
         if (hints.length >= 8) break;
       }
       if (!hints.length) return false;
@@ -17575,8 +17585,8 @@ window.RadialNativeChat.configure({
         }
         return null;
       })()`) as { selector?: string; text?: string } | null;
-      if (!match || !inFront(tab)) return false;
-      tab.webview.send('radial:highlight', { ...match, selector: match.selector || '' });
+      if (!match || !inFront(tab) || tab.webview.getURL() !== url || (peekWanted && !peekWanted())) return false;
+      tab.webview.send('radial:highlight', { ...match, selector: match.selector || '', peek: !!peekWanted });
       return true;
     } catch { return false; }
   },
@@ -18857,7 +18867,7 @@ async function handTaskToChat(tab: Tab, chat: ChatSession, task: string, label: 
 // the chat's CLI terminal, as for any session; a Codex chat shown in Chat view
 // has none, and answers with its rail row's id.
 async function startTaskChat(tab: Tab, eng: ChatEngine, task: string, label: string, submit: boolean): Promise<{ id: string; chat: ChatSession; landed: boolean; waiting: boolean }> {
-  const created = await window.RadialNativeChat.createFor(tab, eng, submit ? task : undefined);
+  const created = await window.RadialNativeChat.createFor(tab, eng, submit ? task : undefined, true);
   await window.radial.nativeChatUpdate(created.id, { title: label }).catch(() => {});
   const chat = await window.radial.nativeChatGet(created.id);
   const term = chat.viewMode === 'terminal' ? (tab.terminals || []).find((t) => t._nativeChatId === chat.id && t.id === chat.terminalId && !t._exited) || null : null;
@@ -18870,6 +18880,7 @@ async function startTaskChat(tab: Tab, eng: ChatEngine, task: string, label: str
     if (submit) { waiting = await termAsking(term); landed = !waiting; }
     else ({ landed, waiting } = await typeTask(term, task, false));
   } else if (!submit) landed = window.RadialNativeChat.stage(task);
+  else if (chat.nativePendingPrompt) { waiting = true; landed = false; }
   return { id: chat.terminalId || 'native:' + chat.id, chat, landed, waiting };
 }
 window.radial.onCliRequest(async ({ reqId, op, payload }) => {
@@ -18956,6 +18967,7 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       // chats are on, else to the project's terminal, submitted when the caller
       // said so, else staged for review. Only an API caller reaches this; the
       // app's own UI never auto-submits.
+      if (p.repoDir && !tabByRepo(p.repoDir)) await openingProjects.get(p.repoDir);
       const tab = tabByRepo(p.repoDir);
       if (!tab) return reply({ ok: false, code: 'not-open', error: 'The project is not open in the window.' });
       if (tab.id !== activeId || tab.suspended) await switchTab(tab.id);

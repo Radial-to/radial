@@ -96,6 +96,7 @@ test('a switch shows the project\'s sessions at once and its preview after; a qu
     app = await launch(1);
     let page = await app.firstWindow();
     await page.waitForFunction(() => typeof tabs !== 'undefined' && typeof openProjectPath === 'function', null, { timeout: 30000 });
+    await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'terminal'));
     for (const dir of [slow, fast]) {
       await page.evaluate((dir) => openProjectPath(dir), dir);
       await until(`${path.basename(dir)} open with its agent`, 60000, () => shows(page, dir));

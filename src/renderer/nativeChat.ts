@@ -16,16 +16,14 @@
   // code that can run without it checks for it (send() answers false).
   let hooks: NativeChatHooks, enabled = false, current: ChatSession | null = null, contextKey = '', loading = false, sending = false, mode: ChatView = 'chat', uiError = '', configuring = false, switching = false, stopping = false, terminalChatId: string | null = null;
   let composer: ChatComposer | undefined;
-  // Project chats open in Terminal (the CLI handles its own permissions); the
-  // Home workspace agent opens as Chat. Each side remembers its last explicit
-  // choice; each session still owns its CLI handoff.
+  // Fresh projects are ready to type in without starting a CLI. A deliberate
+  // choice always wins, independently for Home and projects.
   const windows = navigator.platform.startsWith('Win');
-  const viewDefaults: Record<'project' | 'home', ChatView> = { project: 'terminal', home: 'chat' };
-  function preferredView(home: boolean): ChatView {
+  function preferredView(home: boolean, fallback: ChatView = 'chat'): ChatView {
     if (windows && (!current || current.engine === 'codex')) return 'chat';
     const side = home ? 'home' : 'project';
     try { const view = localStorage.getItem('radial.chatView.' + side); if (view === 'chat' || view === 'terminal') return view; } catch {}
-    return viewDefaults[side];
+    return fallback;
   }
   function rememberView(view: ChatView, home: boolean): void {
     try { localStorage.setItem('radial.chatView.' + (home ? 'home' : 'project'), view); } catch {}
@@ -95,7 +93,7 @@
     $('nativeChatToolbar').hidden = mode === 'terminal' && !terminalChatId;
     document.querySelectorAll<HTMLButtonElement>('[data-chat-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.chatView === mode)));
   }
-  async function refresh(force = false): Promise<void> {
+  async function refresh(force = false, agentId?: string): Promise<void> {
     if (!enabled) return;
     if (switching) {
       while (switching) await new Promise(resolve => setTimeout(resolve, 20));
@@ -126,6 +124,11 @@
       if (pickedSince(key, since)?.chat) { contextKey = ''; return; }
       current = chosen;
       if (chosen) cache.remember(chosen);
+      if (!chosen && !context.home && !pendingSettings.has(key) && preferredView(false) === 'chat') {
+        const engine = await hooks.defaultEngine?.();
+        if (!sameContext(context) || pickedSince(key, since)?.chat) { contextKey = ''; return; }
+        if (engine && !pendingSettings.has(key)) pendingSettings.set(key, { engine });
+      }
       saveSelection(key, id);
       $('nativeChatInput').value = drafts.get(current?.id || key) || '';
       // The conversation shows now; its preview catches up while the dev server starts.
@@ -136,7 +139,10 @@
       if (unpicked()) {
         if (shown?.viewMode === 'terminal' && shown.terminalId) { terminalChatId = shown.id; setMode('terminal'); await hooks.openTerminal(shown, unpicked); }
         else { terminalChatId = null; setMode('chat'); }
-        if (unpicked() && sameContext(context) && mode !== preferredView(context.home)) await switchView(preferredView(context.home), true, since);
+        // A CLI task needs a terminal for follow-up commands. Scope that
+        // fallback to this exact chat, without changing the user's preference.
+        const view = preferredView(context.home, !context.home && shown && shown.id === agentId ? 'terminal' : 'chat');
+        if (unpicked() && sameContext(context) && mode !== view) await switchView(view, true, since);
       }
       composer?.refresh();
     } catch (error) { if (sameContext(context)) uiError = errorText(error); }
@@ -220,6 +226,12 @@
     for (const until = Date.now() + 20000; sameContext(context) && (contextKey !== key || loading || switching) && Date.now() < until;) {
       if (!loading && !switching) refresh();
       await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    // External agent starts need a PTY for the CLI's follow-up commands.
+    // Preserve an explicit Chat preference and never take over a draft.
+    if (!current && !context.home && sameContext(context) && key === contextKey && !loading && !switching &&
+        mode === 'chat' && preferredView(false, 'terminal') === 'terminal' && !hasDraft(key) && !composer?.busy()) {
+      await switchView('terminal', true);
     }
     const id = booted.get(key); if (!id) return null;
     try { const session = await window.radial.nativeChatGet(id); return unused(session) ? session : null; } catch { return null; }
@@ -459,6 +471,19 @@
       const content = document.createElement('div');
       content.className = 'chat-review-content';
       file.append(summary, content);
+      if (patches.length) {
+        let timer: number | undefined;
+        const wanted = () => current?.id === id && mode === 'chat' && !loading && summary.isConnected &&
+          summary.matches(':hover, :focus-visible');
+        const peek = () => {
+          window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            if (wanted()) void hooks.showEdit(repo, patches[patches.length - 1], wanted);
+          }, 250);
+        };
+        summary.onmouseenter = summary.onfocus = peek;
+        summary.onmouseleave = summary.onblur = summary.onclick = () => window.clearTimeout(timer);
+      }
       file.ontoggle = () => {
         if (!file.open || content.childElementCount) return;
         if (!patches.length) content.textContent = 'The agent did not provide a diff for this file.';
@@ -505,25 +530,6 @@
     icon.innerHTML = hooks.icon(name, 14);
     icon.setAttribute('aria-hidden', 'true');
     return icon;
-  }
-  function activityLabel(tools: ChatMessage[]): string {
-    const live = tools.find(tool => tool.status === 'inProgress');
-    if (live) {
-      if (live.name === 'Terminal') return 'Running a command';
-      if (live.name === 'File changes') return 'Editing files';
-      return live.name || 'Working';
-    }
-    const commands = tools.filter(tool => tool.name === 'Terminal').length;
-    const edits = tools.filter(tool => tool.changes?.length && tool.status === 'completed');
-    if (edits.length && commands + edits.length === tools.length) {
-      const count = new Set(edits.flatMap(tool => tool.changes!.map(change => change.path))).size;
-      const files = count === 1 ? '1 file' : count + ' files';
-      if (!commands) return 'Edited ' + files;
-      return 'Ran ' + commands + (commands === 1 ? ' command' : ' commands') + ', edited ' + files;
-    }
-    if (commands === tools.length) return commands === 1 ? 'Ran a command' : 'Ran ' + commands + ' commands';
-    if (tools.length === 1) return tools[0].name || '1 step';
-    return tools.length + ' steps';
   }
   function renderTranscript(log: HTMLElement): void {
     const messages = current?.messages || [];
@@ -641,7 +647,7 @@
       }
       const failed = group.tools.filter(tool => tool.status === 'failed').length;
       if (!window.RadialFluidChat) {
-        node.querySelector('summary > span')!.textContent = activityLabel(group.tools);
+        node.querySelector('summary > span')!.textContent = RadialChatHistory.activityLabel(group.tools);
         node.querySelector('summary > small')!.textContent = failed ? `${failed} failed` : '';
       }
       node.classList.toggle('has-failure', !!failed);
@@ -673,7 +679,7 @@
           tool.ontoggle = () => { if (!tool.open || tool.dataset.diffReady) return; tool.dataset.diffReady = '1'; for (const change of message.changes!) { if (!change.diff?.includes('@@')) continue; const host = document.createElement('div'); tool.append(host); window.RadialDiffs.render(host, { kind: 'patch', name: change.path, patch: change.diff, hunksOnly: !change.diff.startsWith('diff ') && !change.diff.startsWith('--- ') }); } };
         }
       }
-      if (window.RadialFluidChat) window.RadialFluidChat.activity(node, group.tools.map(message => ({ ...message, node: existing.get(message.id)! })), activityLabel(group.tools));
+      if (window.RadialFluidChat) window.RadialFluidChat.activity(node, group.tools.map(message => ({ ...message, node: existing.get(message.id)! })), RadialChatHistory.activityLabel(group.tools));
     }
     for (const node of previous.values()) { window.RadialDiffs?.clear(node); window.RadialFluidChat?.clear(node); node.remove(); }
   }
@@ -893,9 +899,45 @@
     finally { configuring = false; render(); }
     if (current?.id === targetId && contextKey === targetKey) showSettings('model', true);
   }
+  // Offer the visible last exchange as editable text in the destination.
+  // Never copy the provider prompt, hidden page context, tool I/O or past files.
+  let exchange: { target: string; provider: string; text: string; hasReply: boolean; inserted: boolean } | undefined;
+  function lastExchange(source: ChatSession, target: string): typeof exchange {
+    let reply = '';
+    for (let i = source.messages.length - 1; i >= 0; i--) {
+      const m = source.messages[i];
+      if (m.role === 'assistant' && !reply) reply = m.text.trim();
+      if (m.role !== 'user') continue;
+      const request = displayMessageText(m).trim();
+      if (!request) return;
+      const excerpt = (text: string) => text.length <= 4000 ? text : text.slice(0, 4000) + '… [truncated]';
+      const provider = providerLabels[source.engine];
+      const text = 'Previous request: ' + excerpt(request) + (reply ? '\n\n' + provider + ' response: ' + excerpt(reply) : '');
+      return { target, provider, text: text.replace(/\r\n?/g, '\n') + '\n\n', hasReply: !!reply, inserted: false };
+    }
+    return;
+  }
+  function checkExchange() {
+    // Once edited, that text belongs to the user. Never undo through an edit.
+    if (exchange?.inserted && !$('nativeChatInput').value.startsWith(exchange.text)) {
+      exchange = undefined;
+      $('nativeChatExchange')!.hidden = true;
+    }
+  }
+  function toggleExchange() {
+    checkExchange();
+    if (!exchange || current?.id !== exchange.target || current.messages.length || loading || sending || switching || configuring || mode !== 'chat') return;
+    const input = $('nativeChatInput');
+    input.value = exchange.inserted ? input.value.slice(exchange.text.length) : exchange.text + input.value;
+    exchange.inserted = !exchange.inserted;
+    input.dispatchEvent(new Event('input'));
+    saveDraft(current.id);
+    render(); input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
   // Provider threads cannot be resumed by a different CLI. Copy only the
   // unsent draft into a fresh chat, leaving the source and its queue alone.
-  async function startProviderChat(engine: ChatEngine, source: string, next: 'permissions' | 'model' = 'model') {
+  async function startProviderChat(engine: ChatEngine, source: string, next: 'permissions' | 'model' | 'draft' = 'model') {
     if (!current || current.id !== source || sending || stopping || configuring || switching || loading || !composer) return;
     const key = contextKey, since = pickSeq;
     const stillHere = () => current?.id === source && contextKey === key && keyOf(hooks.context()) === key &&
@@ -910,6 +952,8 @@
         return;
       }
       saveDraft(source);
+      exchange = lastExchange(current, chat.id);
+      saveDraft(chat.id);
       const files = composer.files(), refs = visualDrafts.get(source);
       if (refs) visualDrafts.set(chat.id, [...refs]);
       composer.closePicker();
@@ -922,7 +966,8 @@
       Promise.resolve(hooks.selectPreview(chat)).catch(() => {});
     } catch (error) { if (stillHere()) uiError = errorText(error); return; }
     finally { configuring = false; render(); }
-    if (next === 'permissions') showPermissions();
+    if (next === 'draft') $('nativeChatInput').focus();
+    else if (next === 'permissions') showPermissions();
     else showSettings('model', true);
   }
   type SettingsKind = 'model' | 'effort';
@@ -969,11 +1014,16 @@
       if (stillOpen()) { uiError = errorText(error); chatMenu(anchor, [...providers, { label: providerLabels[engine] + ' defaults', action: () => {} }]); }
     } finally { if (request === settingsRequest) anchor.removeAttribute('aria-busy'); render(); }
   }
+  function terminalDraftBlocksSend(): boolean {
+    if (!current?.nativeTerminal || !current.terminalHasInput || current.nativeQuestion) return false;
+    const pending = current.nativePendingPrompt;
+    return !!(pending && !pending.delivering) || (current.state !== 'working' && current.state !== 'approval');
+  }
   function updateSendButton() {
     const busy = sending || current?.state === 'working' || current?.state === 'approval';
     const empty = !$('nativeChatInput').value.trim() && !composer?.files().length;
     const button = $('nativeChatSend');
-    const disabled = !!(loading || sending || stopping || configuring || switching || composer?.busy() || empty);
+    const disabled = !!(loading || sending || stopping || configuring || switching || composer?.busy() || empty || terminalDraftBlocksSend());
     if (button.disabled !== disabled) button.disabled = disabled;
     if (button.hidden !== (busy && empty)) button.hidden = busy && empty;
   }
@@ -987,7 +1037,7 @@
     const restore = switchingChat && current ? reading.get(current.id) : undefined;
     if (switchingChat) { rememberReading(log); following = !restore; }
     if (loading !== (log.getAttribute('aria-busy') === 'true')) log.setAttribute('aria-busy', String(loading));
-    // Hidden behind Terminal (the default for projects), the transcript waits.
+    // Hidden behind Terminal, the transcript waits.
     if (mode === 'chat') renderTranscript(log);
     let working = $('nativeChatWorking');
     if (!working) {
@@ -998,9 +1048,11 @@
       working.innerHTML = '<span class="shimmer-text">Working…</span>';
       log.appendChild(working);
     }
-    working.hidden = !(sending || current?.state === 'working') || !!(uiError || current?.error || switching || current?.approval || current?.nativeQuestion || current?.nativeInputNotice);
-
     const busy = sending || current?.state === 'working' || current?.state === 'approval';
+    const pending = current?.nativePendingPrompt;
+    const waiting = !!pending && !pending.delivering && !current?.nativeQuestion;
+    const blockedDraft = terminalDraftBlocksSend();
+    working.hidden = blockedDraft || !(sending || current?.state === 'working') || !!(uiError || current?.error || switching || current?.approval || current?.nativeQuestion || current?.nativeInputNotice);
     const queueing = busy || hasScheduledMessage();
     renderSettings(sending || stopping || switching || loading || configuring);
     // Disabling a focused textarea blurs it. Keep focus through sends and
@@ -1024,16 +1076,52 @@
     $('nativeChatEditNote')!.querySelector('button')!.disabled = sending || !!composer?.busy();
     renderVisualDraft();
     renderQueue();
-    const recovery = $('nativeChatRecovery')!; recovery.hidden = !(current?.recovery || current?.error); recovery.querySelector('span')!.textContent = current?.recovery || current?.error || '';
-    recovery.querySelector<HTMLButtonElement>('[data-retry]')!.disabled = busy;
+    const recovery = $('nativeChatRecovery')!;
+    const problem = current?.recovery || current?.error;
+    recovery.hidden = !problem || blockedDraft || !!current?.nativeQuestion;
+    recovery.querySelector('span')!.textContent = problem || '';
+    const retry = recovery.querySelector<HTMLButtonElement>('[data-retry]')!;
+    retry.disabled = busy || loading || switching || configuring;
+    retry.hidden = recovery.hidden || !current?.messages.some(m => m.role === 'user');
+    const note = $('nativeChatExchange')!;
+    if (exchange && (current?.id !== exchange.target || current.messages.length)) exchange = undefined;
+    checkExchange();
+    note.hidden = !exchange;
+    if (exchange) {
+      note.querySelector('span')!.textContent = 'From ' + exchange.provider;
+      const toggle = note.querySelector('button')!;
+      toggle.disabled = loading || sending || switching || configuring;
+      toggle.textContent = exchange.inserted ? 'Remove context' : exchange.hasReply ? 'Add last exchange' : 'Add last request';
+      toggle.title = exchange.inserted ? 'Keep your draft and remove the added text' : 'Add editable text from the previous chat. Nothing sends until you press Send.';
+    }
 
     $('nativeChatStatus').dataset.state = uiError || current?.error ? 'error' : current?.state || '';
     $('nativeChatStatus').textContent = uiError || (current?.state === 'approval' && !current.approval && !current.nativeQuestion && !current.nativeInputNotice ? 'Waiting for your response' : '');
     if (current?.pendingSettings && (current.pendingSettings.permissionMode !== 'full' || current.pendingSettings.model) && !uiError) $('nativeChatStatus').textContent += ($('nativeChatStatus').textContent ? ' · ' : '') + 'Changes apply to next message';
     window.RadialFluidChat?.sync();
     const nativeNotice = $('nativeChatTerminalNotice')!;
-    nativeNotice.hidden = !current?.nativeInputNotice || !!current.nativeQuestion;
-    nativeNotice.querySelector('span')!.textContent = current?.nativeInputNotice || '';
+    nativeNotice.hidden = !blockedDraft && (!current?.nativeInputNotice || !!current.nativeQuestion || !recovery.hidden);
+    const cancel = nativeNotice.querySelector<HTMLButtonElement>('[data-cancel-pending]')!;
+    cancel.hidden = !waiting;
+    if (!nativeNotice.hidden && waiting) $('nativeChatStop').hidden = true;
+    cancel.disabled = stopping || switching || loading || configuring || sending;
+    const waitingChat = current?.id;
+    cancel.onclick = async () => {
+      if (!waitingChat || !waiting || !pending || current?.id !== waitingChat || stopping) return;
+      stopping = true; uiError = ''; render();
+      try { await window.radial.nativeChatStop(waitingChat, pending.id); }
+      catch (error) { if (current?.id === waitingChat) uiError = errorText(error); }
+      finally { stopping = false; render(); }
+    };
+    nativeNotice.querySelector('span')!.textContent = blockedDraft
+      ? waiting ? 'Your message is waiting behind a Terminal draft. Cancel the send to continue in a new chat.'
+        : 'Terminal has an unsent draft. Continue in a new chat to keep both drafts.'
+      : current?.nativeInputNotice || '';
+    for (const host of [nativeNotice, recovery]) {
+      const fresh = host.querySelector<HTMLButtonElement>('[data-fresh]')!;
+      fresh.hidden = busy || !current || !!current.nativePendingPrompt;
+      fresh.disabled = loading || switching || configuring || !!composer?.busy();
+    }
     const approval = current?.approval, pane = $('nativeChatApproval');
     const question = current?.nativeQuestion;
     pane.hidden = !approval && !question;
@@ -1114,6 +1202,11 @@
   async function send(prompt?: string, label?: string, allowQueue = prompt === undefined, visuals?: VisualMark[], files: ChatAttachment[] = []): Promise<boolean> {
     if (!enabled || !composer || composer.busy()) return false;
     const fromComposer = prompt === undefined;
+    if (terminalDraftBlocksSend()) {
+      render();
+      if (fromComposer) $('nativeChatTerminalNotice')!.querySelector<HTMLButtonElement>('button:not([hidden]):enabled')?.focus();
+      return false;
+    }
     if (fromComposer) composer.closePicker();
     const attached = fromComposer ? composer.files() : files;
     let text = prompt ?? $('nativeChatInput').value.trim(), displayText = label ?? text;
@@ -1263,14 +1356,14 @@
     // select() always sets previewSelectedAt before it persists.
     window.radial.nativeChatSavePreview(session.id, term.preview as PreviewView, term.previewSelectedAt!);
   }
-  async function select(id: string): Promise<void> {
+  async function select(id: string, agentStart = false): Promise<void> {
     const session = cache.get(id); if (!session) return;
     const key = keyOf(session), previous = selected.get(key);
     saveSelection(key, id); pick(key, id, true);
     try {
       if (await hooks.openContext(session) === false) { saveSelection(key, previous); return; }
       if (session.archived) remember(await window.radial.nativeChatUpdate(id, { archived: false }));
-      await refresh(true); hooks.renderRail();
+      await refresh(true, agentStart ? id : undefined); hooks.renderRail();
     } catch (error) {
       saveSelection(key, previous);
       hooks.notify?.(errorText(error));
@@ -1280,7 +1373,7 @@
   // Chat), answered as it was made. `message`, when given, is sent as its first
   // message before it shows: the chat delivers it to its CLI once the CLI is at
   // its prompt. A chat whose message couldn't be sent is deleted again.
-  async function createFor(tab: AnyTab, engine: ChatEngine = 'codex', message?: string): Promise<ChatSession> {
+  async function createFor(tab: AnyTab, engine: ChatEngine = 'codex', message?: string, agentStart = false): Promise<ChatSession> {
     // The callers pass a project tab, or Home from agentTab()/agentTabs(), which
     // return it only once initHomeTab has given it a repoDir.
     const session = await window.radial.nativeChatCreate(tab.repoDir!, !!tab.home, engine);
@@ -1289,7 +1382,8 @@
       try { remember(await window.radial.nativeChatSend(session.id, message, message, [])); }
       catch (error) { await discard(session.id); throw error; }
     }
-    await select(session.id); $('nativeChatInput').focus();
+    await select(session.id, agentStart);
+    if (mode === 'chat') $('nativeChatInput').focus();
     return session;
   }
   function wireRow(row: HTMLElement): void {
@@ -1342,11 +1436,28 @@
       if (following) log.scrollTop = log.scrollHeight;
       latest.hidden = following || atLatest(log);
     }).observe(log);
-    const nativeNotice = document.createElement('div'); nativeNotice.id = 'nativeChatTerminalNotice'; nativeNotice.className = 'chat-recovery'; nativeNotice.hidden = true; nativeNotice.append(document.createElement('span'), window.RadialChatResponses.button('Open Terminal', () => switchView('terminal'))); form.before(nativeNotice);
+    function freshChatButton() {
+      const button = window.RadialChatResponses.button('New chat', () => {
+        if (current && !button.hidden) void startProviderChat(current.engine, current.id, 'draft');
+      });
+      button.dataset.fresh = '1';
+      button.title = 'Copy your draft to a new chat without sending';
+      return button;
+    }
+    const exchangeNote = document.createElement('div');
+    exchangeNote.id = 'nativeChatExchange'; exchangeNote.className = 'chat-edit-note'; exchangeNote.hidden = true;
+    const insert = window.RadialChatResponses.button('Add last exchange', toggleExchange);
+    exchangeNote.append(document.createElement('span'), insert); form.before(exchangeNote);
+    const nativeNotice = document.createElement('div');
+    nativeNotice.id = 'nativeChatTerminalNotice'; nativeNotice.className = 'chat-recovery'; nativeNotice.hidden = true;
+    const cancelPending = document.createElement('button');
+    cancelPending.type = 'button'; cancelPending.textContent = 'Cancel pending send'; cancelPending.dataset.cancelPending = '1';
+    nativeNotice.append(document.createElement('span'), cancelPending, freshChatButton(), window.RadialChatResponses.button('Open Terminal', () => switchView('terminal')));
+    form.before(nativeNotice);
     const queue = document.createElement('div'); queue.id = 'nativeChatQueue'; queue.className = 'chat-queue'; queue.setAttribute('aria-live', 'polite'); queue.hidden = true; form.before(queue);
     const recovery = document.createElement('div'); recovery.id = 'nativeChatRecovery'; recovery.className = 'chat-recovery'; recovery.hidden = true; recovery.innerHTML = '<span></span>';
     const retry = window.RadialChatResponses.button('Retry last message', () => retryMessage()); retry.dataset.retry = '1';
-    const terminal = window.RadialChatResponses.button('Open Terminal', () => switchView('terminal')); recovery.append(retry, terminal); form.before(recovery);
+    const terminal = window.RadialChatResponses.button('Open Terminal', () => switchView('terminal')); recovery.append(retry, freshChatButton(), terminal); form.before(recovery);
     const editNote = document.createElement('div'); editNote.id = 'nativeChatEditNote'; editNote.className = 'chat-edit-note'; editNote.hidden = true; editNote.append('Sending as a follow-up', window.RadialChatResponses.button('Cancel edit', cancelEdit));
     form.before(editNote);
     composer = window.RadialChatComposer.create({ input: $('nativeChatInput'), form, key: () => current?.id || contextKey, context: hooks.context, changed: error => { if (error) uiError = error; render(); }, menu: chatMenu, icon: hooks.icon, previewImage, commands: () => [
@@ -1371,6 +1482,7 @@
     // draft needs the bridge to sync a programmatic change to the textarea.
     const input = $('nativeChatInput');
     input.oninput = event => {
+      checkExchange();
       updateSendButton();
       if (!event.isTrusted) { renderVisualDraft(); window.RadialFluidChat?.sync(); }
     };

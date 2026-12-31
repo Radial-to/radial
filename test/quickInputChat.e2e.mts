@@ -50,7 +50,6 @@ test('quick edits queue with their own page context while a chat waits for appro
     const page = await app.firstWindow(); page.setDefaultTimeout(10000);
     const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
     await page.waitForFunction(() => typeof openProjectPath === 'function');
-    await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat')); // This covers the Chat view; projects open in Terminal by default.
     await page.evaluate(dir => openProjectPath(dir), repo);
     await page.waitForFunction(() => activeTab()?.webview && !activeTab()!.webview.isLoading() && /^http/.test(activeTab()!.webview.getURL()));
     await page.evaluate(async () => { await window.RadialNativeChat.createFor(agentTab()!, 'codex'); await window.RadialNativeChat.createFor(agentTab()!, 'codex'); });

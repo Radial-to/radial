@@ -1616,7 +1616,7 @@ export interface RadialApi {
   nativeChatArchive(id: string): Promise<ChatSession>;
   /** Deletes a chat nobody has used, and stops its CLI; false when it was used, and is kept. */
   nativeChatDiscard(id: string): Promise<boolean>;
-  nativeChatStop(id: string): Promise<ChatSession>;
+  nativeChatStop(id: string, pendingId?: string): Promise<ChatSession>;
   nativeChatQueue(id: string, text: string, displayText?: string, attachments?: { path: string }[], visuals?: ChatVisualMark[]): Promise<ChatSession>;
   nativeChatRemoveQueued(id: string, messageId: string): Promise<ChatSession>;
   nativeChatReorderQueue(id: string, messageIds: string[]): Promise<ChatSession>;

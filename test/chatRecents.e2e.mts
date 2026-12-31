@@ -48,7 +48,6 @@ test('Recents preserves closed chats and projects across restarts and restores t
   const selected = async (page: Page, id: string) => page.waitForFunction(id => document.querySelector<HTMLElement>('#nativeChatToolbar')?.dataset.chatId === id && !document.querySelector<HTMLButtonElement>('[data-chat-view="chat"]')?.disabled, id);
   try {
     let page = await ready();
-    await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat')); // This covers the Chat view; projects open in Terminal by default.
     await page.evaluate(dir => openProjectPath(dir), projects[0]);
     await page.evaluate(() => window.RadialNativeChat.createFor(agentTab()!, 'codex'));
     await page.waitForFunction(() => document.querySelector<HTMLElement>('#nativeChatToolbar')?.dataset.chatId);

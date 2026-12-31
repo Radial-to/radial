@@ -1113,7 +1113,7 @@ type PendingChatSettings = ChatSettings & { engine?: ChatEngine };
 interface ChatReviewFrame { route: string; src: string }
 interface NativeChatHooks {
   capturePreview(repoDir: string): Promise<ChatReviewFrame | null>;
-  showEdit(repoDir: string, patch: string): Promise<boolean>;
+  showEdit(repoDir: string, patch: string, peekWanted?: () => boolean): Promise<boolean>;
   icon: IconFn;
   providerLogo: (provider: string | null | undefined, size?: number) => string;
   radialLogo: () => string;
@@ -1158,7 +1158,7 @@ interface RadialNativeChatApi {
   terms(tab: AnyTab | ClosedProjectRow | null | undefined): TermSession[];
   wireRow(row: HTMLElement): void;
   /** A new chat, shown as New chat shows one; `message` is sent as its first message before it shows. Answers the chat as it was made. */
-  createFor(tab: AnyTab, engine?: ChatEngine, message?: string): Promise<ChatSession>;
+  createFor(tab: AnyTab, engine?: ChatEngine, message?: string, agentStart?: boolean): Promise<ChatSession>;
   select(id: string): Promise<void>;
   /**
    * The project's (or Home's) first chat, the one the panel started when it
