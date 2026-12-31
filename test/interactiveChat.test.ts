@@ -183,6 +183,50 @@ test('a trust question survives terminal reflow and a narrower redraw during app
   assert.ok(!f.session.nativeInputNotice);
 });
 
+for (const changed of [false, true]) test(`a scheduled scan during a split arrow redraw ${changed ? 'rejects a changed option' : 'keeps the same approval'}`, async t => {
+  const f = fixture(t, 'claude'); await f.initialize();
+  const header = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?'].join('\r\n');
+  const options = (focus: number) => ['1. Yes', '2. Yes, allow this command', '3. No']
+    .map((label, i) => '\r\n' + (i + 1 === focus ? ' ❯ ' : '   ') + label).join('');
+  const chunk = async (text: string) => {
+    // xterm omits the delay. Node's mock clock needs an explicit zero
+    // to run that write before a previously scheduled timer.
+    const schedule = globalThis.setTimeout;
+    const timer = t.mock.method(globalThis, 'setTimeout', (fn: () => void, ms = 0) => schedule(fn, ms));
+    const parsed = new Promise<void>(resolve => f.transport.screen.write(text, resolve));
+    timer.mock.restore();
+    t.mock.timers.tick(1); await parsed;
+  };
+  await f.render(header + options(1));
+  const id = f.session.nativeQuestion!.id;
+  const answering = f.transport.answerNative(id, 3, () => true);
+  await flush(); await f.advance(700);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[B']);
+  // The first redraw starts 25ms after the first arrow. Its 50ms
+  // refresh timer can still be armed when the second arrow goes out.
+  await f.advance(24); await chunk('\x1b[2J\x1b[H' + header + options(2));
+  await f.advance(50); await f.advance(45);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[B', '\x1b[B']);
+  await chunk('\x1b[2J\x1b[H' + header);
+  await f.advance(12);
+  assert.equal(f.session.nativeQuestion?.id, id);
+  if (changed) {
+    const rejected = assert.rejects(answering, /did not confirm/);
+    await chunk(options(3).replace('3. No', '3. Always allow'));
+    await f.advance(80); await rejected;
+    assert.deepEqual(f.writes.map(w => w.data), ['\x1b[B', '\x1b[B'], 'never confirm the new option');
+    assert.notEqual(f.session.nativeQuestion?.id, id);
+    assert.equal(f.session.nativeQuestion?.options[2].label, 'Always allow');
+    return;
+  }
+  await chunk(options(3));
+  await f.advance(80); await f.advance(700); await f.advance(150);
+  assert.deepEqual(f.writes.map(w => w.data), ['\x1b[B', '\x1b[B', '\r']);
+  await f.render('❯ ');
+  await f.advance(100); await f.advance(700); await answering;
+  assert.equal(f.session.nativeQuestion, undefined);
+});
+
 test('widening the terminal retires an unframed approval before the next write', async t => {
   const f = fixture(t, 'claude'); await f.initialize();
   const menu = ['─'.repeat(80), ' Bash command', '   cat index.html', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\r\n');

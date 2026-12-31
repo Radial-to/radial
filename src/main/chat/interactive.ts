@@ -214,12 +214,7 @@ class InteractiveTransport {
     this.screen.onWriteParsed(() => {
       if (this.closed) return;
       if (this.controlsTimer) { this.controlsDirty = true; return; }
-      // An arrow can redraw the same menu in several PTY chunks. Reading
-      // just the cleared screen would retire the card mid-answer. Coalesce
-      // that first chunk too. answerNative still checks the actual screen
-      // synchronously before every key, including Enter.
-      if (this.answering === 'moving') this.controlsDirty = true;
-      else this.readControls();
+      this.readControls();
       const next = () => { this.controlsTimer = null; if (this.closed || !this.controlsDirty) return; this.controlsDirty = false; this.readControls(); this.controlsTimer = setTimeout(next, 50); this.controlsTimer.unref?.(); };
       this.controlsTimer = setTimeout(next, 50); this.controlsTimer.unref?.();
     });
@@ -437,6 +432,10 @@ class InteractiveTransport {
     }
   }
   readControls(): void {
+    // A redraw can straddle a scheduled scan or resize between arrows.
+    // Keep the card until navigation ends. answerNative checks the live
+    // screen before every key and refreshes controls even on failure.
+    if (this.answering === 'moving') return;
     // These checks only gate input delivery/show native controls. Task state and
     // completion always come from native records, never a spinner/quiet timer.
     const text = this.screenText();
