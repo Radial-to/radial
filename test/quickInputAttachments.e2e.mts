@@ -14,9 +14,9 @@ import { launchApp } from './support/app.ts';
 // They are declared as always there; the boot poll still guards them, because
 // firstWindow() can resolve before the window's scripts have run.
 /** An open project (renderer Tab), the fields used here. */
-interface PageProjectTab { webview: WebviewTag }
+interface PageProjectTab { webview: WebviewTag; artboard: { y: number; scale: number } }
 /** A canvas selection and the viewport width returned by the preview. */
-interface PageSelection { selector: string; rect: { w: number }; styleSource?: { viewportW: number } }
+interface PageSelection { selector: string; rect: { w: number; y: number; h: number }; styleSource?: { viewportW: number } }
 /** A prompt for the agent (renderer AgentPrompt), the fields read here. */
 interface PagePrompt { text?: string; selections?: PageSelection[]; images?: string[] }
 /** openProjectPath's answer (renderer OpenProjectResultWithDir), its error readable on either branch (OpenedProject has no `error?: undefined` of its own yet). */
@@ -37,7 +37,10 @@ test('Select quick input: selection survives resizing and attachments reach the 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-quick-input-'));
   const repo = path.join(root, 'site');
   fs.mkdirSync(repo);
-  fs.writeFileSync(path.join(repo, 'index.html'), '<html><body><h1 id="hero">Marketing site</h1></body></html>');
+  fs.writeFileSync(path.join(repo, 'index.html'), `<html><style>
+    section { padding-bottom: 60px } h1 { margin: 0; height: 40px }
+    @media (max-width: 500px) { h1 { height: 90px } }
+  </style><body><section id="banner"><h1 id="hero">Marketing site</h1></section></body></html>`);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==', 'base64');
   const image = path.join(root, 'visual reference.png');
   const notes = path.join(root, 'brand notes.txt');
@@ -90,6 +93,12 @@ test('Select quick input: selection survives resizing and attachments reach the 
       const input = pinned ? '[data-tpa-input]' : '#qeInput';
       const thumbs = pinned ? '[data-tpa-attach] .cm-attach-thumb' : '#qeAttach .cm-attach-thumb';
       await win.waitForFunction(() => !!quickEdit?.sels[0].styleSource);
+      if (!pinned) {
+        // A second click has a new capture but keeps the existing adjustment state.
+        const previous = await win.evaluateHandle(() => quickEdit!.sels[0].styleSource!);
+        await win.evaluate(() => activeTab()!.webview.send('radial:select-node', { selector: '#hero' }));
+        await win.waitForFunction(prev => quickEdit!.sels[0].styleSource !== prev, previous);
+      }
       const selection = await win.evaluate(() => quickEdit!.sels[0].selector);
       await win.locator(input).fill('Use those references');
       // Both layout passes must leave the same field and selection intact.
@@ -116,7 +125,10 @@ test('Select quick input: selection survives resizing and attachments reach the 
         const field = el as HTMLTextAreaElement;
         return [field === document.activeElement, field.selectionStart, field.selectionEnd, field.selectionDirection];
       }), [true, 4, 9, 'backward']);
+      const position = () => win.locator('#quickEdit').evaluate(el => [el.style.left, el.style.top]);
+      const resized = !pinned && await position();
       await win.keyboard.insertText('these');
+      if (!pinned) assert.deepEqual(await position(), resized, 'typing keeps the resized anchor after a repeat click');
       assert.equal(await win.locator(input).inputValue(), 'Use these references');
       await win.locator(input).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
       await dropFiles(input, [image, notes]);
@@ -161,6 +173,28 @@ test('Select quick input: selection survives resizing and attachments reach the 
       assert.match(sent.text!, /Use these references/);
       for (const file of sent.images!) assert.deepEqual(fs.readFileSync(file), png, 'the agent can read the attached image');
     }
+    // Return to the last heading, then Shift-select its parent as the anchor.
+    await win.evaluate(() => { window.__quickInputSent = null; askBackToFloating(); });
+    await win.locator('#qeParent').click({ modifiers: ['Shift'] });
+    await win.waitForFunction(() => quickEdit?.sels.length === 2 && quickEdit.sels.every(s => s.styleSource));
+    await win.locator('#qeInput').fill('Adjust the banner');
+    await win.evaluate(() => setDevicePreset('mobile'));
+    await win.waitForFunction(() => quickEdit?.sels.length === 2 && quickEdit.sels.every(s => s.styleSource?.viewportW === 390));
+    const expectedTop = await win.evaluate(() => {
+      const { y, scale } = activeTab()!.artboard;
+      const rect = quickEdit!.sels[1].rect;
+      return Math.round(y + (rect.y + rect.h) * scale + 10) + 'px';
+    });
+    const top = () => win.locator('#quickEdit').evaluate(el => el.style.top);
+    assert.equal(await top(), expectedTop, 'resize anchors to the last element picked');
+    await win.keyboard.insertText(' and heading');
+    assert.equal(await top(), expectedTop, 'typing keeps the same anchor');
+    await win.locator('#qeInput').press('Enter');
+    await win.waitForFunction(() => !!window.__quickInputSent);
+    assert.deepEqual(await win.evaluate(() => window.__quickInputSent!.selections!.map(s =>
+      [s.selector, s.styleSource?.viewportW, s.rect.w, s.rect.h])), [
+      ['h1#hero', 390, 374, 90], ['section#banner', 390, 374, 150],
+    ]);
     assert.deepEqual(errors, []);
   } finally {
     if (app) await app.close().catch(() => {});

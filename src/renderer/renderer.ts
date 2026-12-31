@@ -3352,13 +3352,14 @@ document.addEventListener('keydown', (e) => {
 // Refresh media rules and geometry after layout settles. A new selection
 // would replace the editor and take keyboard focus twice during a resize.
 function refreshSelectionForViewport(tab: Tab): void {
-  const held = quickEdit && quickEdit.tab === tab && quickEdit.sels && quickEdit.sels[0];
-  if (!held || !tab.webview) return;
+  const held = quickEdit?.tab === tab ? quickEdit.sels : null;
+  if (!held?.length || !tab.webview) return;
   clearTimeout(tab._reselT); clearTimeout(tab._reselT2);
   const fire = () => {
-    const cur = quickEdit && quickEdit.tab === tab && quickEdit.sels && quickEdit.sels[0];
-    if (cur !== held) return; // moved on meanwhile
-    try { tab.webview.send('radial:refresh-selection', { selector: cur.selector }); } catch {}
+    if (quickEdit?.sels !== held) return; // dismissed or replaced meanwhile
+    for (const { selector } of held) {
+      try { tab.webview.send('radial:refresh-selection', { selector }); } catch {}
+    }
   };
   tab._reselT = setTimeout(fire, 350);
   tab._reselT2 = setTimeout(fire, 1200); // device frames settle slower than the first capture
@@ -6590,9 +6591,10 @@ async function handleWebviewMessage(tab: Tab, e: PreviewIpcMessageEvent): Promis
       selE.pendingEnrich = false;
       if (p2.rect) {
         selE.rect = p2.rect;
-        if (quickEdit?.sels[0] === selE && $('qeInput')) positionQuickEdit($('quickEdit'), selE);
+        if (quickEdit?.pillAnchor === selE && $('qeInput')) positionQuickEdit($('quickEdit'));
       }
-      renderToolPanelContents({ stylesOnly: true });
+      // The style panels only show a single selection (tpCurrent).
+      if (quickEdit?.sels.length === 1) renderToolPanelContents({ stylesOnly: true });
     }
   } else if (e.channel === 'radial:select-element') {
     if (tab.id === activeId) {
@@ -6715,19 +6717,27 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
   const box = $('quickEdit');
   const keep = quickEdit && quickEdit.tab === tab && $('qeInput') ? ($('qeInput') as HTMLTextAreaElement).value : '';
   if (quickEdit && quickEdit.tab === tab) {
-    if (sel.additive) {
+    const existing = quickEdit.sels.find(s => s.selector === sel.selector);
+    if (existing && (sel.additive || quickEdit.sels.length === 1)) {
+      // Repeat clicks keep pending adjustments. Resize, typing and attachment
+      // redraws must all read the same live rectangle.
+      existing.rect = sel.rect;
+      quickEdit.pillAnchor = existing;
+    } else if (sel.additive) {
       // ⇧-click: add to the multi-select (kept nudges still apply at submit).
-      if (!quickEdit.sels.some((s) => s.selector === sel.selector)) quickEdit.sels.push(sel);
-    } else if (quickEdit.sels.length !== 1 || quickEdit.sels[0].selector !== sel.selector) {
+      quickEdit.sels.push(sel);
+      quickEdit.pillAnchor = sel;
+    } else {
       // Plain click on something else: this is a NEW selection. Pending nudges
       // on the old one commit (they're already visible on the canvas; ⌘Z undoes).
       commitDetached(quickEdit);
       quickEdit.sels = [sel];
+      quickEdit.pillAnchor = sel;
       quickEdit.adj = null; // re-seeded below from the fresh capture
     }
   } else {
     if (quickEdit) commitDetached(quickEdit); // pill jumped to another project — its pending nudges commit first
-    quickEdit = { tab, sels: [sel] };
+    quickEdit = { tab, sels: [sel], pillAnchor: sel };
   }
   const sels = quickEdit.sels;
   tab._lastSel = sels[0] && sels[0].selector; // swap-back to floating re-anchors here after a deselect
@@ -6811,7 +6821,7 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
     +   `<button id="qeSend" class="qe-send" title="Make the change (⏎)">${icon('IconArrowUp', 13)}</button>`
     + `</div>`;
   renderQuickAdjust();
-  positionQuickEdit(box, sel);
+  positionQuickEdit(box);
   const input = $('qeInput') as HTMLTextAreaElement;
   input.value = keep || _tpAskDraft; // one draft with the Agent input panel
   _tpAskDraft = input.value;
@@ -6821,7 +6831,7 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
     box.classList.toggle('expanded', !!input.value.trim() || qaPendingCount() > 0 || (quickEdit && quickEdit.images || []).length > 0);
     input.style.height = 'auto';
     input.style.height = input.scrollHeight + 'px';
-    positionQuickEdit(box, sel); // re-clamp: the pill may grow near the preview's bottom edge
+    positionQuickEdit(box); // re-clamp: the pill may grow near the preview's bottom edge
   };
   quickEdit.images = quickEdit.images || [];
   // wireQeAttach also calls this after an awaited image save: by then the pill
@@ -6918,7 +6928,8 @@ async function quickEditToComposer(): Promise<void> {
 
 // Centered under the element (comment-composer coordinate math: artboard
 // offset + rect·scale), clamped to the preview.
-function positionQuickEdit(box: HTMLElement, sel: PreviewSelection): void {
+function positionQuickEdit(box: HTMLElement): void {
+  const sel = quickEdit?.pillAnchor;
   const preview = $('preview');
   const pw = preview.clientWidth, ph = preview.clientHeight, cw = 340;
   let left = (pw - cw) / 2, top = 64;

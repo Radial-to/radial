@@ -931,6 +931,8 @@ interface TpMotionEdits { duration?: number; delay?: number; easing?: string }
 interface QuickEditState {
   tab: Tab;
   sels: PreviewSelection[];
+  /** The most recently picked member of sels, independent of submission order. */
+  pillAnchor: PreviewSelection;
   adj?: QuickAdjust | null;
   images?: ComposerImage[];
   /** The Design panel's state toggle (data-ds-state): edits apply at rest, or on :hover. */
