@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Reorder, useReducedMotion } from 'framer-motion';
 import { QueuedRow, type QueuedMessage } from './components/ui/input-message';
 import { Button } from './components/ui/button';
@@ -18,21 +18,28 @@ export function Queue({ items, paused, reorder, edit, remove, resume }: QueuePro
   latest.current = items;
   const [busy, setBusy] = useState(false);
   const host = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef<string | undefined>(undefined);
   const reducedMotion = useReducedMotion();
   function setRows(next: QueuedMessage[]) { orderRef.current = next; setOrder(next); }
   useEffect(() => { if (!dragging.current) setRows(rows(items)); }, [items]);
+  // The next animation frame can run before React removes inert. Restore
+  // focus in the commit that actually makes the reordered rows usable.
+  useLayoutEffect(() => {
+    if (busy || !restoreFocus.current) return;
+    const id = restoreFocus.current;
+    restoreFocus.current = undefined;
+    if (!host.current || (document.activeElement !== document.body && !host.current.contains(document.activeElement))) return;
+    const targets = [...host.current.querySelectorAll<HTMLElement>('[data-queue-id]')];
+    (targets.find(row => row.dataset.queueId === id) || targets[0])?.focus({ preventScroll: true });
+  }, [busy, order]);
   async function run(action: () => Promise<boolean>) {
     if (pending.current) return;
     const focusedId = (document.activeElement?.closest('[data-queue-id]') as HTMLElement)?.dataset.queueId;
     pending.current = true; setBusy(true);
     try { await action(); }
     finally {
+      restoreFocus.current = focusedId;
       pending.current = false; setBusy(false); setRows(rows(latest.current));
-      requestAnimationFrame(() => {
-        if (!focusedId || !host.current || (document.activeElement !== document.body && !host.current.contains(document.activeElement))) return;
-        const rows = [...host.current.querySelectorAll<HTMLElement>('[data-queue-id]')];
-        (rows.find(row => row.dataset.queueId === focusedId) || rows[0])?.focus({ preventScroll: true });
-      });
     }
   }
   function commit(next: QueuedMessage[]) {

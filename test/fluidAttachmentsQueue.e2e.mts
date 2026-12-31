@@ -1,3 +1,4 @@
+/// <reference path="../src/renderer/types.d.ts" />
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,8 +16,54 @@ declare const homeTab: HomeTab;
 declare function showHomeDock(): void;
 declare const window: Window & typeof globalThis & {
   radial: RadialApi;
+  RadialFluidChat: RadialFluidChatApi;
+  finishQueueMove: () => void;
   RadialNativeChat?: { enabled(): boolean; createFor(tab: HomeTab, engine?: ChatEngine): Promise<void>; select(id: string): Promise<void> };
 };
+
+test('the queue restores keyboard focus as soon as rows become interactive, unless the user moved on', { timeout: 30000 }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-queue-focus-'));
+  fs.writeFileSync(path.join(scratch, 'radial-store.json'), JSON.stringify({ projectsDir: scratch, recents: [], session: { open: [], active: null } }));
+  const app = await launchApp({
+    executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
+    args: process.env.RADIAL_APP_PATH ? [] : ['.'],
+    env: { ...process.env, RADIAL_USERDATA: scratch, RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1', RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs') },
+  });
+  try {
+    const page = await app.firstWindow(); page.setDefaultTimeout(10000);
+    await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir && !!window.RadialFluidChat);
+    await page.evaluate(() => {
+      const host = document.body.appendChild(document.createElement('div'));
+      host.id = 'testQueue';
+      document.body.appendChild(document.createElement('input')).id = 'otherInput';
+      const draw = (ids: string[]) => window.RadialFluidChat.queue(host, {
+        items: ids.map(id => ({ id, text: id })), paused: false,
+        reorder: next => new Promise(resolve => { window.finishQueueMove = () => { draw(next); resolve(true); }; }),
+        edit: async () => false, remove: async () => false, resume: async () => false,
+      });
+      draw(['first', 'second', 'third']);
+    });
+    for (const moveAway of [false, true]) {
+      const last = page.locator('#testQueue [data-queue-id]').last();
+      const moved = await last.getAttribute('data-queue-id');
+      await last.press('Alt+ArrowUp');
+      await page.waitForFunction(() => document.querySelector('#testQueue [inert]') && document.activeElement === document.body);
+      if (moveAway) await page.locator('#otherInput').focus();
+      // Check the first moment the queue accepts keys, before any later frame.
+      const focus = await page.evaluate(() => new Promise<string | undefined>(resolve => {
+        const queue = document.querySelector<HTMLElement>('#testQueue .fluid-queue')!;
+        const observer = new MutationObserver(() => {
+          if (queue.inert) return;
+          observer.disconnect();
+          resolve(document.activeElement?.getAttribute('data-queue-id') || document.activeElement?.id);
+        });
+        observer.observe(queue, { attributeFilter: ['inert'] });
+        window.finishQueueMove();
+      }));
+      assert.equal(focus, moveAway ? 'otherInput' : moved);
+    }
+  } finally { await app.close(); fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10 }); }
+});
 
 function pdf() {
   const content = '0.2 0.5 0.8 rg 20 20 160 160 re f';
