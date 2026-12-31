@@ -32,6 +32,7 @@ declare let homeActive: boolean;
 declare function agentTab(): AnyTab | null;
 declare function activeTab(): Tab | null;
 declare function findTermById(id: string): TermSession | null;
+declare function chatDelivery(initial: ChatSession): Promise<{ landed: boolean }>;
 declare function agentTabs(): AnyTab[];
 declare function quickEditToTerminal(tab: AnyTab, termId: string, payload: AgentPrompt): Promise<boolean | undefined>;
 
@@ -421,6 +422,59 @@ test('agent start with chats on: launch only the requested CLI, preserve live te
     const state = path.join(scratch, 'native-fixture', draft.threadId + '.state.json');
     const cliState = await until('the draft in the CLI', 10000, async () => { try { const s = JSON.parse(fs.readFileSync(state, 'utf8')) as { draft: string; prompts: string[] }; return s.draft === 'Rewrite the footer' ? s : null; } catch { return null; } }) as { draft: string; prompts: string[] };
     assert.deepEqual(cliState.prompts, [], 'and was not submitted');
+
+    // A handle issued before the chat has a terminal still names that
+    // conversation after a project change or a deliberate switch of view.
+    await win.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat'));
+    const inChat = await json<'agentStart'>(['agent', 'start', sites[0], 'Check the heading', '--engine', 'claude']);
+    assert.equal(inChat.code, 0, inChat.stdout);
+    const handle = inChat.json.id;
+    assert.match(handle, /^native:/);
+    const sessionId = handle.slice(7);
+    await win.evaluate(() => localStorage.setItem('radial.chatView.project', 'terminal'));
+    await win.evaluate(id => window.RadialNativeChat.select(id), draft.id);
+    const background = await json<'agentSend'>(['agent', 'send', handle, 'Check the colors', '--no-submit']);
+    assert.equal(background.code, 0, background.stdout);
+    assert.equal(background.json.landed, true);
+    assert.equal(await win.locator('#nativeChatInput').inputValue(), 'Check the heading\n\nCheck the colors');
+    assert.equal(await win.evaluate(() => localStorage.getItem('radial.chatView.project')), 'terminal');
+    assert.equal(await win.evaluate(() => window.RadialNativeChat.visibleId()), sessionId);
+    await win.locator('[data-chat-view=terminal]').click();
+    const live = await until('Chat opened its terminal', 15000, async () => {
+      const s = await win.evaluate(id => window.radial.nativeChatGet(id), sessionId);
+      return s.viewMode === 'terminal' && s.terminalId && s.threadId ? s : null;
+    });
+    const viaHandle = await json<'agentSend'>(['agent', 'send', handle, 'Inspect the layout', '--no-submit']);
+    assert.equal(viaHandle.code, 0, viaHandle.stdout);
+    await until('the same handle reaches the live CLI', 10000, () => fixtureState(live.threadId)?.draft === 'Inspect the layout');
+    const blocked = await json<'agentSend'>(['agent', 'send', handle, 'Send only this']);
+    assert.notEqual(blocked.code, 0);
+    assert.match(blocked.stdout, /unsent draft/);
+    assert.equal(fixtureState(live.threadId)?.draft, 'Inspect the layout');
+    assert.deepEqual(fixtureState(live.threadId)?.prompts, []);
+    await win.locator('[data-chat-view=chat]').click();
+    await win.locator('#nativeChatInput').waitFor();
+    assert.equal(await win.locator('#nativeChatInput').inputValue(), 'Check the heading\n\nCheck the colors');
+
+    // A fast turn can finish before the send reply, while Stop has left
+    // the previous queue paused. Its user message was still delivered.
+    const fast = await json<'agentStart'>(['agent', 'start', sites[1], 'Show working indicator', '--submit', '--engine', 'codex']);
+    assert.equal(fast.code, 0, fast.stdout);
+    assert.match(fast.json.id, /^native:/);
+    await win.locator('#nativeChatStop').click();
+    await win.locator('#nativeChatStop').waitFor({ state: 'hidden' });
+    const done = await json<'agentSend'>(['agent', 'send', fast.json.id, 'Rich response demo']);
+    assert.equal(done.code, 0, done.stdout);
+    assert.equal(done.json.landed, true, done.stdout);
+    await win.locator('.native-chat-message.assistant').filter({ hasText: 'Preview ready' }).waitFor();
+    await win.locator('#nativeChatStop').waitFor({ state: 'hidden' });
+    // Force the fast-reply ordering even if IPC delivered the first
+    // snapshot before turn/completed on this machine.
+    const completed = await win.evaluate(async id => {
+      const session = await window.radial.nativeChatGet(id);
+      return [session.state, session.queuePaused, session.pendingUserId, (await chatDelivery(session)).landed];
+    }, fast.json.id.slice(7));
+    assert.deepEqual(completed, ['idle', true, null, true]);
     assert.deepEqual(errors, []);
   } finally {
     await closeApp(app);

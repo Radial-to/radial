@@ -18885,9 +18885,18 @@ async function taskDelivery(chat: ChatSession): Promise<ChatSession> {
 async function chatDelivery(initial: ChatSession) {
   const pendingId = initial.nativePendingPrompt?.id;
   const chat = await taskDelivery(initial);
-  // Stop also clears the pending prompt. Check the user row for this
-  // request, since an earlier turn may already have an acknowledgement.
-  const canceled = chat.state === 'idle' && chat.queuePaused && !chat.messages.some(m => m.id === initial.pendingUserId && m.cliId);
+  // Stop and a fast completed turn both clear pendingUserId. In the
+  // latter case the latest user row already has the CLI's acknowledgement.
+  let canceled = false;
+  if (chat.state === 'idle' && chat.queuePaused) {
+    canceled = true;
+    for (let i = chat.messages.length - 1; i >= 0; i--) {
+      const row = chat.messages[i];
+      if (row.role !== 'user' || (initial.pendingUserId && row.id !== initial.pendingUserId)) continue;
+      canceled = !row.cliId;
+      break;
+    }
+  }
   const pending = !!pendingId && chat.nativePendingPrompt?.id === pendingId;
   const waiting = pending && (!!chat.nativeQuestion || (!!chat.terminalId && !!await window.radial.termAsking(chat.terminalId).catch(() => false)));
   return { chat, landed: !pending && !canceled && chat.state !== 'error', waiting };
@@ -18974,36 +18983,51 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       // reply says it waits, as the core's send does.
       const panel = window.RadialNativeChat;
       const target = panel.enabled() && panel.agentChat(p.id!);
-      if (target && target.viewMode !== 'terminal') {
+      if (target) {
         if (target.archived || (target.parkedAt && !target.terminalId) ||
             !agentTabs().some(tab => tab.repoDir === target.repoDir && !!tab.home === target.home)) {
           return reply({ ok: false, code: 'not-found', error: 'That conversation is no longer open.' });
         }
-        if (panel.visibleId() !== target.id) await panel.select(target.id);
+        if (panel.visibleId() !== target.id) await panel.select(target.id, 'followUp');
         const chat = panel.agentChat(p.id!);
-        if (!panel.active() || panel.visibleId() !== target.id || chat?.id !== target.id ||
-            chat.viewMode === 'terminal' || chat.archived || (chat.parkedAt && !chat.terminalId)) {
+        if (panel.visibleId() !== target.id || chat?.id !== target.id || chat.archived ||
+            (chat.parkedAt && !chat.terminalId) || panel.active() !== (target.viewMode !== 'terminal') ||
+            chat.viewMode !== target.viewMode || chat.terminalId !== target.terminalId) {
           return reply({ ok: false, code: 'error', error: 'The chat changed before the follow-up could be sent.' });
         }
+      }
+      if (target && target.viewMode !== 'terminal') {
         const submitted = p.submit !== false;
         const receipt = { id: p.id!, submitted, sentAt: Date.now() };
-        if (!submitted) return reply({ ok: true, ...receipt, landed: panel.stage(p.text!, chat.id) });
+        if (!submitted) return reply({ ok: true, ...receipt, landed: panel.stage(p.text!, target.id) });
         // Send only the caller's text. The person's draft and files stay put.
-        const sent = await window.radial.nativeChatSend(chat.id, p.text!, p.text!, [], 'queueIfBusy');
+        const sent = await window.radial.nativeChatSend(target.id, p.text!, p.text!, [], 'queueIfBusy');
         if (sent.queued) return reply({ ok: true, ...receipt, queued: true, landed: false, ...(sent.nativeQuestion ? { waiting: true } : {}) });
         const result = await chatDelivery(sent);
         if (result.chat.state === 'error') return reply({ ok: false, code: 'error', error: result.chat.error || 'Could not send the follow-up.' });
         return reply({ ok: true, ...receipt, landed: result.landed, ...(result.waiting ? { waiting: true } : {}) });
       }
-      const term = findTermById(p.id!);
+      // A task staged in Chat may have received a native:<id> handle
+      // before the user opened a terminal for this conversation.
+      const term = findTermById((target && target.terminalId) || p.id!);
       if (!term) return reply({ ok: false, code: 'not-found', error: `No session ${p.id} in the window.` });
       if (term._exited || term._slept) return reply({ ok: false, code: 'error', error: `${p.id} has ended.` });
       const tab = agentTabs().find((t) => (t.terminals || []).includes(term));
       if (tab) await selectProjectTerminal(tab.home ? 'home' : tab.id, term.id);
       await whenTermReady(term);
+      if (target) {
+        const live = panel.agentChat(p.id!);
+        if (live?.id !== target.id || live.terminalId !== term.id || live.viewMode !== 'terminal' ||
+            panel.visibleId() !== target.id || panel.active() || term._exited || term._slept) {
+          return reply({ ok: false, code: 'error', error: 'The terminal changed before the follow-up could be sent.' });
+        }
+        if (p.submit !== false && live.terminalHasInput) {
+          return reply({ ok: false, code: 'error', error: 'The terminal already has an unsent draft. The follow-up was not sent.' });
+        }
+      }
       const submit = p.submit !== false;
       const { landed, waiting } = await typeTask(term, p.text!, submit);
-      return reply({ ok: true, id: term.id, submitted: submit, landed, sentAt: Date.now(), ...(waiting ? { waiting } : {}) });
+      return reply({ ok: true, id: p.id!, submitted: submit, landed, sentAt: Date.now(), ...(waiting ? { waiting } : {}) });
     }
     if (op === 'home') {
       // The phone session: Home comes up and its agent starts if none is running.

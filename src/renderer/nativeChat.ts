@@ -39,7 +39,7 @@
   // the first chat it starts for a project, that began before that pick don't
   // take the screen back from it.
   let pickSeq = 0;
-  const picks = new Map<string, { seq: number; id: string | null; chat: boolean }>();
+  const picks = new Map<string, { seq: number; id: string | null; chat: boolean; keepView?: boolean }>();
   function pick(key: string, id: string | null, chat: boolean): void { picks.set(key, { seq: ++pickSeq, id, chat }); }
   /** The project's latest pick when it came after `since` and isn't `own`, the chat the caller is showing. */
   function pickedSince(key: string, since: number, own?: string | null): { id: string | null; chat: boolean } | null {
@@ -142,7 +142,11 @@
         // Fresh projects default to Chat. A live project terminal (including
         // a CLI task or migration) keeps its input route on later visits too.
         const useTerminal = !context.home && shown && (shown.id === agentId || (shown.viewMode === 'terminal' && shown.terminalId));
-        const view = preferredView(context.home, useTerminal ? 'terminal' : 'chat');
+        // The project switch itself can refresh before select() does. An
+        // addressed follow-up keeps the target's live input route in both.
+        const choice = picks.get(key);
+        const view = choice?.keepView && choice.id === shown?.id ? mode :
+          preferredView(context.home, useTerminal ? 'terminal' : 'chat');
         if (unpicked() && sameContext(context) && mode !== view) await switchView(view, true, since);
       }
       composer?.refresh();
@@ -1353,18 +1357,20 @@
     // select() always sets previewSelectedAt before it persists.
     window.radial.nativeChatSavePreview(session.id, term.preview as PreviewView, term.previewSelectedAt!);
   }
-  async function select(id: string, agentStart = false): Promise<void> {
+  async function select(id: string, reason?: 'agentStart' | 'followUp'): Promise<void> {
     const session = cache.get(id); if (!session) return;
     const key = keyOf(session), previous = selected.get(key);
     saveSelection(key, id); pick(key, id, true);
+    const choice = picks.get(key)!;
+    choice.keepView = reason === 'followUp';
     try {
       if (await hooks.openContext(session) === false) { saveSelection(key, previous); return; }
       if (session.archived) remember(await window.radial.nativeChatUpdate(id, { archived: false }));
-      await refresh(true, agentStart ? id : undefined); hooks.renderRail();
+      await refresh(true, reason === 'agentStart' ? id : undefined); hooks.renderRail();
     } catch (error) {
       saveSelection(key, previous);
       hooks.notify?.(errorText(error));
-    }
+    } finally { choice.keepView = false; }
   }
   // A new chat, shown as New chat shows one (its project's view: Terminal or
   // Chat), answered as it was made. `message`, when given, is sent as its first
@@ -1379,7 +1385,7 @@
       try { remember(await window.radial.nativeChatSend(session.id, message, message, [])); }
       catch (error) { await discard(session.id); throw error; }
     }
-    await select(session.id, agentStart);
+    await select(session.id, agentStart ? 'agentStart' : undefined);
     if (mode === 'chat') $('nativeChatInput').focus();
     return session;
   }

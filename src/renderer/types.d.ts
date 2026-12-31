@@ -1159,7 +1159,7 @@ interface RadialNativeChatApi {
   wireRow(row: HTMLElement): void;
   /** A new chat, shown as New chat shows one; `message` is sent as its first message before it shows. Answers the chat as it was made. */
   createFor(tab: AnyTab, engine?: ChatEngine, message?: string, agentStart?: boolean): Promise<ChatSession>;
-  select(id: string): Promise<void>;
+  select(id: string, reason?: 'followUp'): Promise<void>;
   /**
    * The project's (or Home's) first chat, the one the panel started when it
    * showed it, once the panel has settled there; null when it started none or

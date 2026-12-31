@@ -82,6 +82,16 @@ for (const { trust, savedChat, cancel } of [
       assert.ok(chat.nativeQuestion);
       assert.ok(chat.nativePendingPrompt, 'Chat owns the pending task before switching views');
       if (!savedChat) await chatButton.click();
+      if (savedChat) {
+        const queued = await promisify(execFile)('/bin/sh', [
+          path.resolve('bin/radial'), 'agent', 'send', start.id, 'Review the layout',
+        ], { env, timeout: 15000 });
+        assert.match(queued.stdout, /Queued in Chat/);
+        assert.ok(queued.stdout.includes('radial agent question ' + start.id), queued.stdout);
+        const stillWaiting = await page.evaluate(id => window.radial.nativeChatGet(id), chat.id);
+        assert.ok(stillWaiting.nativeQuestion);
+        assert.deepEqual(stillWaiting.queue?.map(m => m.text), ['Review the layout']);
+      }
       await page.locator('#nativeChatApproval').getByRole('button', { name: 'Yes, I trust this folder' }).click();
     }
     if (cancel) {

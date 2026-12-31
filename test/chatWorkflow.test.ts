@@ -19,6 +19,19 @@ function fixture(initialize: () => Promise<void> = async () => {}) {
   const chat = new NativeChat(options); return { dir, calls, chat, options, cleanup() { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 160));
+test('resuming a parked Codex conversation in Chat clears the parked marker without a terminal', async () => {
+  const f = fixture();
+  try {
+    const s = f.chat.create(f.dir);
+    await f.chat.connect(s);
+    f.chat.park(s);
+    assert.ok(s.parkedAt);
+    await f.chat.send(s.id, 'Review the navigation');
+    assert.equal(s.state, 'working');
+    assert.equal(s.terminalId, null);
+    assert.equal(s.parkedAt, undefined);
+  } finally { f.cleanup(); }
+});
 for (const reason of ['startup failure', 'disconnect', 'Stop during startup', 'restart'] as const) {
   test(`the next Terminal prompt stays distinct after ${reason}`, async () => {
     let release!: () => void;

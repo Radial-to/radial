@@ -857,6 +857,7 @@ class NativeChat {
       if (s.model) options.model = s.model;
       const result = await transport.request(s.threadId ? 'thread/resume' : 'thread/start', s.threadId ? { ...options, threadId: s.threadId } : options);
       requireCurrent();
+      delete s.parkedAt;
       s.threadId = result.thread.id as string | null; /* a native terminal's is the session's own (string or null) once initialized; the others' a string */ if (result.model) s.resolvedModel = result.model; if (result.modelName) s.modelName = result.modelName; s.resolvedEffort = result.reasoningEffort; s.resolvedProvider = result.modelProvider || s.resolvedProvider; if (transport.nativeTerminal && transport.items!.size) await this.hydrate(s, transport); /* a native terminal keeps items */ this.changed(s);
     })();
     try { await transport.connected; return transport; }
