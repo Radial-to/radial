@@ -1619,7 +1619,14 @@ function mountPreview(tab: Tab): void {
   // Following a real link on the canvas navigates the webview directly (not via
   // loadRoute) — keep the host's current route + sidebar highlight in sync.
   wv.addEventListener('did-navigate', (e) => { tab._committedUrl = e.url; commitPreviewRoute(tab, e.url); });
-  wv.addEventListener('did-navigate-in-page', (e) => { if (e.isMainFrame) commitPreviewRoute(tab, e.url); });
+  wv.addEventListener('did-navigate-in-page', (e) => {
+    if (!e.isMainFrame || !commitPreviewRoute(tab, e.url) || quickEdit?.tab !== tab) return;
+    // Section links and history.replaceState can change the query or hash
+    // without replacing the page. Never carry a selection to another route.
+    for (const sel of quickEdit.sels) {
+      if (routeNav.routeFromUrl(sel.url, tab.baseUrl) === tab.currentRoute) sel.url = e.url;
+    }
+  });
 
   // Dev servers (esp. Next.js) often print their URL before they can actually
   // serve the first request — the webview gets ERR_EMPTY_RESPONSE / refused and
@@ -6725,6 +6732,7 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
       // Repeat clicks keep pending adjustments. Resize, typing and attachment
       // redraws must all read the same live rectangle.
       existing.rect = sel.rect;
+      existing.url = sel.url;
       quickEdit.pillAnchor = existing;
     } else if (sel.additive) {
       // ⇧-click: add to the multi-select (kept nudges still apply at submit).

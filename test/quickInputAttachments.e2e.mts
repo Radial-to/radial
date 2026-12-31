@@ -14,9 +14,9 @@ import { launchApp } from './support/app.ts';
 // They are declared as always there; the boot poll still guards them, because
 // firstWindow() can resolve before the window's scripts have run.
 /** An open project (renderer Tab), the fields used here. */
-interface PageProjectTab { webview: WebviewTag; artboard: { y: number; scale: number } }
+interface PageProjectTab { webview: WebviewTag; artboard: { y: number; scale: number }; currentRoute: string }
 /** A canvas selection and the viewport width returned by the preview. */
-interface PageSelection { selector: string; rect: { w: number; y: number; h: number }; styleSource?: { viewportW: number } }
+interface PageSelection { selector: string; url: string; rect: { w: number; y: number; h: number }; styleSource?: { viewportW: number } }
 /** A prompt for the agent (renderer AgentPrompt), the fields read here. */
 interface PagePrompt { text?: string; selections?: PageSelection[]; images?: string[] }
 /** openProjectPath's answer (renderer OpenProjectResultWithDir), its error readable on either branch (OpenedProject has no `error?: undefined` of its own yet). */
@@ -199,7 +199,18 @@ test('Select quick input: selection survives resizing and attachments reach the 
     await win.evaluate(() => { askPinToDock(); askBackToFloating(); });
     assert.equal(await win.evaluate(() => quickEdit!.sels.length), 2, 'moving the editor keeps both selections');
     assert.equal(await win.locator('#qeInput').inputValue(), 'Adjust the banner');
+    // Scroll-aware pages update the current section without loading a new page.
+    await win.evaluate(() => activeTab()!.webview.executeJavaScript(
+      "history.replaceState(null, '', '?view=details#banner')"));
+    await win.waitForFunction(() => quickEdit?.sels.every(s => s.url.endsWith('?view=details#banner')));
     assert.deepEqual(await reloadSelection(), ['banner', 'hero']);
+    // A client-side route change must not retarget either selection.
+    const currentUrl = await win.evaluate(() => activeTab()!.webview.getURL());
+    await win.evaluate(() => activeTab()!.webview.executeJavaScript("history.pushState(null, '', '/another')"));
+    await win.waitForFunction(() => activeTab()!.currentRoute === '/another');
+    assert.deepEqual(await win.evaluate(() => quickEdit!.sels.map(s => s.url)), [currentUrl, currentUrl]);
+    await win.evaluate(() => activeTab()!.webview.executeJavaScript('history.back()'));
+    await win.waitForFunction(url => activeTab()!.webview.getURL() === url, currentUrl);
     await win.locator('#qeInput').focus();
     await win.evaluate(() => setDevicePreset('mobile'));
     await win.waitForFunction(() => quickEdit?.sels.length === 2 && quickEdit.sels.every(s => s.styleSource?.viewportW === 390));

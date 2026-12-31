@@ -2752,10 +2752,14 @@ ipcRenderer.on('radial:unhover-node', () => clearLayerHover());
 // Restore them together without scrolling, refocusing, or replacing a newer pick.
 ipcRenderer.on('radial:refresh-selection', (_e: OverlayHostEvent, p: RefreshSelectionRequest) => {
   if (p.url !== location.href) return;
-  if (lastSelected?.isConnected && cssPath(lastSelected) !== p.anchor) return;
+  // A page can add classes as it scrolls. Compare the target itself, since
+  // generating another selector for that same element can give a different path.
+  let anchor: Element | null;
+  try { anchor = document.querySelector(p.anchor); } catch { return; }
+  if (lastSelected?.isConnected && lastSelected !== anchor) return;
   for (const selector of p.selectors) {
     try {
-      const el = document.querySelector(selector);
+      const el = selector === p.anchor ? anchor : document.querySelector(selector);
       if (!el) continue;
       markSelected(el);
       if (selector === p.anchor) lastSelected = el;
