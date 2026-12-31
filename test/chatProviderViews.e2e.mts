@@ -29,7 +29,12 @@ interface FixtureState { engine: 'claude' | 'cursor'; args: string[]; sessionId:
 /** A line of the fixture's commands file: print a reply, end the turn, or stream a long one. */
 type FixtureCommand = { type: 'output'; text: string } | { type: 'finish' } | { type: 'stream'; seconds?: number; fps?: number; every?: number; size?: number };
 
-test('agent start retains the submitted task when folder trust is answered in Chat', {
+for (const { trust, savedChat, cancel } of [
+  { trust: true, savedChat: false, cancel: false },
+  { trust: true, savedChat: true, cancel: false },
+  { trust: false, savedChat: true, cancel: false },
+  { trust: false, savedChat: true, cancel: true },
+]) test(`agent start in ${savedChat ? 'saved Chat view' : 'a fresh project'} handles ${trust ? 'folder trust in Chat' : cancel ? 'cancel during startup' : 'cold startup without a question'}`, {
   timeout: 90000, skip: process.platform === 'win32',
 }, async () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'radial-handoff-')));
@@ -43,7 +48,8 @@ test('agent start retains the submitted task when folder trust is answered in Ch
     ...process.env, HOME: dir, PATH: bin + path.delimiter + process.env.PATH, RADIAL_URL: '', RADIAL_CLI_SOCK: '',
     RADIAL_USERDATA: profile, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CURSOR_CONFIG_DIR: path.join(dir, 'cursor'),
     RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLAUDE: fixture, RADIAL_CHAT_TEST_CURSOR: fixture,
-    RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_NATIVE_FIXTURE_TRUST: '1',
+    RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_NATIVE_FIXTURE_TRUST: trust ? '1' : '0',
+    RADIAL_NATIVE_FIXTURE_WAIT: cancel ? '1' : '0',
     RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1',
   };
   const app = await launchApp({
@@ -55,22 +61,39 @@ test('agent start retains the submitted task when folder trust is answered in Ch
     page.setDefaultTimeout(15000);
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
     await page.locator('#appSplash').waitFor({ state: 'hidden' });
-    const { stdout } = await promisify(execFile)('/bin/sh', [
+    if (savedChat) await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat'));
+    const command = promisify(execFile)('/bin/sh', [
       path.resolve('bin/radial'), 'agent', 'start', project, 'Fix the hero', '--submit', '--engine', 'claude', '--json',
     ], { env, timeout: 45000 });
+    if (cancel) {
+      await page.locator('.native-chat-message.user').filter({ hasText: 'Fix the hero' }).waitFor();
+      await page.locator('#nativeChatStop').click();
+    }
+    const { stdout } = await command;
     const start = JSON.parse(stdout);
-    assert.equal(start.waiting, true);
-    assert.equal(start.landed, false);
+    assert.equal(!!start.waiting, trust, 'only a real question reports waiting');
+    assert.equal(start.landed, !trust && !cancel);
     const chats = await page.evaluate(dir => window.radial.nativeChatList(dir), project);
     assert.equal(chats.length, 1);
     const [chat] = chats;
-    assert.ok(chat.nativeQuestion);
-    assert.ok(chat.nativePendingPrompt, 'Chat owns the pending task before switching views');
-    await page.locator('[data-chat-view=chat]').click();
-    await page.locator('#nativeChatApproval').getByRole('button', { name: 'Yes, I trust this folder' }).click();
+    const chatButton = page.locator('[data-chat-view=chat]');
+    assert.equal(await chatButton.getAttribute('aria-pressed'), String(savedChat));
+    if (trust) {
+      assert.ok(chat.nativeQuestion);
+      assert.ok(chat.nativePendingPrompt, 'Chat owns the pending task before switching views');
+      if (!savedChat) await chatButton.click();
+      await page.locator('#nativeChatApproval').getByRole('button', { name: 'Yes, I trust this folder' }).click();
+    }
+    if (cancel) {
+      assert.equal(chat.nativePendingPrompt, null);
+      assert.equal(chat.state, 'idle');
+      return;
+    }
     await page.locator('.native-chat-message.assistant').filter({ hasText: 'Response in progress 1' }).waitFor();
     const state: FixtureState = JSON.parse(fs.readFileSync(path.join(profile, 'native-fixture', chat.threadId + '.state.json'), 'utf8'));
     assert.deepEqual(state.prompts, ['Fix the hero']);
+    assert.deepEqual(fs.readdirSync(path.join(profile, 'native-fixture')).filter(name => name.endsWith('.state.json')),
+      [chat.threadId + '.state.json'], 'the task starts exactly one CLI even when it asks for trust');
     assert.equal(await page.locator('#nativeChatTerminalNotice').isVisible(), false);
   } finally {
     await app.close();

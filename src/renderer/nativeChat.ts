@@ -20,7 +20,7 @@
   // choice always wins, independently for Home and projects.
   const windows = navigator.platform.startsWith('Win');
   function preferredView(home: boolean, fallback: ChatView = 'chat'): ChatView {
-    if (windows && (!current || current.engine === 'codex')) return 'chat';
+    if (windows && (settings().engine || 'codex') === 'codex') return 'chat';
     const side = home ? 'home' : 'project';
     try { const view = localStorage.getItem('radial.chatView.' + side); if (view === 'chat' || view === 'terminal') return view; } catch {}
     return fallback;
@@ -139,9 +139,10 @@
       if (unpicked()) {
         if (shown?.viewMode === 'terminal' && shown.terminalId) { terminalChatId = shown.id; setMode('terminal'); await hooks.openTerminal(shown, unpicked); }
         else { terminalChatId = null; setMode('chat'); }
-        // A CLI task needs a terminal for follow-up commands. Scope that
-        // fallback to this exact chat, without changing the user's preference.
-        const view = preferredView(context.home, !context.home && shown && shown.id === agentId ? 'terminal' : 'chat');
+        // Fresh projects default to Chat. A live project terminal (including
+        // a CLI task or migration) keeps its input route on later visits too.
+        const useTerminal = !context.home && shown && (shown.id === agentId || (shown.viewMode === 'terminal' && shown.terminalId));
+        const view = preferredView(context.home, useTerminal ? 'terminal' : 'chat');
         if (unpicked() && sameContext(context) && mode !== view) await switchView(view, true, since);
       }
       composer?.refresh();
@@ -227,12 +228,8 @@
       if (!loading && !switching) refresh();
       await new Promise(resolve => setTimeout(resolve, 50));
     }
-    // External agent starts need a PTY for the CLI's follow-up commands.
-    // Preserve an explicit Chat preference and never take over a draft.
-    if (!current && !context.home && sameContext(context) && key === contextKey && !loading && !switching &&
-        mode === 'chat' && preferredView(false, 'terminal') === 'terminal' && !hasDraft(key) && !composer?.busy()) {
-      await switchView('terminal', true);
-    }
+    // Only reuse an existing, untouched terminal. A fresh Chat project
+    // lets startTaskChat launch the requested provider directly.
     const id = booted.get(key); if (!id) return null;
     try { const session = await window.radial.nativeChatGet(id); return unused(session) ? session : null; } catch { return null; }
   }

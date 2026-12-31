@@ -18858,6 +18858,30 @@ async function handTaskToChat(tab: Tab, chat: ChatSession, task: string, label: 
   const { landed, waiting } = await typeTask(term, task, submit);
   return { term, landed, waiting };
 }
+// In Chat view a native CLI receives the first task asynchronously. Wait
+// for delivery or a real question, without treating boot time as a question.
+async function taskDelivery(chat: ChatSession): Promise<ChatSession> {
+  const pendingId = chat.nativePendingPrompt?.id;
+  const settled = (s: ChatSession | ChatSummary) => s.nativePendingPrompt?.id !== pendingId ||
+    !!s.nativeQuestion || !!s.nativeInputNotice || s.state === 'error';
+  if (!pendingId || settled(chat)) return chat;
+  let finish!: () => void; // assigned synchronously by the Promise executor
+  const ready = new Promise<void>(resolve => { finish = resolve; });
+  const timer = window.setTimeout(finish, 8000); // same bound as agentPaste.whenReady
+  const unsubscribe = window.radial.onNativeChatEvent(event => {
+    if (event.id === chat.id && (event.discarded || settled(event))) finish();
+  });
+  try {
+    // Delivery can finish between the initial read and subscribing.
+    const latest = await window.radial.nativeChatGet(chat.id);
+    if (settled(latest)) return latest;
+    await ready;
+    return await window.radial.nativeChatGet(chat.id);
+  } finally {
+    clearTimeout(timer);
+    unsubscribe();
+  }
+}
 // The agent op's own chat, for a task the project's first chat can't take: a
 // new chat, made and shown as New chat makes one, titled from the task (or its
 // label) like other chats, with the task as its first message. Submitted, the
@@ -18869,7 +18893,7 @@ async function handTaskToChat(tab: Tab, chat: ChatSession, task: string, label: 
 async function startTaskChat(tab: Tab, eng: ChatEngine, task: string, label: string, submit: boolean): Promise<{ id: string; chat: ChatSession; landed: boolean; waiting: boolean }> {
   const created = await window.RadialNativeChat.createFor(tab, eng, submit ? task : undefined, true);
   await window.radial.nativeChatUpdate(created.id, { title: label }).catch(() => {});
-  const chat = await window.radial.nativeChatGet(created.id);
+  let chat = await window.radial.nativeChatGet(created.id);
   const term = chat.viewMode === 'terminal' ? (tab.terminals || []).find((t) => t._nativeChatId === chat.id && t.id === chat.terminalId && !t._exited) || null : null;
   if (chat.terminalId) window.radial.termSetMeta(chat.terminalId, { label }); // `radial agent list` reads the pty's label
   let landed = true, waiting = false;
@@ -18880,7 +18904,16 @@ async function startTaskChat(tab: Tab, eng: ChatEngine, task: string, label: str
     if (submit) { waiting = await termAsking(term); landed = !waiting; }
     else ({ landed, waiting } = await typeTask(term, task, false));
   } else if (!submit) landed = window.RadialNativeChat.stage(task);
-  else if (chat.nativePendingPrompt) { waiting = true; landed = false; }
+  else if (chat.nativeTerminal) {
+    const pendingId = chat.nativePendingPrompt?.id;
+    chat = await taskDelivery(chat);
+    // Stop also clears the pending prompt. A paused, idle chat with only
+    // the local request row never received an acknowledgement from the CLI.
+    const canceled = chat.state === 'idle' && chat.queuePaused && !chat.messages.find(m => m.role === 'user')?.cliId;
+    const pending = !!pendingId && chat.nativePendingPrompt?.id === pendingId;
+    landed = !pending && !canceled && chat.state !== 'error';
+    if (pending && chat.terminalId) waiting = !!chat.nativeQuestion || !!await window.radial.termAsking(chat.terminalId).catch(() => false);
+  }
   return { id: chat.terminalId || 'native:' + chat.id, chat, landed, waiting };
 }
 window.radial.onCliRequest(async ({ reqId, op, payload }) => {
@@ -18977,17 +19010,9 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       const eng = (p.engine as ChatEngine | null | undefined) || (_engineAvail!.claude ? 'claude' : _engineAvail!.codex ? 'codex' : _engineAvail!.cursor ? 'cursor' : null);
       if (!eng || !_engineAvail![eng]) return reply({ ok: false, code: 'no-engine', error: eng ? `${eng} is not installed on this Mac.` : 'No agent CLI (Claude Code, Codex, or Cursor) is installed on this Mac.' });
       const submit = !!p.submit, label = p.label || summarizeTask(p.task);
-      // Opening a project boots its default agent (showTermForActive). Let that
-      // settle, then hand the task to that session when it is still untouched —
-      // freshly booted, unnamed, nothing typed — rather than stacking a second
-      // one beside it. Anything the person has used gets a new session instead.
-      // That boot starts when the switch to the project (awaited above) ends with
-      // the terminal pane open, once the project's terminals are listed. Join it:
-      // the pane boots one default agent at a time, so this pass either starts it
-      // or finds it in flight and waits for it below.
-      // With chats on, the default agent is the project's first chat, which the
-      // chat panel starts when it shows the project: firstChat waits for that,
-      // and answers the chat while nobody has used it.
+      // A saved Terminal preference can already have opened a chat.
+      // Reuse it if untouched. A fresh Chat project starts nothing until
+      // startTaskChat creates the task with its requested provider.
       if (window.RadialNativeChat.enabled()) {
         const first = await window.RadialNativeChat.firstChat(tab);
         if (first?.engine === eng) {
