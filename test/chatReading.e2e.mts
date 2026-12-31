@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { RadialApi } from '../src/shared/radialApi.ts';
+import type { ChatEvent, ChatMessage, RadialApi } from '../src/shared/radialApi.ts';
 import { launchApp } from './support/app.ts';
 
 declare function openProjectPath(dir: string): Promise<unknown>;
@@ -175,6 +175,51 @@ test('local changes are reviewable in the answer and a reader can leave and retu
     assert.equal(await page.evaluate(() => window.RadialNativeChat.stage('Additional context')), true);
     assert.equal(await input.inputValue(), 'This draft stays here\n\nAdditional context');
     assert.deepEqual(errors, []);
+  } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('reply deltas leave an expanded activity row alone until its tool changes', { timeout: 30000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-chat-activity-'));
+  const repo = path.join(root, 'site');
+  fs.mkdirSync(repo);
+  fs.writeFileSync(path.join(repo, 'index.html'), '<h1>Studio</h1>');
+  const app = await launchApp({
+    executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
+    args: process.env.RADIAL_APP_PATH ? [] : ['.'],
+    env: { ...process.env, RADIAL_USERDATA: path.join(root, 'profile'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0',
+      RADIAL_DAEMON_EPHEMERAL: '1', RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs') },
+  });
+  try {
+    const page = await app.firstWindow(); page.setDefaultTimeout(8000);
+    await page.waitForFunction(() => typeof openProjectPath === 'function');
+    await page.evaluate(dir => openProjectPath(dir), repo);
+    await page.evaluate(() => window.RadialNativeChat.createFor(agentTab(), 'codex'));
+    const id = (await page.locator('#nativeChatToolbar').getAttribute('data-chat-id'))!;
+    const { messages, ...base } = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+    assert.equal(messages.length, 0);
+    let revision = base.revision || 0;
+    // Drive the same incremental patches as a provider, one paint at a time.
+    const patch = (state: 'working' | 'idle', from: number, ...messages: ChatMessage[]) => app.evaluate(({ BrowserWindow }, event: ChatEvent) => {
+      BrowserWindow.getAllWindows()[0].webContents.send('nativeChat:event', event);
+    }, { ...base, state, revision: ++revision, messageCount: from + messages.length, messagePatch: { from, messages } });
+    const tool: ChatMessage = { id: 'job', role: 'tool', status: 'inProgress', name: 'Terminal', text: 'npm test' };
+    const answer: ChatMessage = { id: 'answer', role: 'assistant', text: 'Checking' };
+    await patch('working', 0, { id: 'prompt', role: 'user', text: 'Test the page' }, tool, answer);
+    await page.locator('.native-chat-activity').getByRole('button', { name: /^1 step/ }).click();
+    const step = page.locator('.native-chat-tool');
+    await step.locator('summary').click();
+    const status = await step.locator('summary small').evaluateHandle(el => el.firstChild!);
+    await patch('working', 2, { ...answer, text: 'Checking the page' });
+    await page.getByText('Checking the page', { exact: true }).waitFor();
+    assert.ok(await status.evaluate(node => node.isConnected), 'unrelated reply text must not replace the running status');
+    await patch('working', 1, { ...tool, status: 'failed', detail: 'Missing styles' }, answer);
+    await step.getByText('Failed', { exact: true }).waitFor();
+    await step.locator('pre').getByText(/Missing styles/).waitFor();
+    const retry = page.getByRole('button', { name: 'Retry', exact: true });
+    assert.equal(await retry.isDisabled(), true);
+    await patch('idle', 3);
+    await page.locator('#nativeChatStop').waitFor({ state: 'hidden' });
+    assert.equal(await retry.isEnabled(), true, 'a metadata-only update re-enables retry');
   } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }); }
 });
 

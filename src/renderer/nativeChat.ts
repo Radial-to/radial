@@ -417,7 +417,15 @@
     document.body.append(dialog); dialog.showModal(); previous.focus();
   }
   /** A transcript row (a message, or a run of tool steps), with what it last rendered. */
-  interface TranscriptNode extends HTMLElement { _edits?: ChatMessage[]; _messageText?: string; _streaming?: boolean; _tools?: Map<string, ToolStepNode> }
+  interface TranscriptNode extends HTMLElement {
+    _edits?: ChatMessage[];
+    _message?: ChatMessage;
+    _messageText?: string;
+    _streaming?: boolean;
+    _retryDisabled?: boolean;
+    _tools?: Map<string, ToolStepNode>;
+    _activity?: ChatMessage[];
+  }
   /** One tool step's <details>, with the output it shows. */
   interface ToolStepNode extends HTMLDetailsElement { _detail?: string }
   /** Only completed edits reported by the agent belong to this response. The
@@ -573,6 +581,7 @@
       if (log.firstElementChild !== earlier) log.prepend(earlier);
     } else earlier?.remove();
     let cursor = hidden ? earlier!.nextElementSibling : log.firstElementChild;
+    const retryDisabled = sending || current.state === 'working' || current.state === 'approval';
     for (const group of groups) {
       let node = previous.get(group.key);
       if (!node) {
@@ -595,8 +604,10 @@
       if (group.edits) { renderReview(node, group.edits, group.user); continue; }
       if (!group.tools) {
         const message = group.message;
+        const streaming = message.role === 'assistant' && message === messages.at(-1) && current.state === 'working';
+        // Unchanged rows can still gain a retry action or finish streaming.
+        if (node._message === message && node._streaming === streaming && node._retryDisabled === retryDisabled) continue;
         const text = displayMessageText(message);
-        const streaming = message.role === 'assistant' && message === messages.at(-1) && current!.state === 'working';
         if (node._messageText !== text || node._streaming !== streaming) {
           const body = node.querySelector<HTMLElement>('.native-chat-body')!;
           window.RadialFluidChat?.clear(body);
@@ -617,7 +628,7 @@
           if (message.role === 'user') {
             actions.push({ id: 'edit', label: 'Edit and resend', icon: 'IconPencil', action: () => editMessage(message) });
           } else {
-            actions.push({ id: 'retry', label: 'Retry', icon: 'IconArrowRotateClockwise', disabled: sending || (['working', 'approval'] as (string | undefined)[]).includes(current?.state), action: () => retryMessage(message) });
+            actions.push({ id: 'retry', label: 'Retry', icon: 'IconArrowRotateClockwise', disabled: retryDisabled, action: () => retryMessage(message) });
             if (!current!.home) actions.push({ id: 'preview', label: 'Open preview', icon: 'IconWindowApp', action: () => hooks.openPreview() }, { id: 'review', label: 'Review changes', icon: 'IconDifferenceModified', action: () => hooks.reviewChanges() });
           }
           window.RadialFluidChat.actions(actionBar!, actions);
@@ -634,7 +645,7 @@
               if (!current!.home) { actionBar.append(messageAction('Open preview', hooks.icon('IconWindowApp', 14), () => hooks.openPreview()), messageAction('Review changes', hooks.icon('IconDifferenceModified', 14), () => hooks.reviewChanges())); }
             }
           }
-          actionBar?.querySelectorAll<HTMLButtonElement>('[data-retry]').forEach(button => button.disabled = sending || (['working', 'approval'] as (string | undefined)[]).includes(current?.state));
+          actionBar?.querySelectorAll<HTMLButtonElement>('[data-retry]').forEach(button => button.disabled = retryDisabled);
         }
         if (message.attachments?.length && !node.querySelector('.chat-sent-context')) {
           const attachments = document.createElement('div'); attachments.className = 'chat-sent-context';
@@ -644,8 +655,13 @@
             window.RadialFluidChat.attachments(attachments, { items: message.attachments, repoDir: current!.repoDir, preview: previewImage, open: file => fileAction(file.path, 'open', id) });
           } else for (const file of message.attachments) { const button = window.RadialChatResponses.button(file.name, () => fileAction(file.path, 'open')); button.title = file.path; attachments.append(button); }
         }
+        node._message = message; node._retryDisabled = retryDisabled;
         continue;
       }
+      // History patches replace changed messages and reuse the untouched
+      // prefix. Skip that whole activity row while only the reply streams.
+      const last = node._activity;
+      if (last?.length === group.tools.length && group.tools.every((tool, i) => tool === last[i])) continue;
       const failed = group.tools.filter(tool => tool.status === 'failed').length;
       if (!window.RadialFluidChat) {
         node.querySelector('summary > span')!.textContent = RadialChatHistory.activityLabel(group.tools);
@@ -681,6 +697,7 @@
         }
       }
       if (window.RadialFluidChat) window.RadialFluidChat.activity(node, group.tools.map(message => ({ ...message, node: existing.get(message.id)! })), RadialChatHistory.activityLabel(group.tools));
+      node._activity = group.tools;
     }
     for (const node of previous.values()) { window.RadialDiffs?.clear(node); window.RadialFluidChat?.clear(node); node.remove(); }
   }
