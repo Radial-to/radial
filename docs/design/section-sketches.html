@@ -133,6 +133,67 @@ textarea { width: 100%; resize: vertical; display: block; min-height: 72px; font
   .brand span, nav svg { display: none }
   .bar button { padding-inline: 6px }
 }
+#overview { display: grid; grid-template-columns: 188px minmax(0,1fr); border-block: 1px solid #303030; background: #101010 }
+#outline { background: #191919; padding: 16px 9px; border-right: 1px solid #333 }
+#outline h3 { font-size: 13px; margin: 0 10px 12px; font-weight: 500; color: #bcbcbc }
+#outlineRows, #slices { display: flex; flex-direction: column }
+#outlineRows { gap: 3px }
+#outlineRows button { width: 100%; min-height: 41px; justify-content: start; gap: 8px; padding: 0 9px }
+#outlineRows svg { color: #a6a6a6 }
+#outlineRows button:hover { background: #242424 }
+#outlineRows button[aria-pressed=true] { background: #343434; color: white }
+#mini { margin: 14px auto; width: calc(100% - 28px); align-self: center; container-type: inline-size; background: #f8f5eb; color: #213e35 }
+#mini.phone { max-width: 282px }
+#masthead { display: flex; padding: 9px 5.5%; justify-content: space-between; align-items: center; font: bold 17px Georgia,serif; letter-spacing: -.6px }
+#masthead span { font: 11px system-ui; letter-spacing: 0 }
+[data-section] { cursor: grab; user-select: none; touch-action: none; position: relative }
+#slices button { color: inherit; border-radius: 0; text-align: left; justify-content: space-between; white-space: normal; padding: 14px 5.5%; gap: 6%; background: #f8f5eb }
+#slices button[aria-pressed=true]::before, #slices button:hover::before { content: ''; position: absolute; inset: 0; z-index: 2; box-shadow: inset 0 0 0 2px #5781ef; pointer-events: none }
+#slices button:hover:not([aria-pressed=true])::before { opacity: .5 }
+#slices button:focus-visible { z-index: 3 }
+#slices .dragGrip { display: none; position: absolute; left: 0; top: calc(50% - 14px); align-items: center; height: 28px; border-radius: 0 5px 5px 0; background: #4262cd; color: white; z-index: 3 }
+#slices button[aria-pressed=true] .dragGrip { display: flex }
+#slices .hero { height: 118px; color: #fffcf0; background: #28483f }
+#slices .heroCopy { bottom: 15px }
+#slices .headline { font-size: clamp(23px,7cqw,39px); display: block }
+#slices .kicker { font-size: 9px; letter-spacing: 1px }
+#slices .featureTitle { font-size: clamp(19px,5.5cqw,30px); display: block; margin: 0 }
+#slices .read { display: inline-block; font-size: 11px; margin-top: 9px }
+#miniPhoto { position: relative; width: 46%; height: 88px; flex: none }
+#slices .trail span + span { flex: 1 }
+#slices .latest { display: block; width: 100%; background: #efeadd }
+.pair { display: flex; gap: 12px; margin-top: 9px; font-size: 11px }
+.pair > span { flex: 1 }
+.pair i { display: block; height: 50px; position: relative; margin-bottom: 4px }
+.pair > span:first-child svg { filter: sepia(.35); transform: scaleX(-1) }
+#slices .quote { background: #24483d; color: #f8f5eb; justify-content: center; text-align: center; padding: 21px 6%; font: italic clamp(16px,4.3cqw,24px)/1.2 Georgia,serif }
+#slices .letter { background: #e5dfbc; padding-block: 20px }
+.letter small { font: 11px system-ui; color: #fff; background: #203e34; padding: 7px 10px; white-space: nowrap }
+#overview .lifted { cursor: grabbing; z-index: 5; box-shadow: 0 7px 24px #0005; opacity: .94 }
+#overview[inert] #slices button::before { display: none }
+#orderTools { gap: 5px }
+#selection { margin: 0 5px 0 0; font-weight: 500 }
+#position { color: #bdbdbd; font-variant-numeric: tabular-nums }
+#original[aria-pressed=true] { background: #444 }
+@container (max-width: 325px) {
+  #slices .trail { flex-direction: column; align-items: stretch; gap: 9px }
+  #miniPhoto { width: 100%; height: 75px }
+  #slices .trail .read { margin-top: 4px }
+  #masthead span { font-size: 10px }
+}
+@media (max-width: 580px) {
+  #overview { grid-template-columns: minmax(0,1fr) }
+  #outline { display: none }
+  #mini { margin: 0 auto; width: 100% }
+  nav svg { display: none }
+  #position { display: none }
+  #orderTools button { padding-inline: 6px }
+  #selection { font-size: 12px }
+}
+@media (pointer: coarse) {
+  #orderTools button, #outlineRows button { min-height: 44px; min-width: 44px }
+  #slices button:not([aria-pressed=true]) { touch-action: pan-y }
+}
 </style>
 </head>
 <body>
@@ -141,6 +202,7 @@ textarea { width: 100%; resize: vertical; display: block; min-height: 72px; font
     <button data-mode="0" data-icon="sketch">Sketch</button>
     <button data-mode="1" data-icon="split">Arrange</button>
     <button data-mode="2" data-icon="copy">Remix</button>
+    <button data-mode="3" data-icon="rows">Reorder</button>
   </nav>
   <p id="tip" aria-live="polite"></p>
   <div id="app">
@@ -158,6 +220,41 @@ textarea { width: 100%; resize: vertical; display: block; min-height: 72px; font
         <button id="narrow" data-icon="phone" aria-label="Phone" aria-pressed="false"></button>
       </div>
       <button id="attach" data-icon="chat">Add to Chat</button>
+    </div>
+    <div id="overview" hidden>
+      <aside id="outline">
+        <h3>Page sections</h3>
+        <div id="outlineRows" aria-label="Section order"></div>
+      </aside>
+      <div id="mini">
+        <div id="masthead">Ridgeline <span>Journal &nbsp; &nbsp; Routes &nbsp; &nbsp; About</span></div>
+        <div id="slices" aria-label="Page preview">
+          <button data-section="Cover" class="hero">
+            <span class="heroCopy"><span class="kicker">Field journal &nbsp; / &nbsp; Vol. 08</span><span class="headline">Above the tree line</span></span>
+          </button>
+          <button data-section="Trail guide" class="trail">
+            <span id="miniPhoto"></span>
+            <span><span class="featureTitle">The quiet coast</span><span class="read">Explore the route &nbsp; ↗</span></span>
+          </button>
+          <button data-section="Latest stories" class="latest">
+            <span class="featureTitle">Latest stories</span>
+            <span class="pair">
+              <span><i id="ridge"></i>Walking the high pass</span>
+              <span><i id="bay"></i>Along the headlands</span>
+            </span>
+          </button>
+          <button data-section="Field note" class="quote">“By sunset the fog had reached the pines.”</button>
+          <button data-section="Newsletter" class="letter"><span class="featureTitle">Letters from the trail</span><small>Subscribe ↗</small></button>
+        </div>
+      </div>
+    </div>
+    <div class="tools" id="orderTools" hidden>
+      <span id="selection"></span>
+      <button id="up" data-icon="up" aria-label="Move selected section up"></button>
+      <button id="down" data-icon="down" aria-label="Move selected section down"></button>
+      <span class="spacer"></span>
+      <output id="position"></output>
+      <button id="original" aria-pressed="false">Show original</button>
     </div>
     <div id="canvas">
       <div id="page">
@@ -208,7 +305,7 @@ textarea { width: 100%; resize: vertical; display: block; min-height: 72px; font
     </div>
     <div id="draft" hidden>
       <div class="draftHead">
-        <strong data-icon="clip"> Section draft</strong>
+        <strong data-icon="clip"><span id="draftLabel">Section draft</span></strong>
         <div class="spacer"></div>
         <button id="back" data-icon="sketch">Edit section</button>
       </div>
@@ -222,6 +319,10 @@ textarea { width: 100%; resize: vertical; display: block; min-height: 72px; font
 const root = document.getElementById('radial-study')
 const get = id => root.querySelector('#' + id)
 const paths = {
+  rows: 'M3 3h18v7H3zM3 14h18v7H3z',
+  up: 'M5 12l7-7 7 7M12 5v15',
+  down: 'M5 12l7 7 7-7M12 19V4',
+  dots: 'M9 5h.4M9 12h.4M9 19h.4M15 5h.4M15 12h.4M15 19h.4',
   move: 'M12 2v20M7 7l5-5 5 5M7 17l5 5 5-5',
   sketch: 'M5 3h4m4 0h4M3 5v4m0 4v4m2 4h4m9-10 3 3-7 7h-3v-3zM21 5v2',
   split: 'M4 4h16v16H4zM13 4v16',
@@ -269,7 +370,24 @@ get('cover').innerHTML = landscape(false)
 get('photo').innerHTML = landscape(true,true)
 const board = get('board')
 const nameInput = get('name')
-let mode = 0, phone = false, draft = false, placing = false, drag = null
+const slices = get('slices')
+const outline = get('outlineRows')
+const originalOrder = Array.from(slices.children, el => el.dataset.section)
+slices.querySelector('.hero').insertAdjacentHTML('afterbegin',landscape(false))
+get('miniPhoto').innerHTML = landscape(true,true)
+get('ridge').innerHTML = landscape(false,true)
+get('bay').innerHTML = landscape(true)
+for (const row of slices.children) {
+  row.insertAdjacentHTML('beforeend','<span class="dragGrip">'+icon('dots',15)+'</span>')
+  const name = row.dataset.section
+  const button = document.createElement('button')
+  button.dataset.section = name
+  button.innerHTML = icon('dots')
+  button.append(name)
+  outline.append(button)
+}
+let mode = 3, phone = false, draft = false, placing = false, drag = null
+let comparing = false, lift = null
 const studies = [
   { boxes: [
     { x:6, y:12, w:43, h:76, text:'Coastal landscape', photo:true },
@@ -278,14 +396,16 @@ const studies = [
     { x:54, y:68, w:26, h:15, text:'Explore route ↗' }
   ], selected:0 },
   { width:54, reverse:false },
-  { title:'Above the tree line', subtitle:'Field journal / Vol. 08', selected:'title', coast:false }
+  { title:'Above the tree line', subtitle:'Field journal / Vol. 08', selected:'title', coast:false },
+  { order:originalOrder, selected:'Trail guide' }
 ]
 const messages = [
   'Build a trail guide in this spot. Use the sketch for proportions and match the journal’s type and spacing.',
   'Add this trail guide here. Keep the image crop and use the existing link style.',
-  'Use the cover as a starting point. Keep its typography and use the edits I marked.'
+  'Use the cover as a starting point. Keep its typography and use the edits I marked.',
+  'Reorder the existing sections as shown on desktop and mobile. Keep the navigation, content and styling intact.'
 ]
-const historyByMode = [[],[],[]]
+const historyByMode = studies.map(() => [])
 for (const study of studies) study.place = 0
 const model = () => studies[mode]
 const selected = () => model().boxes[model().selected]
@@ -296,6 +416,119 @@ function checkpoint() {
   if (stack.length > 60) stack.shift()
   get('undo').disabled = false
 }
+// Both views share one order. During a drag only the visual order changes.
+function arrangeRows(order, transient=false) {
+  for (const group of [outline,slices]) {
+    const items = Array.from(group.children)
+    order.forEach((name,index) => {
+      const row = items.find(el => el.dataset.section===name)
+      row.setAttribute('aria-pressed',!comparing && !draft && name===model().selected)
+      row.style.order = transient ? index : ''
+      if (!transient && group.children[index]!==row) group.insertBefore(row,group.children[index])
+    })
+  }
+}
+function orderControls() {
+  const { order, selected } = model()
+  const index = order.indexOf(selected)
+  const changed = order.some((name,i) => name!==originalOrder[i])
+  get('overview').inert = comparing || draft
+  get('mini').classList.toggle('phone',phone)
+  arrangeRows(comparing ? originalOrder : order)
+  get('selection').textContent = comparing ? 'Original order' : selected
+  get('position').textContent = comparing ? '' : (index+1)+' of '+order.length
+  get('up').disabled = comparing || index===0
+  get('down').disabled = comparing || index===order.length-1
+  get('original').disabled = !changed
+  get('original').textContent = comparing ? 'Show edits' : 'Show original'
+  get('original').setAttribute('aria-pressed',comparing)
+  get('attach').disabled = comparing || !changed
+  get('undo').disabled = comparing || !historyByMode[mode].length
+}
+function moved(order,from,to) {
+  const result = order.slice()
+  result.splice(to,0,result.splice(from,1)[0])
+  return result
+}
+function moveSelected(to) {
+  const s = model()
+  const from = s.order.indexOf(s.selected)
+  if (from!==to && to>=0 && to<s.order.length) {
+    checkpoint()
+    s.order = moved(s.order,from,to)
+  }
+  orderControls()
+}
+function nudge(delta) {
+  moveSelected(model().order.indexOf(model().selected)+delta)
+}
+get('up').onclick = () => nudge(-1)
+get('down').onclick = () => nudge(1)
+get('original').onclick = () => { comparing = !comparing; render() }
+function finishLift(commit) {
+  if (!lift) return
+  const { row, to, id } = lift
+  lift = null
+  if (row.hasPointerCapture(id)) row.releasePointerCapture(id)
+  row.style.transform = ''
+  row.classList.remove('lifted')
+  if (commit) moveSelected(to)
+  else orderControls()
+}
+for (const group of [outline,slices]) {
+  group.onpointerdown = e => {
+    const row = e.target.closest('[data-section]')
+    if (!row || e.button!==0 || !e.isPrimary || lift) return
+    model().selected = row.dataset.section
+    orderControls()
+    const from = model().order.indexOf(model().selected)
+    const centers = Array.from(group.children, el => {
+      const rect = el.getBoundingClientRect()
+      return rect.top+rect.height/2
+    })
+    lift = { row, from, to:from, centers, start:e.clientY, top:row.getBoundingClientRect().top, id:e.pointerId }
+    row.setPointerCapture(e.pointerId)
+  }
+  group.onpointermove = e => {
+    if (!lift || lift.id!==e.pointerId) return
+    const { row, from, centers, start, top } = lift
+    const dy = e.clientY-start
+    if (Math.abs(dy)<4 && !row.classList.contains('lifted')) return
+    row.classList.add('lifted')
+    // Use the original hit areas so variable-height sections never oscillate.
+    const to = centers.filter((y,i) => i!==from && y<e.clientY).length
+    if (to!==lift.to) {
+      lift.to = to
+      arrangeRows(moved(model().order,from,to),true)
+    }
+    row.style.transform = ''
+    const bounds = group.getBoundingClientRect()
+    const rect = row.getBoundingClientRect()
+    const offset = clamp(top+dy,bounds.top,bounds.bottom-rect.height)-rect.top
+    row.style.transform = 'translateY('+offset+'px)'
+  }
+  group.onpointerup = e => { if (lift?.id===e.pointerId) finishLift(true) }
+  group.onlostpointercapture = group.onpointercancel = e => {
+    if (lift?.id===e.pointerId) finishLift(false)
+  }
+  group.onclick = e => {
+    const row = e.target.closest('[data-section]')
+    if (!row || e.detail) return
+    model().selected = row.dataset.section
+    orderControls()
+  }
+  group.onkeydown = e => {
+    if (lift || !['ArrowUp','ArrowDown'].includes(e.key)) return
+    e.preventDefault()
+    model().selected = e.target.dataset.section
+    nudge(e.key==='ArrowUp' ? -1 : 1)
+    e.target.focus({preventScroll:true})
+  }
+}
+document.addEventListener('keydown', e => {
+  if (e.key==='Escape') finishLift(false)
+})
+window.addEventListener('blur', () => finishLift(false))
 function updateBox(el,b) {
   Object.assign(el.style,{ left:b.x+'%', top:b.y+'%', width:b.w+'%', height:b.h+'%' })
   const large = el.clientHeight>78 && el.clientWidth>90
@@ -353,6 +586,10 @@ function remix() {
 }
 function describe() {
   const s = model()
+  if (mode===3) {
+    get('summary').textContent = '/journal · ' + s.order.join(' → ')
+    return
+  }
   const position = s.place ? 'After Latest stories' : 'Between the cover and Latest stories'
   let description
   if (mode===0) {
@@ -376,7 +613,12 @@ function render() {
   get('slot').classList.toggle('last',!!model().place)
   get('page').classList.toggle('placing',placing)
   get('slot').inert = draft
-  get('tools').hidden = draft || placing
+  get('canvas').hidden = mode===3
+  get('overview').hidden = mode!==3
+  get('orderTools').hidden = mode!==3 || draft
+  get('tools').hidden = draft || placing || mode===3
+  get('draftLabel').textContent = mode===3 ? 'Page order' : 'Section draft'
+  get('back').lastChild.textContent = mode===3 ? 'Edit order' : 'Edit section'
   get('attach').hidden = draft || placing
   get('draft').hidden = !draft
   get('undo').disabled = !historyByMode[mode].length
@@ -392,14 +634,18 @@ function render() {
   if (mode===0) boxes()
   if (mode===1) layout()
   if (mode===2) remix()
+  if (mode===3) orderControls()
   const narrow = get('page').clientWidth<=490
   get('tip').textContent = placing ? 'Choose a gap. Your section will move there with all your edits.' :
-    draft ? 'Review the attached section and edit the prompt. Go back to adjust the layout.' : [
+    draft ? (mode===3 ? 'Review the page order and edit the prompt.' : 'Review the attached section and edit the prompt. Go back to adjust the layout.') : [
     phone ? 'Phone preview. Select a box to rename it or return to desktop to draw.' :
     'Drag to draw. Select a box and type to label it, or drag it to line up with another box.',
     narrow ? 'Try the mobile reading order. Swap the image and text to see which should come first.' :
       'Drag the divider to balance image and text. Swap sides or check the phone layout.',
-    'Start with a copy of the cover. Swap the landscape and select text to rewrite it below.'
+    'Start with a copy of the cover. Swap the landscape and select text to rewrite it below.',
+    comparing ? 'Original page order. Choose Show edits to return to your version.' :
+      matchMedia('(pointer: coarse)').matches ? 'Tap a section, then drag it or use the arrows to move it.' :
+      'Drag a section to move it, or select one and use the up and down arrows.'
   ][mode]
   if (draft) {
     describe()
@@ -407,8 +653,9 @@ function render() {
   }
 }
 root.querySelectorAll('[data-mode]').forEach(el => el.onclick = () => {
+  finishLift(false)
   mode = +el.dataset.mode
-  draft = placing = false
+  draft = placing = comparing = false
   render()
 })
 get('wide').onclick = () => { phone = false; render() }
