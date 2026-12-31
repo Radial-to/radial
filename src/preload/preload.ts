@@ -275,6 +275,7 @@ contextBridge.exposeInMainWorld('radial', {
   commentsSaveImage: (repoDir, name, bytes) => ipcRenderer.invoke('comments:saveImage', { repoDir, name, bytes }),
   savePastedImage: (repoDir, name, bytes) => ipcRenderer.invoke('media:savePasted', { repoDir, name, bytes }),
   fullPageShot: (wcId, name) => ipcRenderer.invoke('shot:fullPage', { wcId, name }),
+  designSnapshot: wcId => ipcRenderer.invoke('design:snapshot', wcId),
   commentsUpdate: (repoDir, id, patch) => ipcRenderer.invoke('comments:update', { repoDir, id, patch }),
   commentsRemove: (repoDir, id) => ipcRenderer.invoke('comments:remove', { repoDir, id }),
   // Agent state files: main polls .radial/ and pushes when an outside agent

@@ -1735,6 +1735,7 @@ export interface RadialApi {
   commentsSaveImage(repoDir: string, name: string, bytes: Uint8Array): Promise<{ ok: true; rel: string } | { ok: false; error: string }>;
   savePastedImage(repoDir: string, name: string, bytes: Uint8Array): Promise<{ ok: true; abs: string; rel: string } | { ok: false; error: string }>;
   fullPageShot(wcId: number, name: string): Promise<{ ok: true; path: string; scale: 1 | 2 } | { ok: false; error: string }>;
+  designSnapshot(wcId: number): Promise<string | null>;
   commentsUpdate(repoDir: string, id: string, patch: Partial<ReviewComment>): Promise<ReviewComment | { error: string } | null>;
   commentsRemove(repoDir: string, id: string): Promise<OkOrError>;
   // Agent state files: main polls .radial/ and pushes when an outside agent

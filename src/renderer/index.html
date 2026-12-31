@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="collaboration.css" />
   <link rel="stylesheet" href="nativeChat.css" />
   <link rel="stylesheet" href="workspace.css" />
+  <link rel="stylesheet" href="designMode.css" />
   <link rel="stylesheet" href="codex-ui.css" />
   <link rel="stylesheet" href="vendor/fluid/chat.css" />
 </head>
@@ -97,6 +98,7 @@
         <button class="bn-tool" data-mode="comment" data-tip="Comment (C)"></button>
         <button class="bn-tool" data-mode="inspect" data-tip="Inspect (I · hold ⌥ in Select)"></button>
         <button class="bn-tool" data-mode="draw" data-tip="Draw (D)"></button>
+        <button class="bn-tool" data-mode="design" data-tip="Design mode" aria-haspopup="dialog"></button>
       </span>
       <span class="ts-sep"></span>
       <button id="tsShot" class="bn-btn" data-tip="Full-page screenshot"></button>
@@ -524,6 +526,7 @@
                   <button class="bn-tool" data-mode="comment" data-tip="Comment (C)"></button>
                   <button class="bn-tool" data-mode="inspect" data-tip="Inspect (I · hold ⌥ in Select)"></button>
                   <button class="bn-tool" data-mode="draw" data-tip="Draw (D)"></button>
+                  <button class="bn-tool" data-mode="design" data-tip="Design mode" aria-haspopup="dialog"></button>
                   <span class="bn-tdiv" aria-hidden="true"></span>
                   <button class="bn-tool bn-shot" id="composerShot" data-tip="Screenshot to agent"></button>
                 </span>
@@ -755,6 +758,7 @@
   <script src="chat/history.js"></script>
   <script src="nativeChat.js"></script>
   <script src="projectNavigation.js"></script>
+  <script src="designMode.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

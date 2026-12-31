@@ -1765,6 +1765,32 @@ ipcMain.handle('comments:add', async (_e, { repoDir, comment }: PackedArgs<'comm
 ipcMain.handle('comments:importImage', async (_e, { repoDir, srcPath }: PackedArgs<'commentsImportImage', ['repoDir', 'srcPath']>): Promise<AnswerTo<'commentsImportImage'>> => comments.importImage(repoDir, srcPath));
 ipcMain.handle('comments:saveImage', async (_e, { repoDir, name, bytes }: PackedArgs<'commentsSaveImage', ['repoDir', 'name', 'bytes']>): Promise<AnswerTo<'commentsSaveImage'>> => comments.saveImage(repoDir, name, bytes));
 
+// Design uses a bounded, memory-only overview. Keep the guest viewport and
+// scroll position intact, and never detach another debugger (e.g. DevTools).
+ipcMain.handle('design:snapshot', async (event, id: number): Promise<AnswerTo<'designSnapshot'>> => {
+  const guest = webContents.fromId(id);
+  if (!guest || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender) return null;
+  const dbg = guest.debugger;
+  if (dbg.isAttached()) return null;
+  try {
+    dbg.attach('1.3');
+  } catch { return null; }
+  try {
+    const metrics: CdpLayoutMetrics = await dbg.sendCommand('Page.getLayoutMetrics');
+    const width = (metrics.cssLayoutViewport || metrics.layoutViewport).clientWidth;
+    const height = (metrics.cssContentSize || metrics.contentSize).height;
+    const ratio = await guest.executeJavaScriptInIsolatedWorld(1002, [{ code: 'window.devicePixelRatio' }]);
+    if (!(width > 0 && height > 0 && ratio > 0)) return null;
+    const scale = Math.min(1, 1100 / width, 10000 / height) / ratio;
+    const shot = await dbg.sendCommand('Page.captureScreenshot', {
+      format: 'jpeg', quality: 84, captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width, height, scale },
+    });
+    return 'data:image/jpeg;base64,' + shot.data;
+  } catch { return null; }
+  finally { try { dbg.detach(); } catch {} }
+});
+
 // Full-page screenshot of the preview webview: CDP Page.captureScreenshot with
 // captureBeyondViewport takes the whole scroll height in ONE shot (no
 // stitching), and a device-metrics override pins deviceScaleFactor to 2 so the
