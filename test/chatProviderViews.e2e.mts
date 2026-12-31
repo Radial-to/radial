@@ -29,12 +29,13 @@ interface FixtureState { engine: 'claude' | 'cursor'; args: string[]; sessionId:
 /** A line of the fixture's commands file: print a reply, end the turn, or stream a long one. */
 type FixtureCommand = { type: 'output'; text: string } | { type: 'finish' } | { type: 'stream'; seconds?: number; fps?: number; every?: number; size?: number };
 
-for (const { trust, savedChat, cancel } of [
+for (const { trust, savedChat, cancel, staged = false } of [
   { trust: true, savedChat: false, cancel: false },
   { trust: true, savedChat: true, cancel: false },
+  { trust: true, savedChat: true, cancel: false, staged: true },
   { trust: false, savedChat: true, cancel: false },
   { trust: false, savedChat: true, cancel: true },
-]) test(`agent start in ${savedChat ? 'saved Chat view' : 'a fresh project'} handles ${trust ? 'folder trust in Chat' : cancel ? 'cancel during startup' : 'cold startup without a question'}`, {
+]) test(`agent start in ${savedChat ? 'saved Chat view' : 'a fresh project'} handles ${staged ? 'folder trust after staging' : trust ? 'folder trust in Chat' : cancel ? 'cancel during startup' : 'cold startup without a question'}`, {
   timeout: 90000, skip: process.platform === 'win32',
 }, async () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'radial-handoff-')));
@@ -49,7 +50,7 @@ for (const { trust, savedChat, cancel } of [
     RADIAL_USERDATA: profile, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CURSOR_CONFIG_DIR: path.join(dir, 'cursor'),
     RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLAUDE: fixture, RADIAL_CHAT_TEST_CURSOR: fixture,
     RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_NATIVE_FIXTURE_TRUST: trust ? '1' : '0',
-    RADIAL_NATIVE_FIXTURE_WAIT: cancel ? '1' : '0',
+    RADIAL_NATIVE_FIXTURE_SPLIT: staged ? '1' : '', RADIAL_NATIVE_FIXTURE_WAIT: cancel ? '1' : '0',
     RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1',
   };
   const app = await launchApp({
@@ -62,15 +63,18 @@ for (const { trust, savedChat, cancel } of [
     await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
     await page.locator('#appSplash').waitFor({ state: 'hidden' });
     if (savedChat) await page.evaluate(() => localStorage.setItem('radial.chatView.project', 'chat'));
-    const command = promisify(execFile)('/bin/sh', [
-      path.resolve('bin/radial'), 'agent', 'start', project, 'Fix the hero', '--submit', '--engine', 'claude', '--json',
+    const agent = (...args: string[]) => promisify(execFile)('/bin/sh', [
+      path.resolve('bin/radial'), 'agent', ...args,
     ], { env, timeout: 45000 });
+    const command = agent('start', project, ...(staged ? ['My draft'] : ['Fix the hero', '--submit']), '--engine', 'claude', '--json');
     if (cancel) {
       await page.locator('.native-chat-message.user').filter({ hasText: 'Fix the hero' }).waitFor();
       await page.locator('#nativeChatStop').click();
     }
     const { stdout } = await command;
-    const start = JSON.parse(stdout);
+    const handle = JSON.parse(stdout).id;
+    if (staged) assert.match(handle, /^native:/);
+    const start = JSON.parse(staged ? (await agent('send', handle, 'Fix the hero', '--json')).stdout : stdout);
     assert.equal(!!start.waiting, trust, 'only a real question reports waiting');
     assert.equal(start.landed, !trust && !cancel);
     const chats = await page.evaluate(dir => window.radial.nativeChatList(dir), project);
@@ -83,11 +87,15 @@ for (const { trust, savedChat, cancel } of [
       assert.ok(chat.nativePendingPrompt, 'Chat owns the pending task before switching views');
       if (!savedChat) await chatButton.click();
       if (savedChat) {
-        const queued = await promisify(execFile)('/bin/sh', [
-          path.resolve('bin/radial'), 'agent', 'send', start.id, 'Review the layout',
-        ], { env, timeout: 15000 });
+        const queued = await agent('send', handle, 'Review the layout');
         assert.match(queued.stdout, /Queued in Chat/);
-        assert.ok(queued.stdout.includes('radial agent question ' + start.id), queued.stdout);
+        const hint = queued.stdout.match(/\x60radial agent question ([^\x60]+)\x60/);
+        assert.ok(hint, queued.stdout);
+        const question = JSON.parse((await agent('question', hint[1], '--json')).stdout);
+        assert.equal(question.asking, true);
+        assert.equal(question.id, chat.terminalId);
+        assert.equal(start.id, chat.terminalId);
+        if (staged) assert.equal(await page.locator('#nativeChatInput').inputValue(), 'My draft');
         const stillWaiting = await page.evaluate(id => window.radial.nativeChatGet(id), chat.id);
         assert.ok(stillWaiting.nativeQuestion);
         assert.deepEqual(stillWaiting.queue?.map(m => m.text), ['Review the layout']);

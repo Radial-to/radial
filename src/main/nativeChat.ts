@@ -848,10 +848,15 @@ class NativeChat {
         transport.inherited = await codexConfigPermissions(transport, s.repoDir);
         requireCurrent();
       }
-      if (attachOnly && !s.threadId && s.engine === 'codex') return;
-      // Recover an empty Cursor session whose earlier handoff failed before
-      // the terminal could create its database. Keep its original native ID.
-      if (!transport.nativeTerminal && attachOnly && s.engine === 'cursor' && s.threadId && !s.providerPersisted && !s.messages.length) { transport.threadId = s.threadId; return; }
+      // An empty Codex terminal starts its own thread. Cursor may still
+      // have its original ID but no database to resume after a handoff.
+      const emptyCodex = s.engine === 'codex' && !s.threadId;
+      const emptyCursor = s.engine === 'cursor' && !transport.nativeTerminal && s.threadId && !s.providerPersisted && !s.messages.length;
+      if (attachOnly && (emptyCodex || emptyCursor)) {
+        if (emptyCursor) transport.threadId = s.threadId;
+        if (s.parkedAt !== undefined) { delete s.parkedAt; this.changed(s); }
+        return;
+      }
       const policy = s.engine === 'codex' && this.codexPermissions(s, transport);
       const options: ThreadOptions = { cwd: s.repoDir, ...(policy ? { approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox } : {}), approvalsReviewer: 'user', developerInstructions: this.context(s.repoDir, s.home) };
       if (s.model) options.model = s.model;

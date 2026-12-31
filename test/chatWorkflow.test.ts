@@ -19,6 +19,21 @@ function fixture(initialize: () => Promise<void> = async () => {}) {
   const chat = new NativeChat(options); return { dir, calls, chat, options, cleanup() { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 160));
+for (const engine of ['codex', 'cursor'] as const) {
+  test(`reattaching an empty ${engine} chat clears its parked state without starting a thread`, async () => {
+    const f = fixture();
+    try {
+      const s = f.chat.create(f.dir, false, engine);
+      if (engine === 'cursor') s.threadId = 'pending-cursor';
+      f.chat.park(s);
+      assert.ok(s.parkedAt);
+      await f.chat.connect(s, true);
+      assert.equal(s.parkedAt, undefined);
+      assert.equal(s.threadId, engine === 'cursor' ? 'pending-cursor' : null);
+      assert.ok(!f.calls.some(c => c.method?.startsWith('thread/')));
+    } finally { f.cleanup(); }
+  });
+}
 test('resuming a parked Codex conversation in Chat clears the parked marker without a terminal', async () => {
   const f = fixture();
   try {

@@ -446,6 +446,7 @@ test('agent start with chats on: launch only the requested CLI, preserve live te
     });
     const viaHandle = await json<'agentSend'>(['agent', 'send', handle, 'Inspect the layout', '--no-submit']);
     assert.equal(viaHandle.code, 0, viaHandle.stdout);
+    assert.equal(viaHandle.json.id, live.terminalId, 'terminal commands need the live session ID');
     await until('the same handle reaches the live CLI', 10000, () => fixtureState(live.threadId)?.draft === 'Inspect the layout');
     const blocked = await json<'agentSend'>(['agent', 'send', handle, 'Send only this']);
     assert.notEqual(blocked.code, 0);

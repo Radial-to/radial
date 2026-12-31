@@ -18869,7 +18869,10 @@ async function taskDelivery(chat: ChatSession): Promise<ChatSession> {
   const ready = new Promise<void>(resolve => { finish = resolve; });
   const timer = window.setTimeout(finish, 8000); // same bound as agentPaste.whenReady
   const unsubscribe = window.radial.onNativeChatEvent(event => {
-    if (event.id === chat.id && (event.discarded || settled(event))) finish();
+    if (event.id !== chat.id) return;
+    // The transport can still be delivering the startup snapshot preceding
+    // this send. Its missing prompt is not an acknowledgement.
+    if (event.discarded || ((event.revision ?? 0) > (chat.revision ?? 0) && settled(event))) finish();
   });
   try {
     // Delivery can finish between the initial read and subscribing.
@@ -18901,6 +18904,11 @@ async function chatDelivery(initial: ChatSession) {
   const waiting = pending && (!!chat.nativeQuestion || (!!chat.terminalId && !!await window.radial.termAsking(chat.terminalId).catch(() => false)));
   return { chat, landed: !pending && !canceled && chat.state !== 'error', waiting };
 }
+// A staged chat can acquire its terminal during a send. Return the live
+// session for CLI commands such as "agent question" as soon as it exists.
+function agentSessionId(chat: NativeChatRecord): string {
+  return chat.terminalId || 'native:' + chat.id;
+}
 // The agent op's own chat, for a task the project's first chat can't take: a
 // new chat, made and shown as New chat makes one, titled from the task (or its
 // label) like other chats, with the task as its first message. Submitted, the
@@ -18924,7 +18932,7 @@ async function startTaskChat(tab: Tab, eng: ChatEngine, task: string, label: str
     else ({ landed, waiting } = await typeTask(term, task, false));
   } else if (!submit) landed = window.RadialNativeChat.stage(task, chat.id);
   else if (chat.nativeTerminal) ({ chat, landed, waiting } = await chatDelivery(chat));
-  return { id: chat.terminalId || 'native:' + chat.id, chat, landed, waiting };
+  return { id: agentSessionId(chat), chat, landed, waiting };
 }
 window.radial.onCliRequest(async ({ reqId, op, payload }) => {
   const reply = (r: import('../shared/radialApi').CliResult) => window.radial.cliReply({ reqId, ...r });
@@ -18998,14 +19006,14 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       }
       if (target && target.viewMode !== 'terminal') {
         const submitted = p.submit !== false;
-        const receipt = { id: p.id!, submitted, sentAt: Date.now() };
-        if (!submitted) return reply({ ok: true, ...receipt, landed: panel.stage(p.text!, target.id) });
+        const receipt = { submitted, sentAt: Date.now() };
+        if (!submitted) return reply({ ok: true, ...receipt, id: agentSessionId(target), landed: panel.stage(p.text!, target.id) });
         // Send only the caller's text. The person's draft and files stay put.
         const sent = await window.radial.nativeChatSend(target.id, p.text!, p.text!, [], 'queueIfBusy');
-        if (sent.queued) return reply({ ok: true, ...receipt, queued: true, landed: false, ...(sent.nativeQuestion ? { waiting: true } : {}) });
+        if (sent.queued) return reply({ ok: true, ...receipt, id: agentSessionId(sent), queued: true, landed: false, ...(sent.nativeQuestion ? { waiting: true } : {}) });
         const result = await chatDelivery(sent);
         if (result.chat.state === 'error') return reply({ ok: false, code: 'error', error: result.chat.error || 'Could not send the follow-up.' });
-        return reply({ ok: true, ...receipt, landed: result.landed, ...(result.waiting ? { waiting: true } : {}) });
+        return reply({ ok: true, ...receipt, id: agentSessionId(result.chat), landed: result.landed, ...(result.waiting ? { waiting: true } : {}) });
       }
       // A task staged in Chat may have received a native:<id> handle
       // before the user opened a terminal for this conversation.
@@ -19027,7 +19035,7 @@ window.radial.onCliRequest(async ({ reqId, op, payload }) => {
       }
       const submit = p.submit !== false;
       const { landed, waiting } = await typeTask(term, p.text!, submit);
-      return reply({ ok: true, id: p.id!, submitted: submit, landed, sentAt: Date.now(), ...(waiting ? { waiting } : {}) });
+      return reply({ ok: true, id: term.id, submitted: submit, landed, sentAt: Date.now(), ...(waiting ? { waiting } : {}) });
     }
     if (op === 'home') {
       // The phone session: Home comes up and its agent starts if none is running.

@@ -163,7 +163,7 @@ class InteractiveTransport {
   declare controlsTimer?: NodeJS.Timeout | null;
   declare controlsDirty?: boolean;
   private questionKey?: string;
-  private answering = false;
+  private answering: 'checking' | 'moving' | 'submitted' | null = null;
   /** The hook journal (events.jsonl); set by initialize. */
   declare journal: string;
   declare threadId?: string | null;
@@ -214,7 +214,12 @@ class InteractiveTransport {
     this.screen.onWriteParsed(() => {
       if (this.closed) return;
       if (this.controlsTimer) { this.controlsDirty = true; return; }
-      this.readControls();
+      // An arrow can redraw the same menu in several PTY chunks. Reading
+      // just the cleared screen would retire the card mid-answer. Coalesce
+      // that first chunk too. answerNative still checks the actual screen
+      // synchronously before every key, including Enter.
+      if (this.answering === 'moving') this.controlsDirty = true;
+      else this.readControls();
       const next = () => { this.controlsTimer = null; if (this.closed || !this.controlsDirty) return; this.controlsDirty = false; this.readControls(); this.controlsTimer = setTimeout(next, 50); this.controlsTimer.unref?.(); };
       this.controlsTimer = setTimeout(next, 50); this.controlsTimer.unref?.();
     });
@@ -396,7 +401,7 @@ class InteractiveTransport {
     const allowed = () => active() && !this.closed && this.session.nativeQuestion?.id === id && !this.pendingPrompt?.delivering;
     if (!question || !expectKey || !allowed() || this.answering) throw new Error('This question is no longer active.');
     if (choice === 'continue' ? question.options.length : !question.options.some(o => o.number === choice)) throw new Error('Choose one of the available options.');
-    this.answering = true;
+    this.answering = 'checking';
     let wrote = false, dismissed = false;
     try {
       // Only the already displayed menu can receive navigation and Enter.
@@ -407,6 +412,7 @@ class InteractiveTransport {
           const view = this.questionScreen(), now = readQuestion(view.screen, view);
           if (!allowed() || !this.terminalId || now?.key !== expectKey ||
               (keys === '\r' && choice !== 'continue' && now.focused !== choice)) return 'other-input';
+          this.answering = keys === '\r' ? 'submitted' : 'moving';
           this.terminal.write(this.terminalId, keys);
           wrote = true;
           this.activityAt = Date.now();
@@ -416,7 +422,7 @@ class InteractiveTransport {
       if (!result.ok) throw new Error('The provider did not confirm that choice. Check the current question before trying again.');
       dismissed = result.after === 'gone';
     } finally {
-      this.answering = false;
+      this.answering = null;
       if (!this.closed) {
         this.readControls();
         if (dismissed && this.turnId && this.session.state === 'approval' && !this.session.nativeQuestion && active()) {

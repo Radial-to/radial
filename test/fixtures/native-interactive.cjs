@@ -95,10 +95,15 @@ process.stdin.resume();
 let pending = '', paste = false;
 let trust = engine === 'claude' && process.env.RADIAL_NATIVE_FIXTURE_TRUST === '1', focused = 1;
 function showTrust() {
-  process.stdout.write(['\x1b[2J\x1b[H' + '─'.repeat(process.stdout.columns || 80), ' Accessing workspace:', ' Sample website',
+  const frame = ['\x1b[2J\x1b[H' + '─'.repeat(process.stdout.columns || 80), ' Accessing workspace:', ' Sample website',
     ' Quick safety check: Is this a project you created or one you trust?',
     (focused === 1 ? ' ❯ ' : '   ') + 'No, exit', (focused === 2 ? ' ❯ ' : '   ') + 'Yes, I trust this folder',
-    ' Enter to confirm · Esc to cancel'].join('\r\n'));
+    ' Enter to confirm · Esc to cancel'].join('\r\n');
+  if (focused === 2 && process.env.RADIAL_NATIVE_FIXTURE_SPLIT) {
+    const split = frame.indexOf(' Quick safety');
+    process.stdout.write(frame.slice(0, split));
+    setTimeout(() => process.stdout.write(frame.slice(split)), 12);
+  } else process.stdout.write(frame);
 }
 process.stdout.on('resize', () => { if (trust) showTrust(); });
 process.stdin.on('data', data => {
