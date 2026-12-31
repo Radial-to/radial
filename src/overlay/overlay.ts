@@ -1694,6 +1694,7 @@ type OverlayDropPosition = import('../shared/radialApi').InsertPosition;
 // The host's requests (HostToOverlayPayloads' entries), under their shared names.
 type SelectorRequest = import('../shared/overlayMessages').SelectorRequest;
 type SelectNodeRequest = import('../shared/overlayMessages').SelectNodeRequest;
+type RefreshSelectionRequest = import('../shared/overlayMessages').RefreshSelectionRequest;
 type CopyNodeRequest = import('../shared/overlayMessages').CopyNodeRequest;
 type AdjustPreviewRequest = import('../shared/overlayMessages').AdjustPreviewRequest;
 type HighlightRequest = import('../shared/overlayMessages').HighlightRequest;
@@ -2747,15 +2748,20 @@ ipcRenderer.on('radial:hover-node', (_e: OverlayHostEvent, p: SelectorRequest) =
   } catch {}
 });
 ipcRenderer.on('radial:unhover-node', () => clearLayerHover());
-// A resize needs current media rules and geometry. Leave the page's selection
-// and scroll position alone, including any other elements selected with Shift.
-ipcRenderer.on('radial:refresh-selection', (_e: OverlayHostEvent, p: SelectorRequest) => {
-  try {
-    const el = document.querySelector(p.selector);
-    if (!el) return;
-    if (el.classList.contains('radial-selected')) markSelected(el); // refresh full-width outline inset
-    scheduleEnrich(el, p.selector, true);
-  } catch {}
+// A full reload loses both the outlines and the parent/keyboard target.
+// Restore them together without scrolling, refocusing, or replacing a newer pick.
+ipcRenderer.on('radial:refresh-selection', (_e: OverlayHostEvent, p: RefreshSelectionRequest) => {
+  if (p.url !== location.href) return;
+  if (lastSelected?.isConnected && cssPath(lastSelected) !== p.anchor) return;
+  for (const selector of p.selectors) {
+    try {
+      const el = document.querySelector(selector);
+      if (!el) continue;
+      markSelected(el);
+      if (selector === p.anchor) lastSelected = el;
+      scheduleEnrich(el, selector, true);
+    } catch {}
+  }
 });
 ipcRenderer.on('radial:select-node', (_e: OverlayHostEvent, p: SelectNodeRequest) => {
   try {

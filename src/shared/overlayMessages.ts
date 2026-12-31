@@ -468,6 +468,8 @@ export type SetTextRequest = { selector: string } & SetTextBody;
 export interface SelectorRequest { selector: string }
 /** radial:select-node: select an element; `light` is rapid layer-stepping (outline only, no capture). */
 export interface SelectNodeRequest { selector: string; light?: boolean }
+/** A preview resize or reload keeps the whole selection and its navigation target. */
+export interface RefreshSelectionRequest { url: string; selectors: string[]; anchor: string }
 /** radial:adjust-preview: inline styles to try on the selection, by CSS property. */
 export interface AdjustPreviewRequest { selector: string; styles: Record<string, string> }
 /** radial:highlight: scroll to and flash a commented element; a synced Vercel comment adds its fallbacks (alt selectors, the selected text). */
@@ -525,7 +527,7 @@ export interface HostToOverlayPayloads {
   'radial:set-text': SetTextRequest;
   // The selection.
   'radial:select-node': SelectNodeRequest;
-  'radial:refresh-selection': SelectorRequest;
+  'radial:refresh-selection': RefreshSelectionRequest;
   'radial:select-parent': SelectParentRequest;
   'radial:clear-selected': undefined;
   'radial:hover-node': SelectorRequest;

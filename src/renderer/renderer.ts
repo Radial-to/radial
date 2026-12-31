@@ -3357,9 +3357,10 @@ function refreshSelectionForViewport(tab: Tab): void {
   clearTimeout(tab._reselT); clearTimeout(tab._reselT2);
   const fire = () => {
     if (quickEdit?.sels !== held) return; // dismissed or replaced meanwhile
-    for (const { selector } of held) {
-      try { tab.webview.send('radial:refresh-selection', { selector }); } catch {}
-    }
+    const { url, selector } = quickEdit.pillAnchor;
+    try {
+      tab.webview.send('radial:refresh-selection', { url, selectors: held.map(s => s.selector), anchor: selector });
+    } catch {}
   };
   tab._reselT = setTimeout(fire, 350);
   tab._reselT2 = setTimeout(fire, 1200); // device frames settle slower than the first capture
@@ -6718,7 +6719,9 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
   const keep = quickEdit && quickEdit.tab === tab && $('qeInput') ? ($('qeInput') as HTMLTextAreaElement).value : '';
   if (quickEdit && quickEdit.tab === tab) {
     const existing = quickEdit.sels.find(s => s.selector === sel.selector);
-    if (existing && (sel.additive || quickEdit.sels.length === 1)) {
+    // Moving the input out of the dock reuses the live anchor. Only a fresh
+    // plain click should collapse a multi-selection to one element.
+    if (existing && (sel === existing || sel.additive || quickEdit.sels.length === 1)) {
       // Repeat clicks keep pending adjustments. Resize, typing and attachment
       // redraws must all read the same live rectangle.
       existing.rect = sel.rect;
@@ -12446,7 +12449,7 @@ function askBackToFloating(): void {
   tpRemoveFromGroup('ask');
   s.ask.open = false; s.ask.pinned = false;
   tpSave(); renderPanelDock(); renderQuickAdjust();
-  if (quickEdit && quickEdit.sels && quickEdit.sels[0]) { showQuickEdit(quickEdit.tab, quickEdit.sels[0]); return; }
+  if (quickEdit) { showQuickEdit(quickEdit.tab, quickEdit.pillAnchor); return; }
   // Nothing selected right now: re-anchor on the LAST selection so the pill
   // appears immediately instead of waiting for another click.
   const tab = activeTab();

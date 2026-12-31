@@ -175,9 +175,32 @@ test('Select quick input: selection survives resizing and attachments reach the 
     }
     // Return to the last heading, then Shift-select its parent as the anchor.
     await win.evaluate(() => { window.__quickInputSent = null; askBackToFloating(); });
+    await win.waitForFunction(() => !!quickEdit?.sels[0].styleSource);
+    const reloadSelection = async () => {
+      const editor = await win.locator('#qeInput').elementHandle();
+      const previous = await win.evaluateHandle(async () => {
+        const webview = activeTab()!.webview;
+        const loaded = new Promise<void>(resolve =>
+          (webview as HTMLElement).addEventListener('did-finish-load', () => resolve(), { once: true }));
+        webview.reload();
+        await loaded;
+        return quickEdit!.sels.map(s => s.styleSource);
+      });
+      await win.waitForFunction(prev => quickEdit?.sels.length === prev.length &&
+        quickEdit.sels.every((s, i) => s.styleSource !== prev[i]), previous, { timeout: 10000 });
+      assert.ok(await editor.evaluate(el => el.isConnected), 'a reload keeps the existing editor');
+      return win.evaluate(() => activeTab()!.webview.executeJavaScript(
+        "Array.from(document.querySelectorAll('.radial-selected'), el => el.id)"));
+    };
+    await win.locator('#qeInput').fill('Adjust the banner');
+    assert.deepEqual(await reloadSelection(), ['hero']);
     await win.locator('#qeParent').click({ modifiers: ['Shift'] });
     await win.waitForFunction(() => quickEdit?.sels.length === 2 && quickEdit.sels.every(s => s.styleSource));
-    await win.locator('#qeInput').fill('Adjust the banner');
+    await win.evaluate(() => { askPinToDock(); askBackToFloating(); });
+    assert.equal(await win.evaluate(() => quickEdit!.sels.length), 2, 'moving the editor keeps both selections');
+    assert.equal(await win.locator('#qeInput').inputValue(), 'Adjust the banner');
+    assert.deepEqual(await reloadSelection(), ['banner', 'hero']);
+    await win.locator('#qeInput').focus();
     await win.evaluate(() => setDevicePreset('mobile'));
     await win.waitForFunction(() => quickEdit?.sels.length === 2 && quickEdit.sels.every(s => s.styleSource?.viewportW === 390));
     const expectedTop = await win.evaluate(() => {
