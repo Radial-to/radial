@@ -95,5 +95,5 @@ test('Projects and Home open in Chat, and each remembers its own choice across r
     await open(page, projects[1]); await view(page, 'terminal');
     assert.deepEqual(await stored(page), ['terminal', 'terminal']);
     assert.deepEqual(errors, []);
-  } finally { await app.close(); fs.rmSync(scratch, { recursive: true, force: true }); }
+  } finally { await app.close(); fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });

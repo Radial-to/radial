@@ -142,7 +142,7 @@ for (const { trust, savedChat, cancel, staged = false } of [
     }
   } finally {
     await app.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -265,7 +265,7 @@ for (const engine of ['claude', 'cursor'] satisfies ChatEngine[]) test(`${engine
     assert.equal(fixtureState().prompts.length, 2);
   } finally {
     await app.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -324,6 +324,6 @@ test('Chat can cancel an unsent request behind a Terminal draft and continue wit
     assert.deepEqual(state.prompts, []);
   } finally {
     await app.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
