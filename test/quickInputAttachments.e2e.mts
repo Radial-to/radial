@@ -15,12 +15,8 @@ import { launchApp } from './support/app.ts';
 // firstWindow() can resolve before the window's scripts have run.
 /** An open project (renderer Tab), the fields used here. */
 interface PageProjectTab { webview: WebviewTag }
-/**
- * A canvas selection (renderer PreviewSelection), the fields used here. Narrow
- * on purpose: the pinned case hands showQuickEdit a deliberately partial
- * selection (selector, tag and rect only), which it tolerates.
- */
-interface PageSelection { selector: string; tagName: string; rect: { x: number; y: number; w: number; h: number } }
+/** A canvas selection and the viewport width returned by the preview. */
+interface PageSelection { selector: string; rect: { w: number }; styleSource?: { viewportW: number } }
 /** A prompt for the agent (renderer AgentPrompt), the fields read here. */
 interface PagePrompt { text?: string; selections?: PageSelection[]; images?: string[] }
 /** openProjectPath's answer (renderer OpenProjectResultWithDir), its error readable on either branch (OpenedProject has no `error?: undefined` of its own yet). */
@@ -32,11 +28,12 @@ declare let quickEditToTerminal: (tab: PageProjectTab, termId: string, payload: 
 declare function openProjectPath(dir: string): Promise<OpenResult>;
 declare function activeTab(): PageProjectTab | null;
 declare function setCanvasMode(mode: 'none' | 'select' | 'comment' | 'inspect' | 'draw' | 'text' | 'edit'): void;
+declare function setDevicePreset(mode: 'mobile' | 'desktop'): void;
 declare function askBackToFloating(): void;
 declare function askPinToDock(): void;
 declare function showQuickEdit(tab: PageProjectTab, sel: PageSelection): void;
 
-test('Select quick input: dropped images attach, survive redraws, and reach the agent in both homes', { timeout: 90000 }, async () => {
+test('Select quick input: selection survives resizing and attachments reach the agent in both homes', { timeout: 90000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-quick-input-'));
   const repo = path.join(root, 'site');
   fs.mkdirSync(repo);
@@ -84,14 +81,44 @@ test('Select quick input: dropped images attach, survive redraws, and reach the 
     };
 
     for (const pinned of [false, true]) {
-      if (pinned) await win.evaluate(() => {
-        showQuickEdit(activeTab()!, { selector: '#hero', tagName: 'h1', rect: { x: 8, y: 8, w: 250, h: 40 } });
-        askPinToDock();
-      });
+      if (pinned) {
+        await win.evaluate(() => {
+          askPinToDock();
+          activeTab()!.webview.send('radial:select-node', { selector: '#hero' });
+        });
+      }
       const input = pinned ? '[data-tpa-input]' : '#qeInput';
       const thumbs = pinned ? '[data-tpa-attach] .cm-attach-thumb' : '#qeAttach .cm-attach-thumb';
+      await win.waitForFunction(() => !!quickEdit?.sels[0].styleSource);
       const selection = await win.evaluate(() => quickEdit!.sels[0].selector);
-      await win.locator(input).fill('Use these references');
+      await win.locator(input).fill('Use those references');
+      // Both layout passes must leave the same field and selection intact.
+      const original = await win.locator(input).elementHandle();
+      const refreshes = await win.evaluateHandle(({ input, pinned, selection }) => {
+        const state = { count: 0 };
+        const webview = activeTab()!.webview;
+        const onMessage = (event: Electron.IpcMessageEvent) => {
+          if (event.channel !== 'radial:select-enrich' || event.args[0].selector !== selection) return;
+          if (++state.count === 2) webview.removeEventListener('ipc-message', onMessage);
+        };
+        webview.addEventListener('ipc-message', onMessage);
+        setDevicePreset(pinned ? 'desktop' : 'mobile');
+        const field = document.querySelector<HTMLTextAreaElement>(input)!;
+        field.focus();
+        field.setSelectionRange(4, 9, 'backward');
+        return state;
+      }, { input, pinned, selection });
+      await win.waitForFunction(state => state.count === 2, refreshes, { timeout: 10000 });
+      const width = pinned ? 1440 : 390;
+      assert.equal(await win.evaluate(() => quickEdit!.sels[0].styleSource!.viewportW), width);
+      assert.equal(await win.evaluate(() => quickEdit!.sels[0].rect.w), width - 16); // body margins
+      assert.deepEqual(await original.evaluate(el => {
+        const field = el as HTMLTextAreaElement;
+        return [field === document.activeElement, field.selectionStart, field.selectionEnd, field.selectionDirection];
+      }), [true, 4, 9, 'backward']);
+      await win.keyboard.insertText('these');
+      assert.equal(await win.locator(input).inputValue(), 'Use these references');
+      await win.locator(input).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
       await dropFiles(input, [image, notes]);
       await win.waitForFunction(selector => document.querySelectorAll(selector).length === 1, thumbs);
       assert.match(await win.locator(input).inputValue(), /Use these references/);

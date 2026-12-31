@@ -516,13 +516,18 @@ function pageScans(): PageScanResult {
   if (!_pageScans) _pageScans = { typeScale: pageTypeScale(), palette: pagePalette() };
   return _pageScans;
 }
+function selectionRect(el: Element): import('../shared/overlayMessages').ViewportRect {
+  const r = el.getBoundingClientRect();
+  return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+}
 // The heavy provenance (stylesheet walk + page scans) rides AFTER the fast
 // payload: panels paint on the click's frame, enrichment lands on idle and
 // merges host-side (radial:select-enrich). Direct writes only need it at the
 // 900ms settle — the 250ms idle timeout gets there with room to spare.
-function scheduleEnrich(el: Element, selector: string): void {
+function scheduleEnrich(el: Element, selector: string, refreshAnchor = false): void {
   const run = () => {
     try {
+      if (refreshAnchor && !el.isConnected) return;
       const t0 = performance.now();
       const payload: SelectEnrichPayload = {
         selector,
@@ -530,6 +535,7 @@ function scheduleEnrich(el: Element, selector: string): void {
         ...pageScans(),
         enrichMs: Math.round(performance.now() - t0),
       };
+      if (refreshAnchor) payload.rect = selectionRect(el);
       ipcRenderer.sendToHost('radial:select-enrich', payload);
     } catch {}
   };
@@ -589,7 +595,6 @@ function captureSelection(el: Element & { innerText?: string }, opts: CaptureSel
   const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
   let html = (el.outerHTML || '').replace(/\s+class="[^"]*radial-[^"]*"/g, '');
   if (html.length > 600) html = html.slice(0, 600) + '…';
-  const r = el.getBoundingClientRect();
   const out: CapturedSelectionDraft = {
     selector: cssPath(el),
     tagName: el.tagName.toLowerCase(),
@@ -621,7 +626,7 @@ function captureSelection(el: Element & { innerText?: string }, opts: CaptureSel
     // the source resolver walks to pin a repeated element by POSITION rather
     // than by text — the reliable way to tell one identical card from another.
     path: buildStructuralPath(el),
-    rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+    rect: selectionRect(el),
     url: location.href,
     adjust: readAdjust(el),
   };
@@ -2742,6 +2747,16 @@ ipcRenderer.on('radial:hover-node', (_e: OverlayHostEvent, p: SelectorRequest) =
   } catch {}
 });
 ipcRenderer.on('radial:unhover-node', () => clearLayerHover());
+// A resize needs current media rules and geometry. Leave the page's selection
+// and scroll position alone, including any other elements selected with Shift.
+ipcRenderer.on('radial:refresh-selection', (_e: OverlayHostEvent, p: SelectorRequest) => {
+  try {
+    const el = document.querySelector(p.selector);
+    if (!el) return;
+    if (el.classList.contains('radial-selected')) markSelected(el); // refresh full-width outline inset
+    scheduleEnrich(el, p.selector, true);
+  } catch {}
+});
 ipcRenderer.on('radial:select-node', (_e: OverlayHostEvent, p: SelectNodeRequest) => {
   try {
     clearLayerHover(); // a real selection supersedes the hover preview

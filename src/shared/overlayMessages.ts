@@ -193,6 +193,8 @@ export interface CommentTargetPayload extends CapturedSelection { offsetX: numbe
 /** radial:select-enrich: the heavy provenance that follows a selection on idle, matched to it by selector. */
 export interface SelectEnrichPayload extends PageScanResult {
   selector: string;
+  /** A viewport refresh also moves the existing input to its new anchor. */
+  rect?: ViewportRect;
   styleSource: StyleSourceReadout;
   enrichMs: number;
 }
@@ -523,6 +525,7 @@ export interface HostToOverlayPayloads {
   'radial:set-text': SetTextRequest;
   // The selection.
   'radial:select-node': SelectNodeRequest;
+  'radial:refresh-selection': SelectorRequest;
   'radial:select-parent': SelectParentRequest;
   'radial:clear-selected': undefined;
   'radial:hover-node': SelectorRequest;

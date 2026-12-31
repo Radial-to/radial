@@ -3162,9 +3162,6 @@ function renderDeviceControl(tab: Tab | null = activeTab()): void {
   }
 }
 
-// A breakpoint/width change makes every capture stale (computed values,
-// viewportW, which media rules are active). Re-select the same element after
-// layout settles so the panels keep tracking it at the new width.
 // Step the canvas selection through the page tree in document order — the
 // Layers walk, available from anywhere (header chevrons, list arrows, and
 // bare arrow keys with a selection held).
@@ -3352,14 +3349,16 @@ document.addEventListener('keydown', (e) => {
   if (ae && ae.classList && ae.classList.contains('ly-row')) return; // the list's own arrows run richer logic
   if (tpLayerStep(activeTab(), e.key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
 });
-function reselectForViewport(tab: Tab): void {
+// Refresh media rules and geometry after layout settles. A new selection
+// would replace the editor and take keyboard focus twice during a resize.
+function refreshSelectionForViewport(tab: Tab): void {
   const held = quickEdit && quickEdit.tab === tab && quickEdit.sels && quickEdit.sels[0];
   if (!held || !tab.webview) return;
   clearTimeout(tab._reselT); clearTimeout(tab._reselT2);
   const fire = () => {
     const cur = quickEdit && quickEdit.tab === tab && quickEdit.sels && quickEdit.sels[0];
-    if (!cur || cur.selector !== held.selector) return; // moved on meanwhile
-    try { tab.webview.send('radial:select-node', { selector: cur.selector }); } catch {}
+    if (cur !== held) return; // moved on meanwhile
+    try { tab.webview.send('radial:refresh-selection', { selector: cur.selector }); } catch {}
   };
   tab._reselT = setTimeout(fire, 350);
   tab._reselT2 = setTimeout(fire, 1200); // device frames settle slower than the first capture
@@ -3367,7 +3366,7 @@ function reselectForViewport(tab: Tab): void {
 function applyWidth(tab: Tab): void {
   const wv = tab.webview;
   persistThreadPreview(tab);
-  reselectForViewport(tab);
+  refreshSelectionForViewport(tab);
   if (wv) {
     const viewport = getViewport(tab);
     // .device-frame marks an intentional fixed-size frame (tablet/mobile). Only
@@ -6589,7 +6588,11 @@ async function handleWebviewMessage(tab: Tab, e: PreviewIpcMessageEvent): Promis
       selE.typeScale = p2.typeScale || selE.typeScale;
       selE.palette = p2.palette || selE.palette;
       selE.pendingEnrich = false;
-      renderQuickAdjust();
+      if (p2.rect) {
+        selE.rect = p2.rect;
+        if (quickEdit?.sels[0] === selE && $('qeInput')) positionQuickEdit($('quickEdit'), selE);
+      }
+      renderToolPanelContents({ stylesOnly: true });
     }
   } else if (e.channel === 'radial:select-element') {
     if (tab.id === activeId) {
@@ -12293,7 +12296,7 @@ function buildBranchesBody(): string {
   return h;
 }
 
-function renderToolPanelContents(): void {
+function renderToolPanelContents({ stylesOnly = false } = {}): void {
   const focusTok = tpFocusToken(); // survive the innerHTML rebuild below
   const { adj, sel } = tpCurrent();
   const s = tpState();
@@ -12322,6 +12325,8 @@ function renderToolPanelContents(): void {
   // clear these are rough features we may or may not keep).
   TOOL_PANELS.filter((d) => d.experimental && builders[d.id]).forEach((d) => { const orig = builders[d.id]; builders[d.id] = () => TP_EXP_NOTE + orig(); });
   TOOL_PANELS.forEach((def) => {
+    // Styles never change the ask panel. Keep its live textarea and IME session.
+    if (stylesOnly && def.id === 'ask') return;
     const st = s[def.id];
     const el = $(def.id + 'Panel');
     if (!el) return;
@@ -12390,7 +12395,7 @@ function renderToolPanelContents(): void {
     idText.classList.toggle('none', !sel);
   });
   [...document.querySelectorAll<HTMLElement>('.pd-parent, .pd-nav')].forEach((b) => { b.style.display = sel ? '' : 'none'; });
-  tpRestoreFocus(focusTok);
+  if (!stylesOnly || !focusTok?.ask) tpRestoreFocus(focusTok);
   updateScrollFades();
 }
 
