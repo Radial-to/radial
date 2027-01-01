@@ -10,6 +10,7 @@ interface DesignPart {
   note: string;
   boxes: DesignBox[];
   split?: number;
+  height?: number; // CSS pixels at the captured page width, never editor pixels
 }
 interface DesignState { parts: DesignPart[]; current: number; box: number }
 
@@ -55,9 +56,10 @@ function designPrompt(route: string, page: DesignPage, parts: DesignPart[]): str
     'Final order:',
   ];
   for (const [i,part] of parts.entries()) {
-    const verb = part.copy ? 'Duplicate ' : part.note.trim() || part.boxes.length ? 'Revise ' : 'Keep ';
+    const verb = part.copy ? 'Duplicate ' : part.note.trim() || part.boxes.length || part.height ? 'Revise ' : 'Keep ';
     const title = part.source == null ? 'New section' : verb + source(part.source);
     lines.push(`${i+1}. ${title}${part.note.trim() ? ' — '+part.note.trim() : ''}`);
+    if (part.height) lines.push(`   Target section height: ${part.height}px at ${page.width}px viewport width. Adapt to smaller screens and let content grow without clipping.`);
     if (!part.boxes.length) continue;
     lines.push(`   Rough layout at ${page.width}px, in mobile stacking order. Percentages describe relative intent.`);
     for (const b of designReadingOrder(part)) {
@@ -104,6 +106,12 @@ async function openDesignMode(): Promise<void> {
           <button data-action="down" aria-label="Move down">↓</button>
           <button data-action="duplicate">Duplicate</button></div>
         <button data-action="remove">Remove draft</button>
+        <div class="dm-height">
+          <label for="dm-height">Height</label>
+          <input id="dm-height" type="number" min="48" max="50000" aria-label="Section height in pixels">
+          <span>px</span>
+          <button data-action="auto" title="Reset section height">Reset</button>
+        </div>
         <button data-action="redesign">Sketch new layout</button>
         <div class="dm-new">
           <div class="dm-row"><button data-action="free">Sketch</button><button data-action="split">Two columns</button></div>
@@ -167,7 +175,8 @@ async function openDesignMode(): Promise<void> {
   const part = () => state.parts[state.current];
   const focusBox = () => { label.focus(); label.select(); };
   const list = find('.dm-list'), sheet = find('.dm-page'), props = find('.dm-properties');
-  const note = find<HTMLTextAreaElement>('textarea'), label = find<HTMLInputElement>('input');
+  const note = find<HTMLTextAreaElement>('textarea'), label = find<HTMLInputElement>('[data-box] input');
+  const height = find<HTMLInputElement>('#dm-height');
   const nameOf = (p: DesignPart) => p.source == null ? 'New section' : (p.copy ? 'Copy of ' : '') + page.sections[p.source].name;
   const checkpoint = () => {
     forward.length = 0;
@@ -236,6 +245,79 @@ async function openDesignMode(): Promise<void> {
     return el;
   }
 
+  function sizeSection(surface: HTMLElement, p: DesignPart) {
+    // Keep sketches proportional and clip the snapshot instead of stretching it.
+    const sized = p.height != null && !surface.classList.contains('dm-stack');
+    surface.style.aspectRatio = sized ? page.width + ' / ' + p.height : '';
+    surface.classList.toggle('dm-sized', sized);
+  }
+  function heightControls(surface: HTMLElement, p: DesignPart) {
+    const stacked = surface.classList.contains('dm-stack');
+    const source = p.source == null ? null : page.sections[p.source];
+    height.placeholder = source ? String(source.bottom-source.top) : '—';
+    height.value = p.height == null ? '' : String(p.height);
+    height.disabled = stacked;
+    action('auto').disabled = stacked || p.height == null;
+    if (stacked) return;
+    const resize = (value: number | undefined) => {
+      if (value == null) delete p.height;
+      else p.height = value;
+      sizeSection(surface,p);
+      action('auto').disabled = value == null;
+      refresh();
+    };
+    const bounded = (value: number) => clamp(Math.round(value),Number(height.min),Number(height.max));
+    let editing = false;
+    height.oninput = () => {
+      if (height.validity.badInput) return;
+      if (!editing) checkpoint();
+      editing = true;
+      resize(height.value ? bounded(height.valueAsNumber) : undefined);
+    };
+    height.onblur = () => {
+      editing = false;
+      height.value = p.height == null ? '' : String(p.height);
+    };
+    height.onkeydown = e => { if (e.key === 'Enter') height.blur(); };
+    action('auto').onclick = () => {
+      checkpoint();
+      resize(undefined);
+      height.value = '';
+    };
+    const grip = document.createElement('div');
+    grip.className = 'dm-resize';
+    grip.title = 'Drag to change section height';
+    grip.onclick = e => e.stopPropagation();
+    grip.onpointerdown = e => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      e.preventDefault();
+      height.blur();
+      const rect = surface.getBoundingClientRect();
+      const scale = page.width / rect.width;
+      const scroller = find('.dm-scroll');
+      const scroll = scroller.scrollTop;
+      let changed = false;
+      grip.setPointerCapture(e.pointerId);
+      grip.onpointermove = ev => {
+        const delta = ev.clientY - e.clientY + scroller.scrollTop - scroll;
+        if (!changed) {
+          if (Math.abs(delta) < 2) return;
+          checkpoint();
+          changed = true;
+        }
+        const value = bounded((rect.height + delta) * scale);
+        grip.dataset.size = value + ' px';
+        height.value = String(value);
+        resize(value);
+      };
+      grip.onlostpointercapture = () => {
+        grip.onpointermove = null;
+        delete grip.dataset.size;
+      };
+    };
+    surface.after(grip);
+  }
+
   function render() {
     list.replaceChildren(); sheet.replaceChildren();
     list.inert = sheet.inert = compare;
@@ -269,19 +351,27 @@ async function openDesignMode(): Promise<void> {
         move(index,to);
         (list.children[to] as HTMLElement | undefined)?.focus();
       };
+      let surface: HTMLElement;
       if (p.source!=null && !(selected && sketching) && !p.boxes.length) {
         const s = page.sections[p.source];
         const bottom = page.sections[p.source+1]?.top ?? s.bottom;
-        if (image) block.append(crop(s.top,bottom));
-        else block.textContent = s.name;
+        surface = document.createElement('div');
+        surface.className = 'dm-frame';
+        block.append(surface);
+        if (image) {
+          surface.append(crop(s.top,s.bottom));
+          if (bottom > s.bottom) block.append(crop(s.bottom,bottom));
+        } else surface.textContent = s.name;
         block.onclick = () => select(index,false);
       } else {
         const handle = tool('⠿  '+nameOf(p), () => select(index,false));
         handle.className = 'dm-handle';
         block.append(handle);
-        drawBoard(block,p,selected);
+        surface = drawBoard(block,p,selected);
         if (!selected) block.onclick = () => select(index,false);
       }
+      sizeSection(surface,p);
+      if (selected) heightControls(surface,p);
     });
     gap(rows.length);
     const end = page.sections.at(-1)!.bottom;
@@ -392,7 +482,7 @@ async function openDesignMode(): Promise<void> {
         divider.style.left = p.split+'%'; divider.value = String(p.split);
       }
     }
-    if (!selected || stacked) return;
+    if (!selected || stacked) return board;
     board.ondragstart = e => e.preventDefault();
     board.onpointerdown = e => {
       if (e.button!==0 || !e.isPrimary) return;
@@ -447,6 +537,7 @@ async function openDesignMode(): Promise<void> {
         if (!divider && (changed ? !btn : btn)) focusBox();
       };
     };
+    return board;
   }
 
   function restore(from: DesignState[], to: DesignState[]) {

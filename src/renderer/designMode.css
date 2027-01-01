@@ -43,6 +43,25 @@
 #designMode .dm-section { position: relative; cursor: grab; scroll-margin: 32px; }
 #designMode .dm-section:hover { outline: 1px solid var(--canvas-selection); }
 #designMode .dm-selected { outline: 2px solid var(--canvas-selection); }
+#designMode .dm-frame { overflow: hidden; }
+#designMode .dm-sized { height: auto; min-height: 0; }
+#designMode .dm-frame.dm-sized { background: repeating-linear-gradient(135deg, var(--bg-2) 0 6px, var(--bg-3) 6px 7px); }
+#designMode .dm-resize {
+  position: absolute; left: 50%; transform: translate(-50%, -50%); z-index: 1;
+  width: 72px; height: 20px; display: grid; place-items: center; touch-action: none; cursor: ns-resize;
+}
+#designMode .dm-resize::before {
+  content: ''; width: 40px; height: 6px; border-radius: 6px;
+  background: var(--canvas-selection); box-shadow: 0 0 0 2px var(--bg-2);
+}
+#designMode .dm-resize:is(:hover,:active)::before { height: 9px; }
+#designMode .dm-resize[data-size]::after {
+  content: attr(data-size); position: absolute; bottom: 100%; padding: 4px 8px;
+  background: var(--btn-primary); color: var(--on-btn-primary); border-radius: 6px;
+  white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+#designMode .dm-height { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: 6px; color: var(--muted); }
+#designMode .dm-height input { min-width: 0; padding: 6px; font-variant-numeric: tabular-nums; }
 #designMode .dm-before { box-shadow: 0 -4px var(--canvas-selection); }
 #designMode .dm-after { box-shadow: 0 4px var(--canvas-selection); }
 #designMode button.dm-gap { display: flex; height: 26px; min-height: 26px; color: var(--muted); width: 100%; background: transparent; gap: 8px; }
@@ -54,6 +73,7 @@
 #designMode :is(input,textarea) { width: 100%; font: inherit; background: var(--bg-3); border: 1px solid var(--border-strong); color: var(--text); border-radius: 7px; padding: 8px; resize: vertical; }
 #designMode .dm-handle { justify-content: start; width: 100%; cursor: grab; border-radius: 0; }
 #designMode .dm-board { position: relative; height: clamp(240px,36vh,420px); touch-action: none; background: radial-gradient(var(--border-strong) 1px,transparent 1px) center/14px 14px var(--bg-2); cursor: crosshair; }
+#designMode .dm-board.dm-sized { height: auto; }
 #designMode .dm-board[inert] { pointer-events: none; }
 #designMode button.dm-box {
   position: absolute; min-height: 0; padding: 3px; overflow: hidden; white-space: normal; overflow-wrap: anywhere;
