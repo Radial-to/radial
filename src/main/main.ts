@@ -383,7 +383,7 @@ ipcMain.handle('nativeChat:undoEdit', (_event, id: string, toolId: string, file:
   return { ok: true };
 });
 ipcMain.handle('nativeChat:get', (_event, id: string): ChatSession => chatExperiment().get(id));
-ipcMain.handle('nativeChat:create', (_event, dir: string, home?: boolean, engine?: ChatEngine): ChatSession => chatExperiment().create(dir, !!home, engine));
+ipcMain.handle('nativeChat:create', (_event, dir: string, home?: boolean, engine?: ChatEngine, settingsFrom?: string): ChatSession => chatExperiment().create(dir, !!home, engine, settingsFrom));
 ipcMain.handle('nativeChat:send', (_event, ...args: Parameters<RadialApi['nativeChatSend']>): Promise<ChatSession> => {
   const [id, text, displayText, attachments, delivery, visuals] = args;
   // Only main can dispatch a queued item through a terminal handoff.

@@ -774,15 +774,18 @@
   }
 
   function showCapabilities() {
-    const engine = current?.engine || 'codex', catalog = modelCatalogs.get(engine + ':' + hooks.context().repoDir) || [];
+    const engine = settings().engine || 'codex';
     const dialog = document.createElement('dialog'); dialog.className = 'chat-capabilities';
     const title = document.createElement('h3'); title.textContent = providerLabels[engine] + ' in Radial';
     const entries = [
       ['Conversation', 'Chat and Terminal share the live session. Switch views while work continues.'],
       ['Files and images', engine === 'cursor' ? 'Files are shared by path. Images are sent directly when your CLI reports image support.' : 'Attach files and images, or reference project files with @.'],
-      ['Models', 'Available models come from your installed CLI and account.'],
-      ['Reasoning effort', catalog.some(model => model.supportedReasoningEfforts?.length) ? 'Available for supported models in the model controls.' : 'No separate effort control is advertised by this adapter.'],
-      ['Commands', 'Type / for Radial actions. Use Terminal for CLI-specific commands and settings.'],
+      ['/clear', 'Start fresh in this project. Previous messages, files and ongoing work stay in the original chat.'],
+      ['/model', 'Choose a provider and model from your installed tools and accounts.'],
+      ['/effort', 'Adjust reasoning effort on supported models.'],
+      ['/permissions', 'Choose what your agent can do.'],
+      ['/terminal', 'Switch to the command line.'],
+      ['/help', 'Show this guide.'],
       ['After quitting', engine === 'codex' ? 'Conversations are saved. Queued messages pause until you return.' : 'The native CLI keeps running. Reopen Radial to reconnect to the same session.'],
     ];
     dialog.append(title);
@@ -963,9 +966,16 @@
     saveDraft(current.id);
     render(); input.focus();
   }
-  // Provider threads cannot be resumed by a different CLI. Copy only the
-  // unsent draft into a fresh chat, leaving the source and its queue alone.
-  async function startProviderChat(engine: ChatEngine, source: string, next: 'permissions' | 'model' | 'draft' = 'model') {
+  function clearChat() {
+    if (!current || (unused(current) && !current.threadId && !current.terminalId && !current.error && !current.recovery && !hasDraft(current.id))) {
+      hooks.notify?.('This chat is already empty.', 'ok');
+      return;
+    }
+    return startProviderChat(current.engine, current.id, 'clear');
+  }
+  // Switching providers brings the draft along. /clear leaves all context
+  // with the original conversation, including attachments and queued work.
+  async function startProviderChat(engine: ChatEngine, source: string, next: 'permissions' | 'model' | 'draft' | 'clear' = 'model') {
     if (!current || current.id !== source || sending || stopping || configuring || switching || loading || !composer) return;
     const key = contextKey, since = pickSeq;
     const stillHere = () => current?.id === source && contextKey === key && keyOf(hooks.context()) === key &&
@@ -973,18 +983,24 @@
     if (!stillHere()) return;
     configuring = true; uiError = ''; render();
     try {
-      const chat = await window.radial.nativeChatCreate(current.repoDir, current.home, engine);
+      const clearing = next === 'clear';
+      const chat = await window.radial.nativeChatCreate(current.repoDir, current.home, engine, clearing ? source : undefined);
       if (!stillHere() || composer.busy()) {
-        if (stillHere()) uiError = 'Finish adding files before changing providers.';
+        if (stillHere()) uiError = 'Finish adding files before switching chats.';
         await discard(chat.id);
         return;
       }
       saveDraft(source);
-      const exchange = lastExchange(current);
-      if (exchange) exchanges.set(chat.id, exchange);
-      saveDraft(chat.id);
-      const files = composer.files(), refs = visualDrafts.get(source);
-      if (refs) visualDrafts.set(chat.id, [...refs]);
+      const files = clearing ? [] : composer.files();
+      if (clearing) {
+        $('nativeChatInput').value = '';
+      } else {
+        const exchange = lastExchange(current);
+        if (exchange) exchanges.set(chat.id, exchange);
+        saveDraft(chat.id);
+        const refs = visualDrafts.get(source);
+        if (refs) visualDrafts.set(chat.id, [...refs]);
+      }
       composer.closePicker();
       current = chat;
       saveSelection(key, chat.id); pick(key, chat.id, true);
@@ -995,7 +1011,7 @@
       Promise.resolve(hooks.selectPreview(chat)).catch(() => {});
     } catch (error) { if (stillHere()) uiError = errorText(error); return; }
     finally { configuring = false; render(); }
-    if (next === 'draft') $('nativeChatInput').focus();
+    if (next === 'draft' || next === 'clear') $('nativeChatInput').focus();
     else if (next === 'permissions') showPermissions();
     else showSettings('model', true);
   }
@@ -1231,6 +1247,7 @@
   async function send(prompt?: string, label?: string, allowQueue = prompt === undefined, visuals?: VisualMark[], files: ChatAttachment[] = []): Promise<boolean> {
     if (!enabled || !composer || composer.busy()) return false;
     const fromComposer = prompt === undefined;
+    if (fromComposer && composer.runCommand()) return true;
     if (terminalDraftBlocksSend()) {
       render();
       if (fromComposer) $('nativeChatTerminalNotice')!.querySelector<HTMLButtonElement>('button:not([hidden]):enabled')?.focus();
@@ -1498,7 +1515,11 @@
     form.before(editNote);
     composer = window.RadialChatComposer.create({ input: $('nativeChatInput'), form, key: () => current?.id || contextKey, context: hooks.context, changed: error => { if (error) uiError = error; render(); }, menu: chatMenu, icon: hooks.icon, previewImage, commands: () => [
       { name: 'Model', icon: 'IconSparkle', action: () => showSettings('model') }, { name: 'Permissions', icon: 'IconLock', action: showPermissions },
-      { name: 'Terminal', icon: 'IconConsole', action: () => switchView('terminal') }, { name: 'Chat capabilities', icon: 'IconSettingsGear1', action: showCapabilities },
+      { name: 'Clear', detail: 'Start a fresh chat', icon: 'IconPlusMedium', action: clearChat },
+      { name: 'Effort', icon: 'IconGauge', action: () => $('nativeChatEffort').hidden
+        ? hooks.notify?.('Choose a model that supports reasoning effort with /model.') : showSettings('effort') },
+      { name: 'Terminal', icon: 'IconConsole', action: () => switchView('terminal') },
+      { name: 'Chat capabilities', alias: 'help', icon: 'IconSettingsGear1', action: showCapabilities },
     ] });
     $('nativeChatToolbar').hidden = false;
     for (const kind of ['Model', 'Effort']) {

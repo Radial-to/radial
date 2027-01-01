@@ -738,10 +738,21 @@ class NativeChat {
   list(repoDir?: string | null, includeClosed = false): ChatSummary[] { return [...this.sessions.values()].filter(s => (includeClosed || !s.archived) && (!repoDir || s.repoDir === repoDir)).map(({ messages, ...s }) => ({ ...s, messageCount: messages.length })).sort((a,b) => b.updatedAt - a.updatedAt); }
   get(id: string): ChatSession { const s = this.sessions.get(id); if (!s) throw new Error('Chat not found.'); return s; }
   /** repoDir is the window's project folder: none from Home before initHomeTab, or with no project open. */
-  create(repoDir: string | null | undefined, home = false, engine: ChatEngine = 'codex'): ChatSession {
+  create(repoDir: string | null | undefined, home = false, engine: ChatEngine = 'codex', settingsFrom?: string): ChatSession {
     if (!LABELS[engine]) throw new Error('Use the regular terminal for this CLI.');
     if (typeof repoDir !== 'string' || !path.isAbsolute(repoDir) || !fs.statSync(repoDir).isDirectory()) throw new Error('Open a local project first.');
     const s: ChatSession = { id: randomUUID(), repoDir, home, engine, title: LABELS[engine], titleAuto: true, state: 'idle', messages: [], createdAt: Date.now(), updatedAt: Date.now(), threadId: null, approval: null };
+    // /clear keeps explicit choices without starting a provider or resuming
+    // its thread. Never clone messages, queued turns, approvals or CLI state.
+    if (settingsFrom) {
+      const source = this.get(settingsFrom);
+      if (source.repoDir !== repoDir || source.home !== home || source.engine !== engine || source.archived) {
+        throw new Error('The selected chat changed. Try /clear again.');
+      }
+      const { model, modelName, effort, permissionMode } = { ...source, ...source.pendingSettings };
+      if (model) Object.assign(s, { model, modelName, effort });
+      if (permissionMode && permissionMode !== 'custom') s.permissionMode = permissionMode;
+    }
     this.sessions.set(s.id, s); this.changed(s); return s;
   }
   nameFromMessage(s: ChatSession, text: string): void {

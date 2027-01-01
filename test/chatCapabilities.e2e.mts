@@ -229,3 +229,78 @@ test('chat composer supports attachments, file context, queueing and choices out
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });
+
+test('editor slash commands stay local and /clear leaves the old conversation intact', { timeout: 60000 }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-chat-clear-'));
+  const repo = path.join(scratch, 'site');
+  fs.mkdirSync(repo);
+  fs.writeFileSync(path.join(repo, 'index.html'), '<h1>Local test</h1>');
+  const app = await launchApp({
+    executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
+    args: process.env.RADIAL_APP_PATH ? [] : ['.'],
+    env: { ...process.env, RADIAL_USERDATA: scratch, RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' },
+  });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(8000);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof openProjectPath === 'function');
+    await page.evaluate(dir => openProjectPath(dir), repo);
+    const input = page.locator('#nativeChatInput');
+    const command = async (text: string) => { await input.fill(text); await input.press('Enter'); };
+    const visibleId = () => page.evaluate(() => window.RadialNativeChat!.visibleId());
+    const chats = () => page.evaluate(dir => window.radial.nativeChatList(dir), repo);
+    const get = (id: string) => page.evaluate(id => window.radial.nativeChatGet(id), id);
+    await input.waitFor();
+    await command('/clear');
+    assert.equal((await chats()).length, 0, 'no placeholder chat when already empty');
+    await command('/help');
+    const help = page.locator('dialog.chat-capabilities');
+    await help.getByText('/clear', {exact: false}).first().waitFor();
+    await help.getByRole('button', {name:'Done'}).click();
+    await command('/model');
+    await page.getByRole('menuitemradio', {name:'Codex',exact:true}).click();
+    await page.getByRole('menuitemradio', {name:'Test Codex',exact:true}).click();
+    await command('/effort');
+    await page.getByRole('menuitemradio', {name:'High',exact:true}).click();
+    await command('Show working indicator');
+    await page.locator('#nativeChatWorking').waitFor();
+    const original = (await visibleId())!;
+    await command('Explain /clear in the docs');
+    await page.locator('[data-queue-id]').waitFor();
+    await input.fill('@index');
+    await page.getByRole('option', {name:'index.html'}).click();
+    await input.fill('/clear');
+    await page.locator('#nativeChatContextPicker').getByRole('option', {name:'Clear'}).waitFor();
+    await input.press('Enter');
+    await page.waitForFunction(id => window.RadialNativeChat!.visibleId() !== id, original);
+    const fresh = (await visibleId())!;
+    const session = await get(fresh);
+    assert.equal(session.engine, 'codex');
+    assert.equal(session.model, 'fixture-codex');
+    assert.equal(session.effort, 'high');
+    assert.equal(session.threadId, null);
+    assert.deepEqual(session.messages, []);
+    assert.equal(await input.inputValue(), '');
+    assert.ok(await input.evaluate(el => el === document.activeElement));
+    assert.equal(await page.locator('.native-chat-message, .chat-context-chip, [data-queue-id]').count(), 0);
+    assert.equal(await page.locator('#nativeChatExchange').isVisible(), false);
+    const prior = await get(original);
+    assert.equal(prior.state, 'working');
+    assert.deepEqual(prior.queue?.map(item => item.text), ['Explain /clear in the docs']);
+    assert.equal(prior.messages.filter(m => m.role === 'user').length, 1);
+    await command('/clear');
+    assert.equal(await visibleId(), fresh);
+    assert.equal((await chats()).length, 2);
+    await page.evaluate(id => window.RadialNativeChat!.select(id), original);
+    await page.locator('.chat-context-chip').waitFor();
+    assert.equal(await input.inputValue(), '');
+    await input.fill('  /clear  ');
+    await page.locator('#nativeChatSend').click();
+    await page.waitForFunction(id => window.RadialNativeChat!.visibleId() !== id, original);
+    assert.equal((await chats()).length, 3);
+    assert.equal((await get(original)).queue?.length, 1);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); fs.rmSync(scratch, {recursive:true,force:true}); }
+});
