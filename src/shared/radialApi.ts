@@ -751,9 +751,23 @@ export interface ElementContext {
   extraNeedles?: string[];
   styleSource?: StyleSource;
 }
-export interface TextEdit { originalText: string; newText: string; context?: ElementContext }
-export type MatchStrategy = 'none' | 'unique' | 'ambiguous' | 'context-score' | 'occurrence-index' | 'structural';
-export interface SourceCandidate { relFile: string; line: number; context: string }
+export interface TextEdit {
+  originalText: string;
+  newText: string;
+  context?: ElementContext;
+  /** Text nodes in DOM order, before and after editing inline formatting. */
+  runs?: [string, string][];
+  /** A literal location explicitly chosen in the host after an ambiguous match. */
+  selectedMatch?: string;
+}
+export type MatchStrategy = 'none' | 'unique' | 'ambiguous' | 'context-score' | 'occurrence-index' | 'structural' | 'manual';
+export interface SourceCandidate {
+  relFile: string;
+  line: number;
+  context: string;
+  matchId?: string;
+  highlight?: [number, number];
+}
 export type TextEditFailure =
   | { ok: false; reason: 'empty-original' | 'invalid-new-text' | 'no-change' }
   /** needs-agent: the text sits where typed text can't go as text (code, a comment, an unquoted attribute). */

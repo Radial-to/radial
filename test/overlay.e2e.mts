@@ -146,6 +146,23 @@ test('text tool: drag-select starts editing, Enter saves, click re-edits', async
     }));
     assert.equal(afterOut.editable, null, 'clicking out should end the edit');
     assert.equal(afterOut.edits, sentBefore, 'an unchanged edit should not be sent');
+
+    // Editing separate styled runs in a single session needs both original
+    // boundaries, even when two runs have the same text.
+    await page.evaluate(() => {
+      document.getElementById('p')!.innerHTML = 'Start <strong>here</strong> or <em>here</em>';
+    });
+    await page.locator('#p').click({ position:{x:5,y:10} });
+    await page.evaluate(() => {
+      const p = document.getElementById('p')!;
+      p.firstChild!.nodeValue = 'Begin ';
+      p.querySelector('em')!.firstChild!.nodeValue = 'there';
+    });
+    await page.keyboard.press('Enter');
+    const mixed = await page.evaluate(() => window.__sent.filter((m): m is Sent<'radial:edit'> => m.ch === 'radial:edit').at(-1)?.payload);
+    assert.equal(mixed?.originalText,'Start here or here');
+    assert.equal(mixed?.newText,'Begin here or there');
+    assert.deepEqual(mixed?.runs,[['Start ','Begin '],['here','here'],[' or ',' or '],['here','there']]);
   } finally {
     await browser.close();
   }

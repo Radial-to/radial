@@ -157,6 +157,7 @@ function fakePreload(): void {
         if (fake) return fake(...args);
         if (prop.startsWith('on')) { (window.__on[prop] ||= []).push(args[0]); return () => {}; }
         if (prop === 'getDroppedPath') return null;
+        if (prop === "shortcutBindings") return Promise.resolve({});
         return Promise.resolve(null);
       };
     },
@@ -887,4 +888,39 @@ test('links: a link whose href is empty goes to the agent with what to set it to
     + 'Make ONLY this change. No other edits, no commentary needed beyond a one-line confirmation.');
   assert.equal(result.asked, 0, 'nothing in the source to find, so the direct editor isn’t asked');
   assert.equal(await toastText(w.page), 'Finishing this edit with the agent…');
+});
+
+test('text edits: resolve duplicate copy locally, never send an unresolved edit automatically', T, async t => {
+  const w = await openWindow(t); if (!w) return;
+  const { page,errors } = w;
+  await page.evaluate(async () => {
+    const tab = window.__tab(); tabs.push(tab); activeId = tab.id; homeActive = false;
+    window.__fake.applyTextEdit = async () => ({ ok:false, reason:'ambiguous', candidates:[
+      {relFile:'copy.ts',line:8,context:'title: "Try"',matchId:'a',highlight:[8,11]},
+      {relFile:'copy.ts',line:14,context:'title: "Try"',matchId:'b',highlight:[8,11]},
+    ] });
+    await handleWebviewMessage(tab,{channel:'radial:edit',args:[{originalText:'Try',newText:'Start <now>',selectedMatch:'b'}]} as unknown as PreviewIpcMessageEvent);
+  });
+  const review = page.getByRole('dialog',{name:'Where should this text change?'});
+  await review.waitFor();
+  assert.equal(await review.locator('.edit-copy').textContent(),'Start <now>');
+  assert.equal(await review.locator('mark').count(),2);
+  const save = review.getByRole('button',{name:'Save',exact:true});
+  assert.equal(await save.isDisabled(),true);
+  await review.getByRole('radio').nth(1).check();
+  await page.evaluate(() => { window.__fake.applyTextEdit = async () => ({ok:true,relFile:'copy.ts',line:14}); });
+  await save.click();
+  await review.waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>window.__calls.filter(c=>c.name==='applyTextEdit')
+    .map(c=>(c.args[1] as {selectedMatch?:string}).selectedMatch || null)),[null,'b']);
+  await page.evaluate(async () => {
+    window.__fake.applyTextEdit = async () => ({ok:false,reason:'not-found',candidates:[]});
+    await handleWebviewMessage(tabs[0],{channel:'radial:edit',args:[{originalText:'Generated',newText:'My words'}]} as unknown as PreviewIpcMessageEvent);
+  });
+  const fallback = page.getByRole('dialog',{name:'Text not saved'});
+  await fallback.getByRole('button',{name:'Ask agent'}).waitFor();
+  await page.keyboard.press('Escape');
+  await fallback.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>window.__calls.some(c=>c.name==='termStart' || c.name==='termWrite' || c.name==='nativeChatSend')),false);
+  assert.deepEqual(errors,[]);
 });

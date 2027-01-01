@@ -334,3 +334,94 @@ test('hidden twin: of two written-out copies, the clicked one is edited', () => 
   assert.match(out, /<nav className="hidden md:flex">\s*<a className="link" href="\/pricing">Plans<\/a>/);
   assert.match(out, /<div className="mobile md:hidden">\s*<a className="link" href="\/pricing">Pricing<\/a>/);
 });
+
+const headline = { tagName: 'h1', path: [L('h1', [], 0, 1, '', 'hero'), BODY] };
+test('styled text edits update just the selected runs, escape markup and undo as a single file', t => {
+  const source = '<h1 id="hero">Build <em>better</em> sites</h1><p>Build better sites</p>';
+  const repo = writeRepo({ 'index.html': source });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const edit = { originalText: 'Build better sites', newText: 'Ship <great> sites', context: headline,
+    runs: [['Build ', 'Ship '], ['better','<great>'], [' sites',' sites']] as [string,string][] };
+  assert.equal(engine.applyTextEdit(repo,edit,{dryRun:true}).ok,true);
+  assert.equal(rd(repo,'index.html'),source);
+  const result = engine.applyTextEdit(repo,edit);
+  assert.ok(result.ok);
+  assert.equal(result.strategy,'structural');
+  assert.equal(result.prevContent,source);
+  assert.equal(result.newContent,'<h1 id="hero">Ship <em>&lt;great></em> sites</h1><p>Build better sites</p>');
+  assert.equal(rd(repo,'index.html'),result.newContent);
+});
+
+test('inline formatting preserves duplicate words, hard breaks and JSX spaces', t => {
+  const repo = writeRepo({ 'index.html':'<h1 id="hero"><b>Try</b> or <i>Try</i></h1>' });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const first = engine.applyTextEdit(repo,{context:headline,originalText:'Try or Try',newText:'Try or Start',
+    runs:[['Try','Try'],[' or ',' or '],['Try','Start']]});
+  assert.ok(first.ok);
+  assert.equal(first.newContent,'<h1 id="hero"><b>Try</b> or <i>Start</i></h1>');
+  fs.writeFileSync(path.join(repo,'index.html'),'<h1 id="hero">Design<br>together</h1>');
+  const second = engine.applyTextEdit(repo,{context:headline,originalText:'Designtogether',newText:'Buildtogether'});
+  assert.ok(second.ok);
+  assert.equal(second.newContent,'<h1 id="hero">Build<br>together</h1>');
+  fs.unlinkSync(path.join(repo,'index.html'));
+  fs.writeFileSync(path.join(repo,'Hero.tsx'),"export default () => <h1 id=\"hero\">Build{' '}better sites</h1>");
+  const jsx = engine.applyTextEdit(repo,{context:headline,originalText:'Build better sites',newText:'Launch {today}'});
+  assert.ok(jsx.ok);
+  assert.equal(jsx.newContent,'export default () => <h1 id="hero">Launch &#123;today&#125;</h1>');
+});
+
+test('a flattened edit keeps formatting when boundaries are known and refuses a guess', t => {
+  const source = '<h1 id="hero">Build <em>better</em> sites</h1><p>Build better sites</p>';
+  const repo = writeRepo({ 'index.html':source });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const edit = { context:headline, originalText:'Build better sites', newText:'A new heading' };
+  assert.equal(engine.applyTextEdit(repo,edit).ok,false);
+  assert.equal(rd(repo,'index.html'),source);
+  const result = engine.applyTextEdit(repo,{...edit,newText:'Build faster sites'});
+  assert.ok(result.ok);
+  assert.equal(result.newContent,source.replace('<em>better','<em>faster'));
+});
+
+test('user-selected matches only write the chosen literal and expire on source changes', t => {
+  const file = 'src/links.ts';
+  const source = 'const links = [{label: "Pricing"}, {label: "Pricing"}]; const Pricing = 42;';
+  const repo = writeRepo({ [file]: source });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const edit = {context:headline,originalText:'Pricing',newText:'"Plans"'};
+  const response = engine.applyTextEdit(repo,edit);
+  assert.ok(!response.ok && response.reason==='ambiguous');
+  const choices = response.candidates.filter(c=>c.matchId);
+  assert.equal(choices.length,2);
+  assert.notEqual(choices[0].matchId,choices[1].matchId);
+  assert.equal(rd(repo,file),source);
+  const pick = { ...edit,selectedMatch:choices[1].matchId };
+  const result = engine.applyTextEdit(repo,pick);
+  assert.ok(result.ok);
+  assert.equal(result.strategy,'manual');
+  assert.equal(result.newContent,'const links = [{label: "Pricing"}, {label: "\\"Plans\\""}]; const Pricing = 42;');
+  for (const revised of [source+' // changed', 'const only = "Pricing";']) {
+    fs.writeFileSync(path.join(repo,file),revised);
+    assert.equal(engine.applyTextEdit(repo,pick).ok,false);
+    assert.equal(rd(repo,file),revised);
+  }
+});
+
+test('a JSX space before a styled sibling survives a direct edit', t => {
+  const source = "export default () => <h1 id=\"hero\">Build{' '}<em>faster</em></h1>";
+  const repo = writeRepo({ 'Hero.tsx': source });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const result = engine.applyTextEdit(repo,{ context:headline, originalText:'Build faster', newText:'Work faster',
+    runs:[['Build ','Work '],['faster','faster']] });
+  assert.ok(result.ok);
+  assert.equal(result.newContent,source.replace('Build','Work'));
+});
+
+test('dynamic expressions and malformed node edits do not become writable text', t => {
+  const source = 'export default () => <h1 id="hero">Hello {person.name}</h1>';
+  const repo = writeRepo({ 'Hero.tsx':source });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const edit = {context:headline,originalText:'Hello Ray',newText:'Hello Sam'};
+  assert.equal(engine.applyTextEdit(repo,edit).ok,false);
+  assert.equal(engine.applyTextEdit(repo,{...edit,runs:[['person','name']]}).ok,false);
+  assert.equal(rd(repo,'Hero.tsx'),source);
+});

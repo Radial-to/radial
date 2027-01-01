@@ -697,22 +697,13 @@ function finishEdit(): void {
   el.classList.remove('radial-editing');
   ipcRenderer.sendToHost('radial:editing', { active: false });
   if (newText && newText !== originalText) {
-    // Mixed content: if exactly one text node changed, send just that piece.
-    // The flattened textContent of <a>Learn more <span>→</span></a> ("Learn
-    // more →") never exists in source, so the engine could only hand it to the
-    // agent — but "Learn more" alone matches the source verbatim.
-    let edit = null;
+    // Keep the original boundaries so editing two styled words, or just
+    // the second of two identical labels, doesn't lose their positions.
     const nodes = textNodesOf(el);
-    if (editingNodeText && nodes.length === editingNodeText.length) {
-      const changed = nodes.map((n, i) => (n.nodeValue !== editingNodeText![i] ? i : -1)).filter((i) => i >= 0);
-      if (changed.length === 1) {
-        const o = editingNodeText[changed[0]]!.trim(); // text nodes' values are never null
-        const n = nodes[changed[0]].nodeValue!.trim();
-        if (o && n && o !== n) edit = { originalText: o, newText: n };
-      }
-    }
+    const runs = editingNodeText && nodes.length > 1 && nodes.length === editingNodeText.length
+      ? nodes.map((n, i): [string, string] => [editingNodeText![i]!, n.data]) : undefined;
     ipcRenderer.sendToHost('radial:edit', {
-      ...(edit || { originalText, newText }),
+      originalText, newText, runs,
       context: editingContext || captureContext(el, originalText),
     });
   }

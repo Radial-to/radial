@@ -13,9 +13,10 @@
 
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'node:crypto';
 import type {
   ElementContext, MatchStrategy, TextEdit, TextEditFailure, TextEditResult, StyleEditPlan, StyleEditResult,
-  HeadTagResult, HeadTagValue, SourceLocation, StyleRef,
+  HeadTagResult, HeadTagValue, SourceLocation, SourceCandidate, StyleRef,
 } from '../shared/radialApi';
 import { contextAt, dialectOf, escapeTyped } from './sourceContext';
 import type { FileEdit } from './editHistory';
@@ -105,6 +106,7 @@ export type LocateOutcome = Exclude<SourceLocation, { reason: 'error' }>;
 
 // The clicked element's own source node (editInsert.resolveTarget), for edits inside its range.
 interface PinnedNode {
+  src: string;
   file: string;
   relFile: string;
   node: HtmlNode;
@@ -477,7 +479,7 @@ function pinNode(repoDir: string, ctx: ElementContext): PinnedNode | null {
     const editInsert = require('./editInsert') as typeof import('./editInsert'); // lazy: editInsert requires this module
     const r = editInsert.resolveTarget(repoDir, ctx, ctx.preferFile);
     if (!r || r.fail || !r.node) return null;
-    return { file: path.join(repoDir, r.entry.relFile), relFile: r.entry.relFile, node: r.node };
+    return { file: path.join(repoDir, r.entry.relFile), relFile: r.entry.relFile, node: r.node, src: r.entry.src };
   } catch { return null; }
 }
 // The value spans of every class / className attribute in an open tag — a
@@ -556,6 +558,135 @@ function setInlineDecl(open: string, prop: string, value: string, jsx: boolean):
   return open.slice(0, close.index) + attr + open.slice(close.index);
 }
 
+// Only descend into inline markup whose visible text we can reconstruct.
+// Component calls, expressions and comments must never become editable spans.
+const INLINE_COPY = new Set(['a','span','b','i','em','strong','code','small','sup','sub','u','s','mark','abbr','time','br','wbr']);
+interface CopySpan { start: number; end: number; text: string }
+
+function pinnedCopy(pin: PinnedNode, edit: TextEdit, opts: TextEditOptions): TextEditOutcome | null {
+  const { src, node, file, relFile } = pin;
+  const dialect = dialectOf(file);
+  if (node.closeStart == null || ['script','style','title','textarea'].includes(node.tag) ||
+      dialect === 'json' || dialect === 'text') return null;
+  const spans: CopySpan[] = [];
+  function collect(el: HtmlNode, depth: number): boolean {
+    if (depth > 8 || el.closeStart == null) return false;
+    let pos = el.openEnd;
+    function add(end: number) {
+      const raw = src.slice(pos,end);
+      if (!raw) return true;
+      // JSX often spells spaces explicitly between words. Only accept
+      // literal spaces, never evaluate a source expression.
+      let text = dialect === 'jsx' ? raw.replace(/\{\s*(?:' '|" ")\s*\}/g,' ') : raw;
+      if (/[<{}]/.test(text)) return false;
+      text = text.replace(/&(?:#\d+|#[xX][\da-fA-F]+|[a-zA-Z]+\d*);/g, entity => decodeEntityAt(entity,0)?.ch ?? entity);
+      spans.push({ start: pos, end, text });
+      return true;
+    }
+    for (const child of el.children) {
+      if (!INLINE_COPY.has(child.tag) || !child.open.startsWith('<'+child.tag) || !add(child.openStart)) return false;
+      if (!child.isVoid && !child.selfClosing && !collect(child,depth+1)) return false;
+      pos = child.end;
+    }
+    return add(el.closeStart);
+  }
+  if (!collect(node,0) || !spans.length) return null;
+  const original = spans.map(s => s.text).join('').trim();
+  if (foldNeedle(original) !== foldNeedle(edit.originalText)) return null;
+
+  const uncertain = { ok: false, reason: 'needs-agent', message: 'This change crosses formatting boundaries.' } as const;
+  const updates = new Map<CopySpan,string>();
+  const runs = edit.runs;
+  if (runs && runs.length === spans.length &&
+      runs.every(([from],i) => foldNeedle(from) === foldNeedle(spans[i].text))) {
+    for (const [i,[from,to]] of runs.entries()) {
+      if (from.trim() !== to.trim()) updates.set(spans[i],to.trim());
+    }
+  } else if (spans.length === 1) {
+    updates.set(spans[0],edit.newText);
+  } else {
+    // The content panel and a paste can supply only the flattened string.
+    // Infer a single changed piece only when both neighbors stayed intact.
+    const flat = spans.map(s => s.text).join('');
+    if (original !== edit.originalText) return uncertain;
+    let offset = 0;
+    for (const span of spans) {
+      const lo = offset + span.text.length - span.text.trimStart().length;
+      const hi = offset + span.text.trimEnd().length;
+      offset += span.text.length;
+      if (lo >= hi) continue;
+      const left = flat.slice(0,lo).trimStart(), right = flat.slice(hi).trimEnd();
+      if (!edit.newText.startsWith(left) || !edit.newText.endsWith(right) || edit.newText.length < left.length+right.length) continue;
+      updates.set(span,edit.newText.slice(left.length,edit.newText.length-right.length));
+    }
+    if (updates.size !== 1) return uncertain;
+  }
+  if (!updates.size) return uncertain;
+  // Trimming each run must not silently add or remove a word separator.
+  const projected = spans.map(span => {
+    const next = updates.get(span);
+    if (next == null) return span.text;
+    return span.text.slice(0,span.text.length-span.text.trimStart().length) + next +
+      span.text.slice(span.text.trimEnd().length);
+  }).join('');
+  if (foldNeedle(projected) !== foldNeedle(edit.newText)) return uncertain;
+  let start = -1, end = 0, written = '';
+  for (const [span,value] of updates) {
+    const raw = src.slice(span.start,span.end);
+    // An explicit JSX space or nonbreaking space may separate this run
+    // from an inline sibling. Keep those separators in the source.
+    const edges = dialect === 'jsx'
+      ? raw.replace(/\{\s*(?:' '|" ")\s*\}/g, token => ' '.repeat(token.length)) : raw;
+    const padded = edges.replace(/&(?:nbsp|#160|#x[aA]0);/g, token => ' '.repeat(token.length));
+    const a = span.end-padded.trimStart().length, b = span.start+padded.trimEnd().length;
+    if (a >= b || !value.trim()) return uncertain;
+    const ctx = contextAt(src,a,dialect);
+    if (ctx.kind !== 'markup') return uncertain;
+    const replacement = escapeTyped(ctx,value,dialect);
+    if (replacement == null) return uncertain;
+    if (start < 0) start = a;
+    else written += src.slice(end,a);
+    written += replacement;
+    end = b;
+  }
+  // Resolve against the cached parse, but never overwrite a newer file.
+  if (fs.readFileSync(file,'utf8') !== src) return uncertain;
+  const updated = src.slice(0,start) + written + src.slice(end);
+  return saveText({ file, relFile, line: lineNumberAt(src,start), matched: src.slice(start,end) }, src, updated, 'structural', 1, opts);
+}
+
+// Offer whole markup runs and quoted data values. Bind each choice to the
+// exact file revision shown, and never accept a file path from the preview.
+function literalChoices(candidates: Occurrence[], newText: string) {
+  const files = new Map<string, { content: string; revision: string }>();
+  const matches = new Map<Occurrence, { matchId: string; content: string; written: string }>();
+  for (const c of candidates.slice(0,24)) {
+    if (c.matched.length > 400 || /[<>{}]/.test(c.matched)) continue;
+    try {
+      let file = files.get(c.file);
+      if (!file) {
+        const content = fs.readFileSync(c.file,'utf8');
+        const revision = createHash('sha256').update(c.relFile).update('\0').update(content).digest('hex');
+        file = { content, revision };
+        files.set(c.file,file);
+      }
+      const { content, revision } = file;
+      if (content.slice(c.start,c.end) !== c.matched) continue;
+      const before = content.slice(Math.max(0,c.start-80),c.start), after = content.slice(c.end,c.end+80);
+      const dialect = dialectOf(c.file);
+      const ctx = contextAt(content,c.start,dialect);
+      if (ctx.kind === 'markup') {
+        if (!/>\s*$/.test(before) || !/^\s*</.test(after)) continue;
+      } else if (ctx.kind === 'string') {
+        if (!/[:,\[]\s*['"]$/.test(before) || !after.startsWith(ctx.quote) || /^['"]\s*:/.test(after)) continue;
+      } else continue;
+      const written = escapeTyped(ctx,newText,dialect);
+      if (written !== null) matches.set(c,{ matchId: revision + ':' + c.start + ':' + c.end, content, written });
+    } catch { /* An unreadable or unrecognized location isn't a choice. */ }
+  }
+  return matches;
+}
+
 /**
  * Apply a text edit by rewriting the located occurrence in its source file.
  *
@@ -575,12 +706,35 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
     return { ok: false, reason: 'interpolated-text', message: 'This text appears to be dynamic/interpolated and is not directly editable yet.' };
   }
 
+  if (edit.runs && (!Array.isArray(edit.runs) ||
+      !edit.runs.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string')) ||
+      edit.runs.map(([from]) => from).join('').trim() !== original ||
+      edit.runs.map(([,to]) => to).join('').trim() !== newText.trim())) {
+    return { ok: false, reason: 'invalid-new-text' };
+  }
+  const pin = pinNode(repoDir, context);
+  const stale = { ok: false, reason: 'needs-agent', message: 'The source changed. Try the edit again.' } as const;
+  if (pin && !context.attribute && !edit.selectedMatch) {
+    try {
+      const direct = pinnedCopy(pin,edit,opts);
+      if (direct) return direct;
+    } catch {
+      return { ok: false, reason: 'needs-agent', message: 'Could not verify the selected text in source.' };
+    }
+  }
+  // Preserve the single-node fallback for content coming from a data file
+  // or a component that the markup scanner couldn't resolve.
+  if (!context.attribute && edit.runs) {
+    const changed = edit.runs.filter(([old,next])=>old.trim() !== next.trim());
+    if (changed.length === 1 && changed[0].every(s=>s.trim())) {
+      return applyTextEdit(repoDir,{originalText:changed[0][0].trim(),newText:changed[0][1].trim(),context,selectedMatch:edit.selectedMatch},opts);
+    }
+  }
   const occurrences = findOccurrences(repoDir, original);
   // Structural pin first: the occurrence INSIDE the clicked element's own source
   // range. Twins elsewhere (same copy on another page, or twice in this file)
   // are never candidates, so a score tie can't pick the wrong one.
   let chosen: Occurrence | null = null, candidates: Occurrence[] = occurrences, strategy: MatchStrategy = 'none';
-  const pin = pinNode(repoDir, context);
   if (pin) {
     // An attribute value (alt, href) lives in the open tag; text lives between the tags.
     const from = context.attribute ? pin.node.openStart : pin.node.openEnd;
@@ -590,6 +744,9 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
   }
   if (!chosen) ({ chosen, candidates, strategy } = selectOccurrence(occurrences, context));
 
+  // Never retry an explicit choice as an automatic edit, even if the other
+  // copy disappeared while the user was deciding.
+  if (edit.selectedMatch && strategy !== 'ambiguous') return stale;
   if (!chosen) {
     // A stale preview is the common cause of not-found: the DOM still shows
     // text that was already rewritten on disk (by an agent turn or an earlier
@@ -606,11 +763,30 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
         }
       }
     }
+    const choices = strategy === 'ambiguous' && !context.attribute && context.path?.length
+      ? literalChoices(candidates,newText) : null;
+    if (edit.selectedMatch) {
+      for (const [match, choice] of choices || []) {
+        if (choice.matchId !== edit.selectedMatch) continue;
+        const { content, written } = choice;
+        const updated = content.slice(0,match.start) + written + content.slice(match.end);
+        return saveText(match,content,updated,'manual',occurrences.length,opts);
+      }
+      return stale;
+    }
     return {
       ok: false,
       reason: strategy === 'none' ? 'not-found' : 'ambiguous',
       strategy,
-      candidates: candidates.map((c) => ({ relFile: c.relFile, line: c.line, context: c.context })),
+      candidates: candidates.map((c): SourceCandidate => {
+        const candidate: SourceCandidate = { relFile: c.relFile, line: c.line, context: c.context };
+        const choice = choices?.get(c);
+        if (choice) {
+          candidate.matchId = choice.matchId;
+          candidate.highlight = [c.before.length, c.before.length + c.matched.length];
+        }
+        return candidate;
+      }),
     };
   }
 
@@ -632,6 +808,11 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
   const before = content.slice(0, chosen.start);
   const after = content.slice(chosen.end);
   const updated = before + written + after;
+  return saveText(chosen,content,updated,strategy,occurrences.length,opts);
+}
+
+function saveText(chosen: Pick<Occurrence,'file'|'relFile'|'line'|'matched'>, content: string, updated: string,
+    strategy: MatchStrategy, occurrencesFound: number, opts: TextEditOptions): TextEditOutcome {
 
   if (!opts.dryRun) {
     try {
@@ -648,7 +829,7 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
     line: chosen.line,
     strategy,
     replaced: chosen.matched,
-    occurrencesFound: occurrences.length,
+    occurrencesFound,
     // Full before/after content for the undo/redo history (only when written).
     prevContent: opts.dryRun ? undefined : content,
     newContent: opts.dryRun ? undefined : updated,
