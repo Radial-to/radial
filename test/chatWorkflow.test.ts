@@ -135,8 +135,14 @@ test('Resume after reopening a failed chat sends only the queued follow-up', asy
       const saved = reopened.get(s.id);
       assert.equal(saved.queuePaused, true);
       assert.equal(saved.error, 'Failed turn');
+      const send = t.mock.method(reopened, 'send');
       reopened.resumeQueue(s.id);
       await dispatch();
+      // The timer starts the send, but it may still be waiting for chat restore.
+      assert.equal(send.mock.callCount(), 1);
+      await send.mock.calls[0].result;
+      const turns = f.calls.filter((c): c is TurnRequest => c.method === 'turn/start');
+      assert.deepEqual(turns.map(turn => turn.params.input.find(part => part.type === 'text')?.text), ['First', 'Next']);
       assert.deepEqual(saved.messages.map(m => m.text), ['First', 'Next']);
       assert.equal(saved.error, '');
       assert.equal(saved.queue?.length, 0);

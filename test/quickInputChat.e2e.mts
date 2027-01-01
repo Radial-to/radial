@@ -55,12 +55,16 @@ test('quick edits queue with their own page context while a chat waits for appro
     await page.evaluate(async () => { await window.RadialNativeChat.createFor(agentTab()!, 'codex'); await window.RadialNativeChat.createFor(agentTab()!, 'codex'); });
     const id = (await page.locator('#nativeChatToolbar').getAttribute('data-chat-id'))!;
     await page.locator('#nativeChatInput').fill('Keep this separate unsent draft');
+    await page.evaluate(() => { setCanvasMode('select'); askBackToFloating(); });
     const choose = async (pinned: boolean) => {
-      await page.evaluate(pinned => { setCanvasMode('select'); if (pinned) askPinToDock(); else askBackToFloating(); activeTab()!.webview.send('radial:select-node', { selector: '#hero' }); }, pinned);
+      await page.evaluate(() => activeTab()!.webview.send('radial:select-node', { selector: '#hero' }));
+      // The docked input exists even before the preview sends its selection.
+      await page.waitForFunction(() => quickEdit?.sels[0]?.selector.endsWith('#hero'));
       const input = page.locator(pinned ? '[data-tpa-input]' : '#qeInput'); await input.waitFor();
       return input;
     };
     for (const pinned of [false, true]) {
+      if (pinned) await page.evaluate(() => askPinToDock());
       const input = await choose(pinned);
       await input.fill(pinned ? 'Make this blue' : 'Make this heading shorter');
       const target = page.locator(pinned ? '[data-tpa-model]' : '#qeModel');
@@ -103,9 +107,12 @@ test('quick edits queue with their own page context while a chat waits for appro
           return session.queue!.slice(1).map(item => item.id);
         }, id);
         const blocked = await choose(false);
+        assert.equal(await target.inputValue(), 'term:native:' + id);
         await blocked.fill('Keep this request');
         await blocked.press('Enter');
-        await page.waitForFunction(() => !quickEditSending);
+        await page.locator('#toast').filter({ hasText: 'You can queue up to 5 messages' }).waitFor();
+        const after = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+        assert.deepEqual(after.queue!.map(item => item.id), [waiting.queue![0].id, ...extra]);
         assert.equal(await blocked.inputValue(), 'Keep this request');
         assert.match(await page.evaluate(() => quickEdit!.sels[0].selector), /#hero$/);
         await blocked.press('Escape');
@@ -124,7 +131,10 @@ test('quick edits queue with their own page context while a chat waits for appro
     }
     const lastMessage = page.locator('.native-chat-message.user').last();
     assert.deepEqual(await lastMessage.locator('.chat-visual').allTextContents(), ['Marketing site', 'reference.png']);
-    const staged = await choose(false); await staged.fill('Stage this visual change');
+    // Switching back to floating already reselects the last element. A
+    // second reply can replace the textarea between focus and text input.
+    await page.evaluate(() => askBackToFloating());
+    const staged = page.locator('#qeInput'); await staged.fill('Stage this visual change');
     await staged.press('Meta+Enter');
     // Moving focus can dismiss the floating input before the chat IPC finishes.
     await page.waitForFunction(() => !quickEdit && document.querySelector<HTMLTextAreaElement>('#nativeChatInput')!.value.includes('Stage this visual change'));
