@@ -631,3 +631,15 @@ test('a native image-sized transcript record does not stall all subsequent messa
   f.append([user('Continue'), answer('Still observing')]); await f.transport.scan();
   assert.ok([...f.transport.items.values()].some(({ item }) => item.text === 'Still observing'));
 });
+
+test('Claude preserves a custom status line and counts the latest main request once', async t => {
+  const f = fixture(t, 'claude');
+  fs.mkdirSync(path.join(f.dir, '.claude'));
+  fs.writeFileSync(path.join(f.dir, '.claude', 'settings.local.json'), JSON.stringify({ statusLine: { command: 'custom' } }));
+  await f.initialize();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, 'chat-id', 'settings.json'), 'utf8')).statusLine, undefined);
+  const message = { type: 'assistant', message: { id: 'one', usage: { input_tokens: 20, cache_read_input_tokens: 500 } } };
+  fs.appendFileSync(f.transcript, [message, message, { ...message, isSidechain: true, message: { usage: { input_tokens: 10000 } } }].map(m => JSON.stringify(m) + '\n').join(''));
+  await f.transport.scan();
+  assert.equal(f.session.claudeInputTokens, 520);
+});

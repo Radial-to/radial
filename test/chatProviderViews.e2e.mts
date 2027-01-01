@@ -327,3 +327,45 @@ test('Chat can cancel an unsent request behind a Terminal draft and continue wit
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
+
+test('Claude usage reads the session report while busy and /plan preserves the running CLI', { timeout: 45000, skip: process.platform === 'win32' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-claude-usage-'));
+  fs.writeFileSync(path.join(dir, 'radial-store.json'), JSON.stringify({ projectsDir: dir, recents: [], session: { open: [], active: null } }));
+  const app = await launchApp({
+    executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
+    args: process.env.RADIAL_APP_PATH ? [] : ['.'],
+    env: { ...process.env, RADIAL_USERDATA: dir, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'),
+      RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLAUDE: path.resolve('test/fixtures/native-interactive.cjs'),
+      RADIAL_NATIVE_FIXTURE_USAGE: '1', RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' },
+  });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(12000);
+    await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof homeTab !== 'undefined' && homeTab.repoDir);
+    await page.evaluate(() => window.RadialNativeChat.createFor(homeTab, 'claude'));
+    const input = page.locator('#nativeChatInput');
+    const id = (await page.locator('#nativeChatToolbar').getAttribute('data-chat-id'))!;
+    const submit = async (text: string) => { await input.fill(text); await input.press('Enter'); };
+    await submit('Review the page');
+    await page.locator('.native-chat-message.assistant').filter({hasText:'Response in progress 1'}).waitFor();
+    await submit('/usage');
+    const usage = page.getByRole('dialog', {name:'Usage'});
+    await usage.getByText('80% left').waitFor();
+    await usage.getByText('200 of 800 tokens').waitFor();
+    await usage.getByText('Estimated API cost').waitFor();
+    await usage.getByRole('button', {name:'Done'}).click();
+    await submit('/plan');
+    await page.locator('#confirmOk').click();
+    await page.locator('#nativeChatPermissions[data-mode=plan]').waitFor();
+    await page.getByRole('button', {name:'Edit Conversation recap'}).waitFor();
+    const original = await page.evaluate(id => window.radial.nativeChatGet(id), id);
+    assert.equal(original.state, 'working');
+    assert.equal(original.queue?.length || 0, 0);
+    const state: FixtureState = JSON.parse(fs.readFileSync(path.join(dir, 'native-fixture', original.threadId + '.state.json'), 'utf8'));
+    assert.deepEqual(state.prompts, ['Review the page']);
+    assert.equal(state.interrupts, 0);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});

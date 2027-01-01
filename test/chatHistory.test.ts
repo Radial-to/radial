@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activityLabel, HistoryCache, visibleGroups } from '../src/renderer/chat/history';
+import { activityLabel, conversationDraft, HistoryCache, visibleGroups } from '../src/renderer/chat/history';
 import type { ChatEvent, ChatMessage, ChatSummary } from '../src/shared/radialApi';
 
 const idle = { home: false, state: 'idle' } as const;
@@ -135,4 +135,20 @@ test('activity describes a known step without exposing paths, arguments or guess
   assert.equal(activityLabel([{ ...command(JSON.stringify({ file_path: 'C:\\site\\hero.tsx' })), name: 'Edit' }]), 'Edited hero.tsx');
   assert.equal(activityLabel([command('ls'), { ...command('npm test -- --run'), status: 'inProgress' }]), 'Running tests');
   assert.equal(activityLabel([command('ls'), edit('src/file.ts'), edit('src/file.ts')]), 'Ran 1 command, edited 1 file');
+});
+
+test('fork and compact carry only visible conversation text within composer limits', () => {
+  const source = [{ ...user('Keep the header'), sourceText: 'private context' }, edit('tool output'), reply('progress'), reply('Done'), user('Check mobile'), reply('Fits')];
+  const display = (m: ChatMessage) => m.text;
+  const fork = conversationDraft(source, display, false), compact = conversationDraft(source, display, true);
+  assert.match(fork, /Keep the header.*progress.*Done.*Check mobile.*Fits/s);
+  assert.match(compact, /Keep the header.*Done.*Check mobile.*Fits/s);
+  assert.doesNotMatch(compact, /progress/);
+  assert.doesNotMatch(fork + compact, /private context|tool output/);
+  assert.equal(conversationDraft([edit('tool')], display, true), '');
+  const long = [user('first'), reply('a'.repeat(220000)), user('last')];
+  assert.ok(conversationDraft(long, display, true).length < 6500);
+  const truncated = conversationDraft(long, display, false);
+  assert.ok(truncated.length < 161000);
+  assert.match(truncated, /truncated.*last/s);
 });

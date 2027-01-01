@@ -159,3 +159,35 @@ export function activityLabel(tools: ChatMessage[]): string {
   if (tools.length === 1) return tools[0].name || '1 step';
   return tools.length + ' steps';
 }
+
+// A portable branch is editable before it goes to a provider. Only visible
+// conversation text belongs here, never tool output, files or sourceText.
+export function conversationDraft(messages: ChatMessage[], display: (message: ChatMessage) => string, compact: boolean) {
+  const rows: string[] = [];
+  let remaining = compact ? 5600 : 160000;
+  let shortened = false, replied = false;
+  const first = messages.find(m => m.role === 'user');
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'tool' || (compact && m === first)) continue;
+    if (compact && replied && m.role === 'assistant') { shortened = true; continue; }
+    const text = display(m).trim();
+    if (!text) continue;
+    replied = m.role === 'assistant';
+    const label = replied ? 'Assistant' : 'You';
+    const size = Math.min(remaining - label.length - 8, compact ? (replied ? 900 : 500) : remaining);
+    if (size < 1) { shortened = true; break; }
+    const fragment = text.length > size ? text.slice(0, size) + '…' : text;
+    if (fragment !== text) shortened = true;
+    const row = label + ': ' + fragment;
+    rows.push(row);
+    remaining -= row.length + 2;
+  }
+  if (compact && first) {
+    const text = display(first).trim();
+    if (text) rows.push('Original request: ' + (text.length > 600 ? text.slice(0, 600) + '…' : text));
+  }
+  if (!rows.length) return '';
+  const heading = compact ? 'Conversation recap (excerpts)' : shortened ? 'Recent conversation (truncated)' : 'Previous conversation';
+  return heading + ' for reference only. Follow the new request below.\n\n' + rows.reverse().join('\n\n') + '\n\nNew request:\n';
+}

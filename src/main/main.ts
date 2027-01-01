@@ -373,6 +373,7 @@ ipcMain.handle('nativeChat:setClaudeDefault', (_event, mode: ClaudePermissionMod
 ipcMain.handle('nativeChat:list', (_event, dir?: string | null, includeClosed?: boolean): ChatSummary[] => chatExperiment().list(dir, includeClosed === true));
 ipcMain.handle('nativeChat:models', (_event, dir: string, engine?: ChatEngine): Promise<ChatModel[]> => chatExperiment().models(dir, engine));
 ipcMain.handle('nativeChat:configure', (_event, id: string, model: string, effort?: string | null): Promise<ChatSession> => chatExperiment().configure(id, model, effort));
+ipcMain.handle('nativeChat:usage', (_event, ...args: Parameters<RadialApi['nativeChatUsage']>) => chatExperiment().usage(...args));
 ipcMain.handle('nativeChat:undoEdit', (_event, id: string, toolId: string, file: string) => {
   const chat = chatExperiment().get(id);
   if (chat.home || chat.archived || !core.isOpen(chat.repoDir) || !['idle', 'error'].includes(chat.state)) throw new Error('Open the project and wait for the chat to finish.');
@@ -383,7 +384,7 @@ ipcMain.handle('nativeChat:undoEdit', (_event, id: string, toolId: string, file:
   return { ok: true };
 });
 ipcMain.handle('nativeChat:get', (_event, id: string): ChatSession => chatExperiment().get(id));
-ipcMain.handle('nativeChat:create', (_event, dir: string, home?: boolean, engine?: ChatEngine): ChatSession => chatExperiment().create(dir, !!home, engine));
+ipcMain.handle('nativeChat:create', (_event, dir: string, home?: boolean, engine?: ChatEngine, settingsFrom?: string): ChatSession => chatExperiment().create(dir, !!home, engine, settingsFrom));
 ipcMain.handle('nativeChat:send', (_event, ...args: Parameters<RadialApi['nativeChatSend']>): Promise<ChatSession> => {
   const [id, text, displayText, attachments, delivery, visuals] = args;
   // Only main can dispatch a queued item through a terminal handoff.

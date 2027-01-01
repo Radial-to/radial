@@ -15,7 +15,7 @@ case "$(uname -s)" in
 esac
 
 node --import tsx --test --test-concurrency=1 \
-  test/chatHistory.test.ts test/chatReview.test.ts test/windowsCli.test.ts test/chatWorkflow.test.ts test/nativeChat.test.ts test/interactiveChat.test.ts test/uiLibrary.test.ts
+  test/chatHistory.test.ts test/chatUsage.test.ts test/chatReview.test.ts test/windowsCli.test.ts test/chatWorkflow.test.ts test/nativeChat.test.ts test/interactiveChat.test.ts test/uiLibrary.test.ts
 
 "$@" node --test --test-concurrency=1 \
   test/desktopWorkspace.e2e.mts test/projectNavigation.e2e.mts test/chatReading.e2e.mts test/quickInputChat.e2e.mts \

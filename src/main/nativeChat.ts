@@ -17,11 +17,12 @@ import { InteractiveTransport, SavedTerminalExited, terminalReply } from './chat
 import type { InteractiveOptions, InteractiveResults, InteractiveTerminal } from './chat/interactive';
 import * as permissions from '../shared/chatPermissions';
 import type { ChatEngine, CodexPermissions, CodexSandboxPolicy, PermissionMode } from '../shared/chatPermissions';
+import { codexUsage, claudeUsage } from './chat/usage';
 import { ChatResources } from './chat/resources';
 import { childEnv, cliCommand, which } from './env';
 import { cliSocket } from './dataDirs';
 import type { PtyInfo } from './terminal';
-import type { ChatApproval, ChatApprovalMethod, ChatApprovalParams, ChatEvent, ChatFile, ChatMessage, ChatModel, ChatResponse, ChatSession, ChatState, ChatSummary, ChatUpdate, ChatView, ChatVisualMark } from '../shared/radialApi';
+import type { ChatApproval, ChatApprovalMethod, ChatApprovalParams, ChatEvent, ChatFile, ChatMessage, ChatModel, ChatResponse, ChatSession, ChatState, ChatSummary, ChatUpdate, ChatUsage, ChatView, ChatVisualMark } from '../shared/radialApi';
 
 // ── Conversation items (Codex app-server's ThreadItem shape), as itemMessage renders them ──
 /** A file a file change touched, and its diff (a ChatMessage's changes). */
@@ -738,10 +739,21 @@ class NativeChat {
   list(repoDir?: string | null, includeClosed = false): ChatSummary[] { return [...this.sessions.values()].filter(s => (includeClosed || !s.archived) && (!repoDir || s.repoDir === repoDir)).map(({ messages, ...s }) => ({ ...s, messageCount: messages.length })).sort((a,b) => b.updatedAt - a.updatedAt); }
   get(id: string): ChatSession { const s = this.sessions.get(id); if (!s) throw new Error('Chat not found.'); return s; }
   /** repoDir is the window's project folder: none from Home before initHomeTab, or with no project open. */
-  create(repoDir: string | null | undefined, home = false, engine: ChatEngine = 'codex'): ChatSession {
+  create(repoDir: string | null | undefined, home = false, engine: ChatEngine = 'codex', settingsFrom?: string): ChatSession {
     if (!LABELS[engine]) throw new Error('Use the regular terminal for this CLI.');
     if (typeof repoDir !== 'string' || !path.isAbsolute(repoDir) || !fs.statSync(repoDir).isDirectory()) throw new Error('Open a local project first.');
     const s: ChatSession = { id: randomUUID(), repoDir, home, engine, title: LABELS[engine], titleAuto: true, state: 'idle', messages: [], createdAt: Date.now(), updatedAt: Date.now(), threadId: null, approval: null };
+    // /clear keeps explicit choices without starting a provider or resuming
+    // its thread. Never clone messages, queued turns, approvals or CLI state.
+    if (settingsFrom) {
+      const source = this.get(settingsFrom);
+      if (source.repoDir !== repoDir || source.home !== home || source.engine !== engine || source.archived) {
+        throw new Error('The selected chat changed. Try /clear again.');
+      }
+      const { model, modelName, effort, permissionMode } = { ...source, ...source.pendingSettings };
+      if (model) Object.assign(s, { model, modelName, effort });
+      if (permissionMode && permissionMode !== 'custom') s.permissionMode = permissionMode;
+    }
     this.sessions.set(s.id, s); this.changed(s); return s;
   }
   nameFromMessage(s: ChatSession, text: string): void {
@@ -749,6 +761,38 @@ class NativeChat {
       const title = taskTitle.summarize(text);
       if (title) { s.title = title; s.titleAuto = false; }
     }
+  }
+  async usage(dir: string, engine: ChatEngine, id?: string, limits = true): Promise<ChatUsage> {
+    const chat = id ? this.get(id) : undefined;
+    if (chat && (chat.engine !== engine || chat.repoDir !== dir)) throw new Error('The selected chat changed.');
+    if (engine === 'claude' && chat?.threadId) {
+      let report: unknown;
+      try {
+        const file = path.join(path.dirname(this.file), 'native-cli-sessions', chat.id, 'usage.json');
+        report = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+      } catch {} // Older sessions and custom status lines still have the transcript.
+      return claudeUsage(report, chat.threadId, chat.claudeInputTokens);
+    }
+    if (engine !== 'codex') return { limits: [] };
+    const tokens = chat?.tokenUsage;
+    if (!limits || typeof dir !== 'string' || !path.isAbsolute(dir)) return codexUsage(tokens);
+    // Reuse a live connection. Like model discovery, an empty or sleeping
+    // chat only needs initialize, never thread/start or a new turn.
+    const live = chat && this.live.get(chat.id);
+    let temporary: NativeChatTransport | undefined, timer: NodeJS.Timeout | undefined;
+    try {
+      const transport = live || (temporary = this.transportFactory({ engine, cwd: dir, env: this.cliEnv,
+        onEvent() {}, onRequest: request => temporary?.write?.({ id: request.id, error: { code: -32601, message: 'Usage cannot answer interactive requests.' } }) }));
+      const read = async () => {
+        if (live) await live.connected;
+        else await transport.initialize();
+        return transport.request('account/rateLimits/read');
+      };
+      return codexUsage(tokens, await Promise.race([read(), new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), 5000);
+      })]));
+    } catch { return codexUsage(tokens); }
+    finally { clearTimeout(timer); temporary?.close(); }
   }
   async models(repoDir: string, engine: ChatEngine = 'codex'): Promise<ChatModel[]> {
     if (!LABELS[engine]) throw new Error('Unknown chat provider.');

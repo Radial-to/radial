@@ -65,7 +65,7 @@
       input.setAttribute('aria-activedescendant', option.id);
       option.scrollIntoView({ block: 'nearest' });
     }
-    function showChoices<T extends { name: string; icon?: string }>(items: T[], select: (item: T) => void, title: string): void {
+    function showChoices<T extends { name: string; icon?: string; detail?: string }>(items: T[], select: (item: T) => void, title: string): void {
       closePicker();
       picker = document.createElement('div');
       picker.id = 'nativeChatContextPicker'; picker.className = 'chat-context-picker';
@@ -79,9 +79,17 @@
         button.id = 'chat-choice-' + index;
         button.type = 'button'; button.tabIndex = -1; button.title = item.name;
         button.setAttribute('role', 'option'); button.setAttribute('aria-selected', 'false');
-        button.innerHTML = icon(item.icon || 'IconPageText', 15);
         const label = document.createElement('span');
-        label.textContent = item.name; button.append(label);
+        if (item.detail) {
+          label.className = 'chat-command-name';
+          label.textContent = '/' + item.name;
+          const detail = document.createElement('span'); detail.className = 'chat-command-detail';
+          detail.textContent = item.detail; button.title = label.textContent + ' · ' + item.detail;
+          button.append(label, detail);
+        } else {
+          button.innerHTML = icon(item.icon || 'IconPageText', 15);
+          label.textContent = item.name; button.append(label);
+        }
         button.onpointerdown = event => event.preventDefault();
         button.onclick = () => { closePicker(); input.focus(); select(item); };
         picker.append(button);
@@ -110,13 +118,30 @@
     attach.onclick = () => menu(attach, [
       { label: 'Attach files', action: () => fileInput.click() },
       { label: 'Reference project file', action: () => showFiles() },
-      ...commands().filter(item => item.name === 'Chat capabilities').map(item => ({ label: item.name, action: item.action })),
+      ...commands().filter(item => item.name === 'help').map(item => ({ label: 'Chat capabilities', action: item.action })),
     ]);
     fileInput.onchange = () => { importFiles([...fileInput.files!]); fileInput.value = ''; };
     input.addEventListener('paste', event => { const files = [...(event.clipboardData?.files || [])]; if (files.length) { event.preventDefault(); importFiles(files); } });
     form.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) { event.preventDefault(); form.classList.add('chat-dragover'); } });
     form.addEventListener('dragleave', event => { if (!form.contains(event.relatedTarget as Node | null)) form.classList.remove('chat-dragover'); });
     form.addEventListener('drop', event => { form.classList.remove('chat-dragover'); if (event.dataTransfer?.files.length) { event.preventDefault(); event.stopPropagation(); importFiles([...event.dataTransfer.files]); } });
+    function chooseCommand(item: ChatCommand) {
+      closePicker();
+      input.value = '';
+      changed();
+      item.action();
+    }
+    // The send button and Enter after dismissing the picker both submit
+    // directly. Only complete, standalone commands belong to the editor.
+    function runCommand() {
+      const text = input.value.trim();
+      if (!text.startsWith('/')) return false;
+      const query = text.slice(1).toLowerCase();
+      const item = commands().find(item => query === item.name || item.aliases?.includes(query));
+      if (!item) return false;
+      chooseCommand(item);
+      return true;
+    }
     // Invalidate the previous result immediately, including during debounce.
     input.addEventListener('input', event => {
       closePicker();
@@ -130,8 +155,11 @@
         timer = setTimeout(() => showFiles({ start: end - query.length - 1, end, query }), 120);
       } else if (/^\/[\w ]*$/.test(input.value)) {
         const query = input.value.slice(1).toLowerCase();
-        const matches = commands().filter(item => item.name.toLowerCase().includes(query));
-        if (matches.length) showChoices(matches, item => { input.value = ''; changed(); item.action(); }, 'Chat commands');
+        const matches = commands().filter(item => !item.hidden).flatMap(item => {
+          const name = [item.name, ...(item.aliases || [])].find(name => name.startsWith(query));
+          return name ? [{ ...item, name }] : [];
+        }).sort((a, b) => Number(b.name === query) - Number(a.name === query));
+        if (matches.length) showChoices(matches, chooseCommand, 'Chat commands');
       }
     });
     // Once the caret leaves the query, Enter must not attach a stale
@@ -162,7 +190,7 @@
     document.addEventListener('pointerdown', event => {
       if (!picker?.contains(event.target as Node) && event.target !== attach) closePicker();
     });
-    return { files, refresh, closePicker, clear: target => { drafts.delete(target); refresh(); }, busy: () => loading > 0, restore: (list, target = key()) => { drafts.set(target, list); refresh(); } };
+    return { files, refresh, closePicker, runCommand, clear: target => { drafts.delete(target); refresh(); }, busy: () => loading > 0, restore: (list, target = key()) => { drafts.set(target, list); refresh(); } };
   }
   window.RadialChatComposer = { create };
 })();

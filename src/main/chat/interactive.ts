@@ -11,6 +11,7 @@ import { childEnv, cliCommand, windowsHookNode } from '../env';
 import * as projectData from '../projectData';
 import * as permissions from '../../shared/chatPermissions';
 import { answerQuestion, asksAfterTyping, asksOwnQuestion, readQuestion } from '../../shared/cliQuestion';
+import { claudeInput } from './usage';
 import { binary, claudeItems, linkCursorStore } from './providers';
 import type { ClaudeRecord, ProviderEngine, ProviderItem, ProviderOptions, ProviderRequestParams, ProviderResults, ProviderTurnParams } from './providers';
 import type * as terminalModule from '../terminal';
@@ -23,7 +24,7 @@ export class SavedTerminalExited extends Error {}
  * The chat a native terminal serves (nativeChat's session): read for its thread,
  * title and settings, and updated with the terminal's id, input state and notices.
  */
-export type InteractiveSession = Pick<ChatSession, 'id' | 'threadId' | 'turnId' | 'title' | 'home' | 'state' | 'keepAwake' | 'providerPersisted' | 'terminalId' | 'nativeTerminal' | 'terminalHasInput' | 'nativeInputNotice' | 'nativeQuestion' | 'nativePendingPrompt' | 'permissionMode' | 'model' | 'resolvedModel' | 'modelName' | 'initialPrompt'>;
+export type InteractiveSession = Pick<ChatSession, 'id' | 'threadId' | 'turnId' | 'title' | 'home' | 'state' | 'keepAwake' | 'providerPersisted' | 'terminalId' | 'nativeTerminal' | 'terminalHasInput' | 'nativeInputNotice' | 'nativeQuestion' | 'nativePendingPrompt' | 'permissionMode' | 'model' | 'resolvedModel' | 'modelName' | 'initialPrompt' | 'claudeInputTokens'>;
 /**
  * The PTY daemon's client as the transport uses it: terminal.ts's own functions
  * (nativeChat passes the module itself). attach is optional: the tests' stand-ins
@@ -338,7 +339,18 @@ class InteractiveTransport {
     if (this.session.model) args.push('--model', this.session.model);
     if (this.engine === 'claude') {
       const settings = path.join(this.runtimeDir, 'settings.json');
-      fs.writeFileSync(settings, JSON.stringify({ hooks }), { mode: 0o600 });
+      // A session-local status line receives Claude's own quota and cost
+      // report. Leave existing custom status lines and user settings alone.
+      const user = this.env?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+      const custom = [path.join(user, 'settings.json'), path.join(this.cwd, '.claude', 'settings.json'),
+        path.join(this.cwd, '.claude', 'settings.local.json')].some(file => {
+        try { return Object.hasOwn(JSON.parse(fs.readFileSync(file, 'utf8')), 'statusLine'); }
+        catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+      });
+      const statusLine = custom ? undefined : { type: 'command',
+        command: node ? [node, helper, '--usage'].map(quote).join(' ') : 'ELECTRON_RUN_AS_NODE=1 ' + quote(process.execPath) + ' ' + quote(helper) + ' --usage' };
+      fs.rmSync(path.join(this.runtimeDir, 'usage.json'), { force: true });
+      fs.writeFileSync(settings, JSON.stringify({ hooks, statusLine }), { mode: 0o600 });
       args.push('--settings', settings);
     } else {
       const plugin = path.join(this.runtimeDir, 'observer');
@@ -577,9 +589,15 @@ class InteractiveTransport {
   }
   scanRecords(records: RecordBatch<TranscriptRecord>, replay: boolean): void {
     if (records.reset) this.cursorMessageIndex = 0;
+    const prior = this.session.claudeInputTokens;
+    if (records.reset) delete this.session.claudeInputTokens;
     for (const { record } of records) {
       if (record.sessionId && record.sessionId !== this.threadId) continue;
       if (this.engine === 'claude') {
+        if (record.type === 'assistant' && !record.isSidechain && !record.parent_tool_use_id) {
+          const input = claudeInput(record.message?.usage);
+          if (input !== undefined) this.session.claudeInputTokens = input;
+        }
         for (const item of claudeItems(record as ClaudeRecord)) this.item(item, replay); // Claude Code's transcript lines all carry a type
       } else {
         const id = 'cursor-native-' + (this.cursorMessageIndex || 0);
@@ -596,6 +614,7 @@ class InteractiveTransport {
         } else if (record.type === 'turn_ended') { if (replay) this.turnId = null; else this.complete(record.status === 'aborted' ? 'interrupted' : record.status === 'error' ? 'failed' : 'completed'); }
       }
     }
+    if (!replay && prior !== this.session.claudeInputTokens) this.event('native/settings');
   }
   begin(id: string | undefined, submitted = false): void {
     this.activityAt = Date.now(); this.stopObserved = false;

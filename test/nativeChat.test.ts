@@ -9,6 +9,37 @@ const fs = require('fs') as typeof import('fs'), os = require('os') as typeof im
 const { NativeChat, itemMessage } = require('../src/main/nativeChat') as typeof import('../src/main/nativeChat');
 /** A model list's page without the models' display names, which the test that answers it doesn't read. */
 type CatalogPage = { data: Omit<ChatModel, 'displayName'>[] };
+test('/clear inherits only same-project chat settings without opening a provider', () => {
+  const dir = tmpDir('radial-chat-clear-');
+  const chat = new NativeChat({ file: path.join(dir, 'chats.json'), context: () => '', emit: () => {},
+    transport: () => { throw new Error('Clearing must stay local'); } });
+  try {
+    const source = chat.create(dir, false, 'claude');
+    source.threadId = 'prior-thread';
+    source.messages.push({ id: 'old', role: 'user', text: 'Original question' });
+    source.model = 'previous';
+    source.pendingSettings = { model: 'next', modelName: 'Next', effort: 'high', permissionMode: 'plan' };
+    source.terminalId = 'terminal';
+    source.state = 'working';
+    const fresh = chat.create(dir, false, 'claude', source.id);
+    assert.notEqual(fresh.id, source.id);
+    assert.equal(fresh.state, 'idle');
+    assert.deepEqual(fresh.messages, []);
+    assert.equal(fresh.threadId, null);
+    assert.equal(fresh.terminalId, undefined);
+    assert.equal(fresh.pendingSettings, undefined);
+    assert.equal(fresh.model, 'next');
+    assert.equal(fresh.effort, 'high');
+    assert.equal(fresh.permissionMode, 'plan');
+    assert.equal(source.state, 'working');
+    assert.equal(source.model, 'previous');
+    assert.throws(() => chat.create(dir, true, 'claude', source.id), /selected chat changed/);
+    assert.throws(() => chat.create(dir, false, 'codex', source.id), /selected chat changed/);
+    assert.throws(() => chat.create(path.dirname(dir), false, 'claude', source.id), /selected chat changed/);
+    assert.equal(chat.list().length, 2);
+  } finally { chat.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('CLI chat keeps streaming messages, explicit approvals, interruption, and resumed context', async () => {
   const dir = tmpDir('radial-chat-test-');
   const file = path.join(dir, 'chats.json'), calls: Call[] = [], transports: FakeTransport[] = [];

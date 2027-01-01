@@ -199,3 +199,21 @@ body.home-active .chat-import-status { width: calc(100% - 48px); max-width: 760p
 .chat-compare .chat-review-head button:last-child { margin-left: auto; }
 .chat-compare button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
 .chat-compare img { width: 78vw; height: 70vh; object-fit: contain; background: var(--bg); border-radius: var(--r-sm); }
+
+/* Local results and the command guide share a scrollable body. */
+.chat-capabilities[open] { display: flex; flex-direction: column; gap: 16px; width: min(420px, 90vw); max-height: 85vh; box-sizing: border-box; }
+.chat-capabilities h3 { font-size: var(--fs-lg); font-weight: var(--fw-medium); margin: 0; }
+.chat-command-body { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overflow-wrap: anywhere; }
+.chat-command-body p { margin: 0; }
+.chat-command-row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; color: var(--muted); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.chat-command-row strong { text-align: right; }
+.chat-command-body progress { width: 100%; height: 5px; flex: none; appearance: none; }
+.chat-command-body progress::-webkit-progress-bar { background: var(--bg-pressed); border-radius: var(--r-sm); }
+.chat-command-body progress::-webkit-progress-value { background: var(--text); border-radius: var(--r-sm); }
+.chat-capabilities button { padding: 8px 12px; background: var(--btn); color: var(--text); border: 0; border-radius: var(--r-md); font: inherit; cursor: pointer; text-align: left; }
+.chat-capabilities button:hover { background: var(--btn-hover); }
+.chat-capabilities > button { align-self: flex-end; }
+.chat-context-picker .chat-command-name { flex: none; }
+.chat-context-picker .chat-command-detail { color: var(--muted); font-size: var(--fs-sm); }
+.chat-visual button.chat-context-edit { display: block; margin: 0; padding: 0; color: inherit; font: inherit; }
+.chat-command-body textarea { flex: none; resize: vertical; height: min(40vh, 320px); padding: 12px; font: inherit; line-height: 1.5; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-md); }

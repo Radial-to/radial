@@ -1144,7 +1144,7 @@ interface NativeChatHooks {
 }
 interface NativeChatContext { repoDir: string | null | undefined; home: boolean; name: string }
 /** The native chat panel (nativeChat.ts). */
-interface ChatVisualRef { label: string; prompt: string; image?: boolean }
+interface ChatVisualRef { conversation?: true; label: string; prompt: string; image?: boolean }
 interface RadialNativeChatApi {
   quickEdit(id: string, text: string, refs: ChatVisualRef[], submit: boolean): Promise<boolean>;
   configure(hooks: NativeChatHooks): Promise<void>;
@@ -1532,14 +1532,16 @@ interface ChatComposerOptions {
   changed: (error?: string) => void;
   menu: OpenMenuFn;
   icon: IconFn;
-  commands: () => { name: string; icon: string; action: () => unknown }[];
+  commands: () => ChatCommand[];
   previewImage: (item: ChatImagePreview) => void;
 }
+interface ChatCommand { name: string; hidden?: boolean; aliases?: string[]; detail: string; action: () => unknown }
 /** An image the chat shows full size (nativeChat previewImage): its name and a URL to load it from. */
 interface ChatImagePreview { name: string; src: string }
 /** An attachment in the composer: a saved file, or a project file referenced by path. */
 type ChatAttachment = ChatFile | ChatFileMatch;
 interface ChatComposer {
+  runCommand(): boolean;
   files(): ChatAttachment[];
   refresh(): void;
   closePicker(): void;
