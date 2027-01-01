@@ -1619,7 +1619,14 @@ function mountPreview(tab: Tab): void {
   // Following a real link on the canvas navigates the webview directly (not via
   // loadRoute) — keep the host's current route + sidebar highlight in sync.
   wv.addEventListener('did-navigate', (e) => { tab._committedUrl = e.url; commitPreviewRoute(tab, e.url); });
-  wv.addEventListener('did-navigate-in-page', (e) => { if (e.isMainFrame) commitPreviewRoute(tab, e.url); });
+  wv.addEventListener('did-navigate-in-page', (e) => {
+    if (!e.isMainFrame || !commitPreviewRoute(tab, e.url) || quickEdit?.tab !== tab) return;
+    // Section links and history.replaceState can change the query or hash
+    // without replacing the page. Never carry a selection to another route.
+    for (const sel of quickEdit.sels) {
+      if (routeNav.routeFromUrl(sel.url, tab.baseUrl) === tab.currentRoute) sel.url = e.url;
+    }
+  });
 
   // Dev servers (esp. Next.js) often print their URL before they can actually
   // serve the first request — the webview gets ERR_EMPTY_RESPONSE / refused and
@@ -3162,9 +3169,6 @@ function renderDeviceControl(tab: Tab | null = activeTab()): void {
   }
 }
 
-// A breakpoint/width change makes every capture stale (computed values,
-// viewportW, which media rules are active). Re-select the same element after
-// layout settles so the panels keep tracking it at the new width.
 // Step the canvas selection through the page tree in document order — the
 // Layers walk, available from anywhere (header chevrons, list arrows, and
 // bare arrow keys with a selection held).
@@ -3352,14 +3356,18 @@ document.addEventListener('keydown', (e) => {
   if (ae && ae.classList && ae.classList.contains('ly-row')) return; // the list's own arrows run richer logic
   if (tpLayerStep(activeTab(), e.key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
 });
-function reselectForViewport(tab: Tab): void {
-  const held = quickEdit && quickEdit.tab === tab && quickEdit.sels && quickEdit.sels[0];
-  if (!held || !tab.webview) return;
+// Refresh media rules and geometry after layout settles. A new selection
+// would replace the editor and take keyboard focus twice during a resize.
+function refreshSelectionForViewport(tab: Tab): void {
+  const held = quickEdit?.tab === tab ? quickEdit.sels : null;
+  if (!held?.length || !tab.webview) return;
   clearTimeout(tab._reselT); clearTimeout(tab._reselT2);
   const fire = () => {
-    const cur = quickEdit && quickEdit.tab === tab && quickEdit.sels && quickEdit.sels[0];
-    if (!cur || cur.selector !== held.selector) return; // moved on meanwhile
-    try { tab.webview.send('radial:select-node', { selector: cur.selector }); } catch {}
+    if (quickEdit?.sels !== held) return; // dismissed or replaced meanwhile
+    const { url, selector } = quickEdit.pillAnchor;
+    try {
+      tab.webview.send('radial:refresh-selection', { url, selectors: held.map(s => s.selector), anchor: selector });
+    } catch {}
   };
   tab._reselT = setTimeout(fire, 350);
   tab._reselT2 = setTimeout(fire, 1200); // device frames settle slower than the first capture
@@ -3367,7 +3375,7 @@ function reselectForViewport(tab: Tab): void {
 function applyWidth(tab: Tab): void {
   const wv = tab.webview;
   persistThreadPreview(tab);
-  reselectForViewport(tab);
+  refreshSelectionForViewport(tab);
   if (wv) {
     const viewport = getViewport(tab);
     // .device-frame marks an intentional fixed-size frame (tablet/mobile). Only
@@ -6589,7 +6597,12 @@ async function handleWebviewMessage(tab: Tab, e: PreviewIpcMessageEvent): Promis
       selE.typeScale = p2.typeScale || selE.typeScale;
       selE.palette = p2.palette || selE.palette;
       selE.pendingEnrich = false;
-      renderQuickAdjust();
+      if (p2.rect) {
+        selE.rect = p2.rect;
+        if (quickEdit?.pillAnchor === selE && $('qeInput')) positionQuickEdit($('quickEdit'));
+      }
+      // The style panels only show a single selection (tpCurrent).
+      if (quickEdit?.sels.length === 1) renderToolPanelContents({ stylesOnly: true });
     }
   } else if (e.channel === 'radial:select-element') {
     if (tab.id === activeId) {
@@ -6712,19 +6725,30 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
   const box = $('quickEdit');
   const keep = quickEdit && quickEdit.tab === tab && $('qeInput') ? ($('qeInput') as HTMLTextAreaElement).value : '';
   if (quickEdit && quickEdit.tab === tab) {
-    if (sel.additive) {
+    const existing = quickEdit.sels.find(s => s.selector === sel.selector);
+    // Moving the input out of the dock reuses the live anchor. Only a fresh
+    // plain click should collapse a multi-selection to one element.
+    if (existing && (sel === existing || sel.additive || quickEdit.sels.length === 1)) {
+      // Repeat clicks keep pending adjustments. Resize, typing and attachment
+      // redraws must all read the same live rectangle.
+      existing.rect = sel.rect;
+      existing.url = sel.url;
+      quickEdit.pillAnchor = existing;
+    } else if (sel.additive) {
       // ⇧-click: add to the multi-select (kept nudges still apply at submit).
-      if (!quickEdit.sels.some((s) => s.selector === sel.selector)) quickEdit.sels.push(sel);
-    } else if (quickEdit.sels.length !== 1 || quickEdit.sels[0].selector !== sel.selector) {
+      quickEdit.sels.push(sel);
+      quickEdit.pillAnchor = sel;
+    } else {
       // Plain click on something else: this is a NEW selection. Pending nudges
       // on the old one commit (they're already visible on the canvas; ⌘Z undoes).
       commitDetached(quickEdit);
       quickEdit.sels = [sel];
+      quickEdit.pillAnchor = sel;
       quickEdit.adj = null; // re-seeded below from the fresh capture
     }
   } else {
     if (quickEdit) commitDetached(quickEdit); // pill jumped to another project — its pending nudges commit first
-    quickEdit = { tab, sels: [sel] };
+    quickEdit = { tab, sels: [sel], pillAnchor: sel };
   }
   const sels = quickEdit.sels;
   tab._lastSel = sels[0] && sels[0].selector; // swap-back to floating re-anchors here after a deselect
@@ -6808,7 +6832,7 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
     +   `<button id="qeSend" class="qe-send" title="Make the change (⏎)">${icon('IconArrowUp', 13)}</button>`
     + `</div>`;
   renderQuickAdjust();
-  positionQuickEdit(box, sel);
+  positionQuickEdit(box);
   const input = $('qeInput') as HTMLTextAreaElement;
   input.value = keep || _tpAskDraft; // one draft with the Agent input panel
   _tpAskDraft = input.value;
@@ -6818,7 +6842,7 @@ function showQuickEdit(tab: Tab, sel: PreviewSelection, opts?: QuickEditShowOpti
     box.classList.toggle('expanded', !!input.value.trim() || qaPendingCount() > 0 || (quickEdit && quickEdit.images || []).length > 0);
     input.style.height = 'auto';
     input.style.height = input.scrollHeight + 'px';
-    positionQuickEdit(box, sel); // re-clamp: the pill may grow near the preview's bottom edge
+    positionQuickEdit(box); // re-clamp: the pill may grow near the preview's bottom edge
   };
   quickEdit.images = quickEdit.images || [];
   // wireQeAttach also calls this after an awaited image save: by then the pill
@@ -6915,7 +6939,8 @@ async function quickEditToComposer(): Promise<void> {
 
 // Centered under the element (comment-composer coordinate math: artboard
 // offset + rect·scale), clamped to the preview.
-function positionQuickEdit(box: HTMLElement, sel: PreviewSelection): void {
+function positionQuickEdit(box: HTMLElement): void {
+  const sel = quickEdit?.pillAnchor;
   const preview = $('preview');
   const pw = preview.clientWidth, ph = preview.clientHeight, cw = 340;
   let left = (pw - cw) / 2, top = 64;
@@ -12293,7 +12318,7 @@ function buildBranchesBody(): string {
   return h;
 }
 
-function renderToolPanelContents(): void {
+function renderToolPanelContents({ stylesOnly = false } = {}): void {
   const focusTok = tpFocusToken(); // survive the innerHTML rebuild below
   const { adj, sel } = tpCurrent();
   const s = tpState();
@@ -12322,6 +12347,8 @@ function renderToolPanelContents(): void {
   // clear these are rough features we may or may not keep).
   TOOL_PANELS.filter((d) => d.experimental && builders[d.id]).forEach((d) => { const orig = builders[d.id]; builders[d.id] = () => TP_EXP_NOTE + orig(); });
   TOOL_PANELS.forEach((def) => {
+    // Styles never change the ask panel. Keep its live textarea and IME session.
+    if (stylesOnly && def.id === 'ask') return;
     const st = s[def.id];
     const el = $(def.id + 'Panel');
     if (!el) return;
@@ -12390,7 +12417,7 @@ function renderToolPanelContents(): void {
     idText.classList.toggle('none', !sel);
   });
   [...document.querySelectorAll<HTMLElement>('.pd-parent, .pd-nav')].forEach((b) => { b.style.display = sel ? '' : 'none'; });
-  tpRestoreFocus(focusTok);
+  if (!stylesOnly || !focusTok?.ask) tpRestoreFocus(focusTok);
   updateScrollFades();
 }
 
@@ -12430,7 +12457,7 @@ function askBackToFloating(): void {
   tpRemoveFromGroup('ask');
   s.ask.open = false; s.ask.pinned = false;
   tpSave(); renderPanelDock(); renderQuickAdjust();
-  if (quickEdit && quickEdit.sels && quickEdit.sels[0]) { showQuickEdit(quickEdit.tab, quickEdit.sels[0]); return; }
+  if (quickEdit) { showQuickEdit(quickEdit.tab, quickEdit.pillAnchor); return; }
   // Nothing selected right now: re-anchor on the LAST selection so the pill
   // appears immediately instead of waiting for another click.
   const tab = activeTab();

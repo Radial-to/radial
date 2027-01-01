@@ -316,6 +316,45 @@ test('parent selection: walks up the ancestor chain and back down', async (t) =>
     }));
     assert.equal(both.card, true, 'additive keeps the child selected');
     assert.equal(both.s, true);
+
+    // A delayed refresh for the old headline must not take over the keyboard.
+    await page.evaluate(() => window.__handlers['radial:refresh-selection']({}, {
+      url: location.href, selectors: ['h2#h'], anchor: 'h2#h',
+    }));
+    assert.equal(await page.locator('#h.radial-selected').count(), 0);
+    await page.keyboard.press('ArrowDown');
+    assert.equal((await lastSel()).tagName, 'div');
+
+    // After a reload, restore only on the originating page. The navigation
+    // target can be the first member, regardless of the order of the outlines.
+    await page.evaluate(() => {
+      window.__handlers['radial:clear-selected']({});
+      window.__handlers['radial:refresh-selection']({}, {
+        url: 'https://other.invalid/', selectors: ['h2#h'], anchor: 'h2#h',
+      });
+    });
+    assert.equal(await page.locator('.radial-selected').count(), 0);
+    await page.evaluate(() => window.__handlers['radial:refresh-selection']({}, {
+      url: location.href, selectors: ['h2#h', 'div#card'], anchor: 'h2#h',
+    }));
+    assert.equal(await page.locator('.radial-selected').count(), 2);
+    await page.evaluate(() => window.__handlers['radial:select-parent']({}, {}));
+    assert.equal((await lastSel()).tagName, 'div');
+    assert.equal(await page.locator('.radial-selected').count(), 1);
+
+    // A reveal animation adds a class after selection. The original selector
+    // still targets the same paragraph, even though a new CSS path would differ.
+    await page.evaluate(() => window.__handlers['radial:select-node']({}, { selector: '#card p' }));
+    const paragraph = (await lastSel()).selector;
+    await page.evaluate(anchor => {
+      document.querySelector(anchor)!.classList.add('in-view');
+      window.__handlers['radial:refresh-selection']({}, { url: location.href, selectors: [anchor], anchor });
+    }, paragraph);
+    await page.waitForFunction(anchor => window.__sent.some(m => {
+      if (m.ch !== 'radial:select-enrich') return false;
+      const payload = m.payload as SelectEnrichPayload;
+      return payload.selector === anchor && !!payload.rect;
+    }), paragraph, { timeout: 3000 });
   } finally {
     await browser.close();
   }
