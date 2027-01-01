@@ -163,5 +163,9 @@ test('quick edits queue with their own page context while a chat waits for appro
     assert.match(next.text, /#hero/);
     assert.equal(next.visuals?.[0].label, 'Marketing site');
     assert.deepEqual(errors, []);
-  } finally { await app.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    await app.close();
+    // A final profile write on macOS can race removal of the temporary directory.
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
 });

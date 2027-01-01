@@ -6470,7 +6470,9 @@ async function handleWebviewMessage(tab: Tab, e: PreviewIpcMessageEvent): Promis
     // The overlay sends the element's DOM path in context; add the page file so the
     // engine pins the clicked element (never a twin on another page) before falling
     // back to text search.
-    const edit = { ...e.args[0], context: { ...(((e.args[0] || {}) as OverlayToHostPayloads['radial:edit']).context || {}), preferFile: currentSourceFile(tab) } };
+    const route = tab.currentRoute;
+    const { originalText, newText, runs, context } = e.args[0];
+    const edit = { originalText, newText, runs, context: { ...context, preferFile: currentSourceFile(tab) } };
     const res = await window.radial.applyTextEdit(tab.repoDir, edit);
     if (res.ok) toast(`Saved → ${res.relFile}:${res.line}`, 'ok');
     else if (res.reason === 'already-applied') {
@@ -6480,11 +6482,7 @@ async function handleWebviewMessage(tab: Tab, e: PreviewIpcMessageEvent): Promis
       softReloadPreview(tab);
     }
     else if (res.reason === 'ambiguous' || res.reason === 'interpolated-text' || res.reason === 'needs-agent' || res.reason === 'not-found') {
-      // The direct engine couldn't safely place the edit (dynamic text, split
-      // nodes, N identical strings, text that sits in code). Don't dead-end the
-      // user — hand the exact change to the agent, which can read the source
-      // and disambiguate.
-      handTextEditToAgent(tab, edit, res);
+      reviewTextEdit(tab, edit, res, route);
     }
     else { toast(`Edit failed: ${res.reason}`, 'err'); tab.webview.reload(); }
   } else if (e.channel === 'radial:meta') {
@@ -14382,6 +14380,89 @@ function reloadPreview(tab: Tab | null | undefined): void {
 // authoritatively whether a turn is still running (it returns steered:false if
 // the turn just ended), so a lost race falls back to a normal queued turn.
 
+
+// A failed source match should never spend a provider turn on its own.
+function reviewTextEdit(tab: Tab, edit: import('../shared/radialApi').TextEdit, failure: RadialTextEditHandoff, route: string | undefined): void {
+  const choices = (failure.candidates || []).filter(c => c.matchId);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal-card confirm-card text-edit-review';
+  dialog.innerHTML = `<h2></h2><p class="muted"></p><div class="edit-copy"></div>
+    <div class="edit-locations"></div>
+    <div class="modal-actions">
+      <button class="btn" data-action="copy">Copy text</button>
+      <button class="btn" data-action="cancel" autofocus>Cancel</button>
+      <button class="btn" data-action="ask">Ask agent</button>
+      <button class="btn btn-primary" data-action="save" disabled>Save</button>
+    </div>`;
+  const title = choices.length ? 'Where should this text change?' : 'Text not saved';
+  dialog.setAttribute('aria-label', title);
+  dialog.querySelector('h2')!.textContent = title;
+  const message = dialog.querySelector('p')!;
+  message.textContent = choices.length ? 'Choose the source of this text to save it directly.' :
+    failure.reason === 'ambiguous' ? 'This text appears in several places. Radial couldn’t tell which one you edited.' :
+    failure.reason === 'not-found' ? 'Radial couldn’t find the original text in your project.' :
+    'Radial couldn’t safely change this text without editing the surrounding code.';
+  dialog.querySelector('.edit-copy')!.textContent = edit.newText;
+  const button = (key: string) => dialog.querySelector<HTMLButtonElement>(`[data-action="${key}"]`)!;
+  const save = button('save');
+  save.hidden = !choices.length;
+  let selectedMatch: string | undefined;
+  for (const choice of choices) {
+    const row = document.createElement('label');
+    const radio = document.createElement('input');
+    radio.type = 'radio'; radio.name = 'location';
+    radio.onchange = () => { selectedMatch = choice.matchId; save.disabled = false; };
+    const detail = document.createElement('span');
+    const file = document.createElement('strong');
+    file.textContent = choice.relFile + ':' + choice.line;
+    detail.append(file);
+    if (choice.highlight) {
+      const [start,end] = choice.highlight;
+      const mark = document.createElement('mark');
+      mark.textContent = choice.context.slice(start,end);
+      detail.append(choice.context.slice(0,start), mark, choice.context.slice(end));
+    } else detail.append(choice.context);
+    row.append(radio,detail);
+    dialog.querySelector('.edit-locations')!.append(row);
+  }
+  const current = () => tabs.includes(tab) && tab.currentRoute === route;
+  function changed() {
+    message.textContent = 'The page or source changed. Copy your text and try the edit again.';
+    button('ask').disabled = save.disabled = true;
+    dialog.querySelector('.edit-locations')!.replaceChildren();
+  }
+  button('copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(edit.newText); button('copy').textContent = 'Copied'; }
+    catch { message.textContent = 'Select the text below to copy it.'; }
+  };
+  button('cancel').onclick = () => dialog.close();
+  button('ask').onclick = () => {
+    if (!current()) return changed();
+    dialog.close('agent');
+    handTextEditToAgent(tab,edit,failure);
+  };
+  save.onclick = async () => {
+    if (!current() || !selectedMatch) return changed();
+    const target = selectedMatch;
+    dialog.querySelectorAll('button,input').forEach(el => el.setAttribute('disabled',''));
+    try {
+      const result = await window.radial.applyTextEdit(tab.repoDir,{ ...edit, selectedMatch: target });
+      if (!result.ok) return changed();
+      dialog.close('saved');
+      toast(`Saved → ${result.relFile}:${result.line}`, 'ok');
+      if (current()) softReloadPreview(tab);
+    } catch { changed(); }
+    finally { button('cancel').disabled = button('copy').disabled = false; }
+  };
+  dialog.onkeydown = e => e.stopPropagation();
+  dialog.oncancel = e => { if (button('cancel').disabled) e.preventDefault(); };
+  dialog.onclose = () => {
+    dialog.remove();
+    if (!dialog.returnValue && current()) tab.webview.reload();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+}
 
 // Inline text edit the engine couldn't place → the agent finishes it. The
 // prompt carries everything the engine knew (element context, near matches),
