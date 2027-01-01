@@ -16995,6 +16995,16 @@ window.radial.onTogglePageSettings(() => { if (activeTab()) togglePageSettings()
 
 // Native menu commands.
 window.radial.onMenuCommand(({ command, arg }) => {
+  // A modal design owns its own undo history. Never route a menu shortcut
+  // through it to the project, another tab, or the file-level history.
+  const design = document.querySelector<HTMLDialogElement>('#designMode[open]');
+  if (design) {
+    if (command === 'undo' || command === 'redo') {
+      if (document.activeElement?.matches('textarea, input:not([type=range])')) document.execCommand(command);
+      else design.querySelector<HTMLButtonElement>('[data-action="'+command+'"]')?.click();
+    }
+    return;
+  }
   switch (command) {
     case 'new-project': openNewProjectModal(); break;
     case 'open-local': openProject(); break;
@@ -17982,6 +17992,12 @@ $('tsShot').innerHTML = SHOT_SVG;
 $('tsShot').onclick = () => saveFullPageShot();
 $('composerShot').title = 'Screenshot to agent (⇧ for terminal)';
 document.querySelectorAll<HTMLElement>('.bn-tool[data-mode]').forEach(b => {
+  if (b.dataset.mode === 'design') {
+    b.setAttribute('aria-label', 'Design mode');
+    b.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M11 10v11"/></svg>';
+    b.onclick = () => { void openDesignMode(); };
+    return;
+  }
   const mode = b.dataset.mode as CanvasToolMode;
   b.setAttribute('aria-label', b.dataset.tip?.split(' (')[0] || mode);
   b.onclick = () => setCanvasMode(mode);

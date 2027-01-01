@@ -1,0 +1,95 @@
+/* Design mode is a host-side workspace. Page styles never enter this dialog. */
+#designMode {
+  width: min(1440px,96vw); height: 92vh; max-width: none; max-height: none;
+  margin: auto; padding: 0; background: var(--bg-2); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow-dialog);
+  -webkit-app-region: no-drag; font-size: 13px;
+}
+#designMode[open] { display: flex; flex-direction: column; }
+#designMode::backdrop { background: rgb(0 0 0 / .53); }
+#designMode [hidden] { display: none !important; }
+#designMode :is(header,footer,.dm-row) { display: flex; gap: 6px; align-items: center; }
+#designMode :is(header,footer) { padding: 10px 14px; flex: none; }
+#designMode header { border-bottom: 1px solid var(--border); }
+#designMode footer { border-top: 1px solid var(--border); }
+#designMode :is(header,footer) span { flex: 1; padding-inline: 6px; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
+#designMode strong { font-weight: 550; overflow-wrap: anywhere; }
+#designMode button {
+  display: inline-flex; align-items: center; justify-content: center; font: inherit;
+  background: var(--bg-3); color: var(--text); border: 0; border-radius: 7px; cursor: pointer;
+  min-height: 31px; padding: 5px 10px; white-space: nowrap;
+}
+#designMode button:enabled:hover { background: var(--btn-hover); }
+#designMode button[aria-pressed=true] { background: var(--bg-pressed); }
+#designMode button:disabled { opacity: .45; cursor: default; }
+#designMode button.btn-primary { background: var(--btn-primary); color: var(--on-btn-primary); }
+#designMode button.btn-primary:enabled:hover { background: var(--btn-primary-hover); }
+#designMode :focus-visible { outline: 2px solid var(--canvas-selection); outline-offset: 1px; }
+#designMode .dm-body { flex: 1; min-height: 0; display: flex; }
+#designMode aside { width: clamp(170px,18%,245px); display: flex; flex-direction: column; padding: 16px 12px; gap: 12px; overflow: auto; }
+#designMode aside:first-child { border-right: 1px solid var(--border); }
+#designMode aside.dm-properties { width: clamp(220px,21%,270px); border-left: 1px solid var(--border); }
+#designMode .dm-row button { flex: 1; min-width: 0; }
+#designMode .dm-row [data-action=duplicate] { flex: 3; }
+#designMode .dm-list { display: grid; gap: 3px; }
+#designMode .dm-list button { gap: 8px; min-width: 0; text-align: left; justify-content: start; cursor: grab; background: transparent; }
+#designMode .dm-list button[aria-pressed=true] { background: var(--bg-pressed); }
+#designMode .dm-list span:first-child { color: var(--muted); }
+#designMode .dm-list span:last-child { overflow: hidden; text-overflow: ellipsis; }
+#designMode .dm-scroll { flex: 1; min-width: 0; overflow: auto; padding: 10px 24px; background: var(--bg); }
+#designMode .dm-page { max-width: 1000px; margin-inline: auto; }
+#designMode .dm-crop { position: relative; overflow: hidden; width: 100%; }
+#designMode .dm-crop img { position: absolute; display: block; width: 100%; left: 0; pointer-events: none; max-height: none; }
+#designMode .dm-section { position: relative; cursor: grab; scroll-margin: 32px; }
+#designMode .dm-section:hover { outline: 1px solid var(--canvas-selection); }
+#designMode .dm-selected { outline: 2px solid var(--canvas-selection); }
+#designMode .dm-frame { overflow: hidden; }
+#designMode .dm-sized { height: auto; min-height: 0; }
+#designMode .dm-frame.dm-sized { background: repeating-linear-gradient(135deg, var(--bg-2) 0 6px, var(--bg-3) 6px 7px); }
+#designMode .dm-resize {
+  position: absolute; left: 50%; transform: translate(-50%, -50%); z-index: 1;
+  width: 72px; height: 20px; display: grid; place-items: center; touch-action: none; cursor: ns-resize;
+}
+#designMode .dm-resize::before {
+  content: ''; width: 40px; height: 6px; border-radius: 6px;
+  background: var(--canvas-selection); box-shadow: 0 0 0 2px var(--bg-2);
+}
+#designMode .dm-resize:is(:hover,:active)::before { height: 9px; }
+#designMode .dm-resize[data-size]::after {
+  content: attr(data-size); position: absolute; bottom: 100%; padding: 4px 8px;
+  background: var(--btn-primary); color: var(--on-btn-primary); border-radius: 6px;
+  white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+#designMode .dm-height { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: 6px; color: var(--muted); }
+#designMode .dm-height input { min-width: 0; padding: 6px; font-variant-numeric: tabular-nums; }
+#designMode .dm-before { box-shadow: 0 -4px var(--canvas-selection); }
+#designMode .dm-after { box-shadow: 0 4px var(--canvas-selection); }
+#designMode button.dm-gap { display: flex; height: 26px; min-height: 26px; color: var(--muted); width: 100%; background: transparent; gap: 8px; }
+#designMode .dm-gap::before, #designMode .dm-gap::after { content: ''; height: 1px; flex: 1; background: var(--border); }
+#designMode button.dm-gap:hover { color: var(--text); background: var(--bg-hover); }
+#designMode .dm-new { display: grid; gap: 9px; }
+#designMode aside p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+#designMode label { display: grid; gap: 6px; color: var(--muted); }
+#designMode :is(input,textarea) { width: 100%; font: inherit; background: var(--bg-3); border: 1px solid var(--border-strong); color: var(--text); border-radius: 7px; padding: 8px; resize: vertical; }
+#designMode .dm-handle { justify-content: start; width: 100%; cursor: grab; border-radius: 0; }
+#designMode .dm-board { position: relative; height: clamp(240px,36vh,420px); touch-action: none; background: radial-gradient(var(--border-strong) 1px,transparent 1px) center/14px 14px var(--bg-2); cursor: crosshair; }
+#designMode .dm-board.dm-sized { height: auto; }
+#designMode .dm-board[inert] { pointer-events: none; }
+#designMode button.dm-box {
+  position: absolute; min-height: 0; padding: 3px; overflow: hidden; white-space: normal; overflow-wrap: anywhere;
+  cursor: grab; border: 1px dashed var(--canvas-selection); background: var(--selection-tint); border-radius: 4px;
+}
+#designMode .dm-board .dm-box[aria-pressed=true] { border-style: solid; background: color-mix(in srgb,var(--canvas-selection) 22%,transparent); }
+#designMode .dm-board:not(.dm-columns) .dm-box[aria-pressed=true]::after {
+  content: ''; position: absolute; width: 12px; height: 12px; bottom: 0; right: 0;
+  background: linear-gradient(135deg,transparent 50%,var(--canvas-selection) 51%); cursor: nwse-resize;
+}
+#designMode .dm-stack { display: flex; flex-direction: column; gap: 10px; padding: 16px; align-items: center; height: auto; cursor: auto; }
+#designMode .dm-stack .dm-box { position: static; width: min(100%,320px); min-height: 50px; cursor: default; }
+#designMode .dm-columns .dm-box { cursor: text; }
+#designMode input.dm-divider { appearance: none; position: absolute; transform: translateX(-50%); width: 24px; height: 90%; top: 5%; margin: 0; padding: 0; cursor: ew-resize; border: none; background: linear-gradient(to right,transparent 47%,var(--canvas-selection) 47% 53%, transparent 53%); }
+#designMode .dm-divider::-webkit-slider-thumb { appearance: none; background: var(--canvas-selection); width: 24px; height: 32px; border-radius: 9px; }
+@media (max-width: 850px) {
+  #designMode .dm-scroll { padding-inline: 12px; }
+  #designMode aside:first-child { width: 140px; padding-inline: 6px; }
+}
