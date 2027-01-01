@@ -1232,10 +1232,10 @@ export interface ChatResponse {
   /** Per question id: the chosen option label(s) or typed answer. */
   answers?: Record<string, string | string[]>;
 }
-/** Each Quick Edit reference occupies a consecutive prefix of the source prompt.
+/** Each conversation or Quick Edit reference occupies a consecutive prefix of the source prompt.
  * Keep the label and its length so an edit can restore the original capture
  * without parsing user text or storing the page HTML twice. */
-export interface ChatVisualMark { label: string; length: number; image?: boolean }
+export interface ChatVisualMark { conversation?: true; label: string; length: number; image?: boolean }
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool';
@@ -1255,6 +1255,18 @@ export interface ChatMessage {
 }
 export interface ChatQueuedMessage { id: string; text: string; displayText: string; attachments: ChatFile[]; visuals?: ChatVisualMark[] }
 export interface ChatSettings { model?: string; modelName?: string | null; effort?: string | null; permissionMode?: PermissionMode }
+export interface ChatLimit { percent: number; minutes?: number; resetsAt?: number }
+export interface ChatUsage {
+  limits: ChatLimit[];
+  asOf?: number;
+  context?: number;
+  capacity?: number;
+  input?: number;
+  output?: number;
+  cached?: number;
+  total?: number;
+  cost?: number;
+}
 /** A chat without its messages (nativeChat.list). */
 export interface ChatSummary {
   id: string;
@@ -1303,6 +1315,8 @@ export interface ChatSummary {
   pendingSettings?: ChatSettings | null;
   /** The CLI's own token report (Codex). */
   tokenUsage?: unknown;
+  /** Latest main-thread input from Claude Code, including cache reads and writes. */
+  claudeInputTokens?: number;
   keepAwake?: boolean;
   recentPinnedAt?: number;
   preview?: PreviewView | null;
@@ -1609,6 +1623,7 @@ export interface RadialApi {
   nativeChatList(dir?: string | null, includeClosed?: boolean): Promise<ChatSummary[]>;
   nativeChatModels(dir: string, engine?: ChatEngine): Promise<ChatModel[]>;
   nativeChatConfigure(id: string, model: string, effort?: string | null): Promise<ChatSession>;
+  nativeChatUsage(dir: string, engine: ChatEngine, id?: string, limits?: boolean): Promise<ChatUsage>;
   nativeChatUndoEdit(id: string, toolId: string, file: string): Promise<{ ok: true }>;
   nativeChatGet(id: string): Promise<ChatSession>;
   nativeChatCreate(dir: string, home?: boolean, engine?: ChatEngine, settingsFrom?: string): Promise<ChatSession>;

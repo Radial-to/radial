@@ -38,6 +38,10 @@ if (args.includes('--remote')) {
     if (process.env.RADIAL_CHAT_TEST_RESUME_LOG) fs.appendFileSync(process.env.RADIAL_CHAT_TEST_RESUME_LOG, JSON.stringify({ method: m.method, threadId: m.params?.threadId, pid: process.pid, cwd: process.cwd() }) + '\n');
     if (m.method === 'thread/resume' && m.params?.threadId) thread = m.params.threadId;
     if (m.method === 'initialize') { clients.add(send); send({id:m.id,result:{userAgent:'fixture'}}); }
+    if (m.method === 'account/rateLimits/read') send({id:m.id,result:{rateLimits:{
+      primary:{usedPercent:25,windowDurationMins:300,resetsAt:Math.floor(Date.now()/1000)+3600},
+      secondary:{usedPercent:10,windowDurationMins:10080}
+    }}});
     if (m.method === 'model/list') send({id:m.id,result:{data:models,nextCursor:null}});
     if (m.method === 'config/read') send({id:m.id,result:{config:process.env.RADIAL_CHAT_TEST_CODEX_CONFIG ? JSON.parse(process.env.RADIAL_CHAT_TEST_CODEX_CONFIG) : {},origins:{}}});
     if (m.method === 'thread/start' && process.env.RADIAL_CHAT_TEST_HOLD_START && !fs.existsSync(process.env.RADIAL_CHAT_TEST_HOLD_START)) {
@@ -68,6 +72,9 @@ if (args.includes('--remote')) {
       broadcast({method:'item/completed',params:{threadId:thread,item:tool}});
       if (holdAfterTool) return;
       if (m.params.input.some(item => item.text?.endsWith('Shorten the headline and tighten the spacing'))) {
+        broadcast({method:'thread/tokenUsage/updated',params:{threadId:thread,tokenUsage:{
+          total:{inputTokens:600,outputTokens:200,cachedInputTokens:400,totalTokens:800},last:{totalTokens:450},modelContextWindow:900
+        }}});
         const edit = {id:'edit-'+turn, type:'fileChange', status:'completed', changes:[
           {path:'index.html',diff:'@@ -1 +1 @@\n-<h1>Our design studio</h1>\n+<h1>Our studio</h1>\n'},
           {path:'styles.css',diff:'@@ -1 +1 @@\n-h1 { margin: 40px; }\n+h1 { margin: 24px; }\n'},

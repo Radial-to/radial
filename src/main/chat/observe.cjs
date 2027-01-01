@@ -14,6 +14,25 @@ let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', data => { input += data; if (input.length > 8 * 1024 * 1024) process.exit(0); });
 process.stdin.on('end', () => {
+  if (journal === '--usage') {
+    // Status-line input also includes workspace and account metadata. Only
+    // keep numeric counters and the session ID, never the raw status payload.
+    try {
+      const data = JSON.parse(input);
+      if (typeof data.session_id !== 'string' || !/^[a-f0-9-]{36}$/i.test(data.session_id)) return;
+      const number = value => Number.isFinite(value) && value >= 0 ? value : undefined;
+      const window = row => row && { used: number(row.used_percentage), reset: number(row.resets_at) };
+      const context = number(data.context_window?.total_input_tokens);
+      const capacity = number(data.context_window?.context_window_size);
+      const snapshot = { session: data.session_id, at: Date.now(), context, capacity, cost: number(data.cost?.total_cost_usd),
+        five_hour: window(data.rate_limits?.five_hour), seven_day: window(data.rate_limits?.seven_day) };
+      const file = path.join(__dirname, 'usage.json'), temp = file + '.' + process.pid;
+      fs.writeFileSync(temp, JSON.stringify(snapshot), { mode: 0o600, flag: 'wx' });
+      fs.renameSync(temp, file);
+      if (capacity && context !== undefined) process.stdout.write('Context ' + Math.round(100 * context / capacity) + '%');
+    } catch {}
+    return;
+  }
   let event = null;
   try { event = JSON.parse(input); delete event.user_email; fs.appendFileSync(journal, JSON.stringify(event) + '\n', { mode: 0o600 }); } catch {}
   process.stdout.write(JSON.stringify(refusal(event) || {}));

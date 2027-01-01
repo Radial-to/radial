@@ -116,9 +116,9 @@ test('chat composer supports attachments, file context, queueing and choices out
     await input.fill('/');
     await input.press('ArrowDown');
     assert.ok(await input.evaluate(el => el === document.activeElement));
-    assert.equal(await picker.locator('[aria-selected=true]').textContent(), 'Permissions');
+    assert.equal(await picker.locator('[aria-selected=true] .chat-command-name').textContent(), '/permissions');
     await page.keyboard.insertText('mod');
-    assert.equal(await picker.locator('[aria-selected=true]').textContent(), 'Model');
+    assert.equal(await picker.locator('[aria-selected=true] .chat-command-name').textContent(), '/model');
     await input.press('Escape');
     assert.equal(await input.inputValue(), '/mod');
     await input.fill('/unmatched');
@@ -206,7 +206,7 @@ test('chat composer supports attachments, file context, queueing and choices out
     await page.getByRole('checkbox', { name: /Green/ }).check(); await page.getByRole('checkbox', { name: /Blue/ }).check();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('#nativeChatStop')!.hidden);
-    await page.locator('#nativeChatInput').fill('/Perm'); await page.getByRole('option', { name: 'Permissions', exact: true }).click();
+    await page.locator('#nativeChatInput').fill('/Perm'); await page.getByRole('option', { name: /^\/permissions/ }).click();
     await page.getByRole('menuitemradio', { name: 'Read only', exact: true }).click();
     assert.equal(await page.locator('#nativeChatPermissions').textContent(), 'Read only');
     await page.locator('#nativeChatInput').fill('Keep this unsent draft');
@@ -272,7 +272,7 @@ test('editor slash commands stay local and /clear leaves the old conversation in
     await input.fill('@index');
     await page.getByRole('option', {name:'index.html'}).click();
     await input.fill('/clear');
-    await page.locator('#nativeChatContextPicker').getByRole('option', {name:'Clear'}).waitFor();
+    await page.locator('#nativeChatContextPicker').getByRole('option', {name:/^\/clear/}).waitFor();
     await input.press('Enter');
     await page.waitForFunction(id => window.RadialNativeChat!.visibleId() !== id, original);
     const fresh = (await visibleId())!;
@@ -301,6 +301,111 @@ test('editor slash commands stay local and /clear leaves the old conversation in
     await page.waitForFunction(id => window.RadialNativeChat!.visibleId() !== id, original);
     assert.equal((await chats()).length, 3);
     assert.equal((await get(original)).queue?.length, 1);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); fs.rmSync(scratch, {recursive:true,force:true}); }
+});
+
+test('usage, project actions and editable branches stay in the chat editor', { timeout: 90000 }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'radial-chat-commands-'));
+  const repo = path.join(scratch, 'site');
+  fs.mkdirSync(repo);
+  const file = path.join(repo, 'index.html');
+  fs.writeFileSync(file, '<h1>Our studio</h1>\n');
+  fs.writeFileSync(path.join(repo, 'styles.css'), 'h1 { margin: 24px; }\n');
+  const app = await launchApp({
+    executablePath: process.env.RADIAL_APP_PATH || path.resolve('node_modules/.bin/electron'),
+    args: process.env.RADIAL_APP_PATH ? [] : ['.'],
+    env: { ...process.env, RADIAL_USERDATA: scratch, RADIAL_CHAT_EXPERIMENT: '1', RADIAL_CHAT_TEST_CLI: path.resolve('test/fixtures/codex-shared.cjs'), RADIAL_OPEN: ' ', RADIAL_AUTO_RELOAD: '0', RADIAL_DAEMON_EPHEMERAL: '1' },
+  });
+  try {
+    const page = await app.firstWindow(), errors: string[] = [];
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.waitForFunction(() => window.RadialNativeChat?.enabled() && typeof openProjectPath === 'function');
+    await page.evaluate(dir => openProjectPath(dir), repo);
+    const input = page.locator('#nativeChatInput');
+    const command = async (text: string) => { await input.fill(text); await input.press('Enter'); };
+    const dialog = page.locator('dialog.chat-capabilities[open]');
+    const done = async () => { await dialog.getByRole('button', { name: 'Done' }).click(); };
+    const visibleId = () => page.evaluate(() => window.RadialNativeChat!.visibleId());
+    await command('/model');
+    await page.getByRole('menuitemradio', {name:'Codex',exact:true}).click();
+    await page.getByRole('menuitemradio', {name:'Test Codex',exact:true}).click();
+    await command('/usage');
+    await dialog.getByText('75% left').waitFor();
+    await dialog.getByText(/Resets /).waitFor();
+    await dialog.getByText('No messages yet.').waitFor();
+    await done();
+    assert.equal(await visibleId(), null);
+    await command('/plan');
+    await page.locator('#nativeChatPermissions[data-mode=read-only]').waitFor();
+    await command('Shorten the headline and tighten the spacing');
+    await page.locator('.chat-turn-review').waitFor();
+    const original = (await visibleId())!;
+    await input.fill('/status');
+    await input.press('Escape');
+    await page.locator('#nativeChatSend').click();
+    await dialog.getByText('90% left').waitFor();
+    await dialog.getByText('Read only').waitFor();
+    await dialog.getByText('800', { exact: true }).waitFor();
+    await dialog.getByText('450 of 900 tokens').waitFor();
+    await done();
+    await command('/retry');
+    await page.locator('#confirmCancel').click();
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text: string) => { document.body.dataset.copied = text; },
+    } }));
+    await command('/copy');
+    assert.match(await page.evaluate(() => document.body.dataset.copied || ''), /I shortened the headline/);
+    await command('/rename');
+    const name = page.getByRole('textbox', {name:'Rename chat', exact:true});
+    await name.fill('Header review'); await name.press('Enter');
+    await page.locator('#confirmModal').waitFor({state:'hidden'});
+    await command('/undo');
+    await dialog.getByRole('button', {name:'index.html'}).click();
+    await page.locator('#confirmOk').click();
+    await until('the selected edit undone', 5000, async () => fs.readFileSync(file, 'utf8') === '<h1>Our design studio</h1>\n');
+    assert.equal(fs.readFileSync(path.join(repo, 'styles.css'), 'utf8'), 'h1 { margin: 24px; }\n');
+    await input.fill('@index');
+    await page.getByRole('option', {name:'index.html'}).click();
+    await command('/context');
+    await dialog.getByText('index.html').waitFor();
+    await dialog.getByText('450 of 900 tokens').waitFor();
+    await done();
+    await command('/fork');
+    await page.waitForFunction(id => window.RadialNativeChat!.visibleId() !== id, original);
+    assert.equal(await input.inputValue(), '');
+    await page.getByRole('button', {name:'Edit Conversation copy'}).click();
+    const context = dialog.getByLabel('Conversation context');
+    assert.match(await context.inputValue(), /Previous conversation.*Shorten the headline.*I shortened/s);
+    assert.doesNotMatch(await context.inputValue(), /cat index|index.html/);
+    await context.fill('Keep the shorter headline.');
+    await dialog.getByRole('button', {name:'Save'}).click();
+    assert.equal(await page.locator('.chat-context-chip').count(), 0);
+    await page.getByRole('button', {name:'Remove Conversation copy'}).click();
+    assert.equal(await input.inputValue(), '');
+    await command('/resume');
+    await dialog.getByRole('button', {name:/Header review/}).click();
+    await page.locator('.chat-context-chip').waitFor();
+    assert.equal(await visibleId(), original);
+    await command('/compact');
+    await page.waitForFunction(id => window.RadialNativeChat!.visibleId() !== id, original);
+    await page.getByRole('button', {name:'Edit Conversation recap'}).click();
+    assert.match(await context.inputValue(), /Conversation recap.*Original request.*I shortened/s);
+    await dialog.getByRole('button', {name:'Save'}).click();
+    const sessions = await page.evaluate(dir => window.radial.nativeChatList(dir), repo);
+    assert.equal(sessions.length, 3);
+    assert.ok(sessions.filter(c => c.id !== original).every(c => !c.threadId && !c.messageCount && c.permissionMode === 'read-only'));
+    const prior = await page.evaluate(id => window.radial.nativeChatGet(id), original);
+    assert.equal(prior.messages.filter(m => m.role === 'user').length, 1);
+    await command('Try a different headline');
+    await page.locator('.native-chat-message.user').waitFor();
+    const branch = await page.evaluate(id => window.radial.nativeChatGet(id), (await visibleId())!);
+    assert.equal(branch.messages[0].text, 'Try a different headline');
+    assert.match(branch.messages[0].sourceText!, /Conversation recap.*New request:\nTry a different headline/s);
+    assert.equal(branch.messages[0].visuals?.[0].conversation, true);
+    await command('/diff');
+    await page.locator('#publishMenu').waitFor();
     assert.deepEqual(errors, []);
   } finally { await app.close(); fs.rmSync(scratch, {recursive:true,force:true}); }
 });

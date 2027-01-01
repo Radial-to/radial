@@ -53,6 +53,11 @@ function submit() {
   if (engine === 'claude') {
     record({ type: 'user', sessionId, uuid: id, message: { content: text } });
     hook('UserPromptSubmit', { prompt_id: id, prompt: text });
+    if (process.env.RADIAL_NATIVE_FIXTURE_USAGE === '1') {
+      const line = JSON.parse(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8')).statusLine;
+      execSync(line.command, { input: JSON.stringify({ session_id: sessionId, context_window: { total_input_tokens: 200, context_window_size: 800 },
+        cost: { total_cost_usd: 0.08 }, rate_limits: { five_hour: { used_percentage: 20 } } }) });
+    }
   } else {
     // Cursor replaces its final marker in place when the next turn starts.
     if (fs.existsSync(transcript)) {

@@ -121,7 +121,7 @@ export interface ClaudeRecord {
   requestId?: string;
   parent_tool_use_id?: string | null;
   isSidechain?: boolean;
-  message?: { id?: string; content?: string | ClaudeContentBlock[] };
+  message?: { id?: string; content?: string | ClaudeContentBlock[]; usage?: unknown };
 }
 /** One of AskUserQuestion's questions. */
 interface ClaudeQuestion { question: string; header?: string; options?: { label: string; description?: string }[]; multiSelect?: boolean }
