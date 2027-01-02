@@ -805,7 +805,7 @@ export type HeadTagResult =
   | { ok: false; reason: 'read-failed' | 'write-failed'; message: string }
   | { ok: false; reason: 'ambiguous'; candidates: { relFile: string; line: number }[] };
 /** A head tag rewritten by locator (the SEO panel's fallback when the value isn't in source). */
-export interface HeadTagValue { preferFile?: string | null; locator: string; attr?: string | null; value: string }
+export interface HeadTagValue { previous?: string; preferFile?: string | null; locator: string; attr?: string | null; value: string }
 export interface StyleRef { relFile: string; selectorText: string; line: number; startLine: number; snippet: string[] }
 export type SourceLocation =
   | { ok: true; relFile: string; line: number; col: number; snippet: string[]; startLine: number; strategy: MatchStrategy | 'first' | 'style-only'; styleRefs: StyleRef[] }

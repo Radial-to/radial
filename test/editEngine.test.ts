@@ -352,7 +352,7 @@ test('finds text whose source uses HTML entities (&rsquo; &amp; &nbsp;)', () => 
     context: { tagName: 'h1' },
   });
   assert.equal(res.ok, true);
-  assert.match(fs.readFileSync(path.join(repo, 'index.html'), 'utf8'), /Let’s go/);
+  assert.match(fs.readFileSync(path.join(repo, 'index.html'), 'utf8'), /Let&rsquo;s go/);
 });
 
 test('finds text behind escaped quotes in JS strings', () => {

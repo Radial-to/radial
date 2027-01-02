@@ -102,6 +102,11 @@ function pathOf(sel: ElementContext): PathLevel[] {
 // Each file is read AND parsed once; a rapid burst re-reads only the file it
 // just wrote (our own writes bump mtime, dropping the stale entry).
 const _cache = new Map<string, SourceEntry>(); // absPath -> { mtimeMs, size, relFile, src, tree }
+// A file watcher can replace a file without changing its size or timestamp.
+export function invalidateSource(file: string): void {
+  _cache.delete(file);
+}
+
 function snapshot(repoDir: string): SourceEntry[] {
   const snap: SourceEntry[] = [];
   for (const file of editEngine.listSourceFiles(repoDir)) {
