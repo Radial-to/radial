@@ -63,11 +63,11 @@ test('npm pack: a radial-cli tarball under budget, its own package.json, node-pt
   assert.match(path.basename(tarball), /^radial-cli-\d+\.\d+\.\d+\.tgz$/);
   const list = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' }).trim().split('\n').map((p) => p.replace(/^package\//, ''));
   for (const f of ['bin/radial', 'package.json', 'README.md', 'LICENSE', 'NOTICE', 'out/main/cli.js', 'out/headless/serve.js', 'out/overlay/overlay.js', 'out/main/templates/plain-html/index.html', 'out/main/migrate/playbook/SKILL.md', 'node_modules/node-pty/prebuilds/darwin-arm64/pty.node', 'node_modules/node-pty/binding.gyp', 'node_modules/node-pty/src/unix/pty.cc', 'node_modules/node-addon-api/napi.h']) assert.ok(list.includes(f), `${f} is packed`);
-  for (const f of list) assert.ok(!/node_modules\/(electron|@xterm\/headless|posthog-node|playwright-core)\//.test(f), `${f}: only node-pty is bundled`);
+  for (const f of list) assert.ok(!/node_modules\/(electron|@xterm\/headless|diff|posthog-node|playwright-core)\//.test(f), `${f}: only node-pty is bundled`);
   assert.ok(!list.some((f) => f.includes('prebuilds/win32')), 'no Windows binaries');
   const pkg = JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' })) as { name: string; bin: Record<string, string>; engines: { node: string }; dependencies: Record<string, string>; optionalDependencies: Record<string, string>; bundleDependencies: string[]; scripts: Record<string, string>; files: string[] };
   assert.deepEqual([pkg.name, pkg.bin, pkg.engines], ['radial-cli', { radial: 'bin/radial' }, { node: '>=22.18' }]);
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@xterm/headless', 'node-pty', 'posthog-node']);
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@xterm/headless', 'diff', 'node-pty', 'posthog-node']);
   assert.deepEqual(Object.keys(pkg.optionalDependencies), ['playwright-core']);
   assert.deepEqual(pkg.bundleDependencies, ['node-pty']);
   assert.equal(pkg.scripts.postinstall, 'node out/headless/nodePty.js install');

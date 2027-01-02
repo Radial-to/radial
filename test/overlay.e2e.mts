@@ -67,6 +67,93 @@ function loadPlaywright() {
   return null;
 }
 
+async function installOverlay(page: import('playwright-core').Page) {
+  // Load the overlay with require('electron') stubbed; record every
+  // sendToHost and keep the host->overlay handlers callable from the test.
+  const overlaySrc = fs.readFileSync(path.join(process.cwd(), 'out/overlay/overlay.js'), 'utf8');
+  await page.evaluate((src: string) => {
+    window.__sent = [];
+    window.__handlers = {};
+    const ipcRenderer = {
+      sendToHost: (ch: string, payload: unknown) => window.__sent.push({ ch, payload }),
+      on: (ch: string, fn: HostHandler) => { window.__handlers[ch] = fn; },
+    };
+    const require = () => ({ ipcRenderer }); // eslint-disable-line no-unused-vars
+    // The overlay scrubs these off window (non-isolated preload hygiene) —
+    // give it something to delete.
+    for (const g of ['require', 'module', 'exports', 'process', 'global', 'Buffer', '__dirname', '__filename'] as const) window[g] = window[g] || {};
+    eval(src); // direct eval: the overlay's `require(...)` resolves to the stub above
+  }, overlaySrc);
+}
+
+test('edit and comment intercept clicks before page scripts, browse mode passes through', async t => {
+  const pw = loadPlaywright();
+  if (!pw) return t.skip('Playwright not available');
+  const browser = await pw.chromium.launch({args:['--no-sandbox']}).catch(() => null);
+  if (!browser) return t.skip('Chromium not available');
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<a href="#next">Learn more</a>');
+  await page.evaluate(() => document.addEventListener('click', () => document.title += 'x',true));
+  await installOverlay(page);
+  for (const mode of ['edit','comment']) {
+    await page.evaluate(mode => window.__handlers['radial:set-'+mode+'-mode']({},true),mode);
+    await page.locator('a').click();
+    await page.keyboard.press('Escape');
+  }
+  assert.equal(await page.title(),'');
+  assert.ok(await page.evaluate(() => window.__sent.some(m => m.ch === 'radial:comment-target')));
+  await page.evaluate(() => window.__handlers['radial:set-comment-mode']({},false));
+  await page.locator('a').click();
+  assert.equal(await page.title(),'x');
+});
+
+test('typing over a whole link preserves its separate decorative arrow once', async t => {
+  const pw = loadPlaywright();
+  if (!pw) return t.skip('Playwright not available');
+  const browser = await pw.chromium.launch({args:['--no-sandbox']}).catch(() => null);
+  if (!browser) return t.skip('Chromium not available');
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<a>Book a demo <span>→</span></a>');
+  await installOverlay(page);
+  await page.evaluate(() => window.__handlers['radial:set-edit-mode']({},true));
+  for (const [typed,expected] of [['Talk to us','Talk to us →'],['Contact →','Contact →']]) {
+    await page.locator('a').click({position:{x:4,y:6}});
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText(typed);
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('a').textContent(),expected);
+    assert.equal(await page.locator('a > span').count(),1);
+    const edit = await page.evaluate(() => window.__sent.filter((m): m is Sent<'radial:edit'> => m.ch === 'radial:edit').at(-1)?.payload);
+    assert.equal(edit?.newText,expected);
+    assert.equal(edit?.runs?.[1][1],'→');
+  }
+});
+
+test('an image under a translucent tint is editable, opaque covers are not', async t => {
+  const pw = loadPlaywright();
+  if (!pw) return t.skip('Playwright not available');
+  const browser = await pw.chromium.launch({args:['--no-sandbox']}).catch(() => null);
+  if (!browser) return t.skip('Chromium not available');
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<a href="#next" style="position:relative;display:block;width:320px"><img src="photo.png" width="320" height="170"><div style="position:absolute;inset:0 0 auto;height:170px;background:#0004"></div><span>Photo caption</span></a>');
+  await installOverlay(page);
+  await page.evaluate(() => window.__handlers['radial:set-edit-mode']({},true));
+  const count = () => page.evaluate(() => window.__sent.filter(m=>m.ch==='radial:image-click').length);
+  await page.locator('a > div').click();
+  assert.equal(await count(),1);
+  await page.locator('a > div').evaluate(el => el.style.background = 'white');
+  await page.locator('a > div').click();
+  assert.equal(await count(),1);
+  await page.locator('a > div').evaluate(el => el.remove());
+  await page.locator('img').click();
+  assert.equal(await count(),2);
+  await page.locator('span').click();
+  assert.equal(await page.locator('span').getAttribute('contenteditable'),'true');
+});
+
 test('text tool: drag-select starts editing, Enter saves, click re-edits', async (t) => {
   const pw = loadPlaywright();
   if (!pw) { t.skip('Playwright not available — run where cached Chromium is set up'); return; }
@@ -82,22 +169,7 @@ test('text tool: drag-select starts editing, Enter saves, click re-edits', async
       + '<h1 id="t">Hello world example</h1><p id="p">Another paragraph.</p></body></html>'
     );
 
-    // Load the overlay with require('electron') stubbed; record every
-    // sendToHost and keep the host->overlay handlers callable from the test.
-    const overlaySrc = fs.readFileSync(path.join(process.cwd(), 'out/overlay/overlay.js'), 'utf8');
-    await page.evaluate((src: string) => {
-      window.__sent = [];
-      window.__handlers = {};
-      const ipcRenderer = {
-        sendToHost: (ch: string, payload: unknown) => window.__sent.push({ ch, payload }),
-        on: (ch: string, fn: HostHandler) => { window.__handlers[ch] = fn; },
-      };
-      const require = () => ({ ipcRenderer }); // eslint-disable-line no-unused-vars
-      // The overlay scrubs these off window (non-isolated preload hygiene) —
-      // give it something to delete.
-      for (const g of ['require', 'module', 'exports', 'process', 'global', 'Buffer', '__dirname', '__filename'] as const) window[g] = window[g] || {};
-      eval(src); // direct eval: the overlay's `require(...)` resolves to the stub above
-    }, overlaySrc);
+    await installOverlay(page);
     await page.evaluate(() => window.__handlers['radial:set-edit-mode']({}, true));
 
     // 1. Drag across the headline while it is NOT yet being edited. Editing

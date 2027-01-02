@@ -924,3 +924,76 @@ test('text edits: resolve duplicate copy locally, never send an unresolved edit 
   assert.equal(await page.evaluate(()=>window.__calls.some(c=>c.name==='termStart' || c.name==='termWrite' || c.name==='nativeChatSend')),false);
   assert.deepEqual(errors,[]);
 });
+
+declare function openPageSettings(): void;
+
+test('preview metadata refresh keeps Page settings typing, a failed save and an Ask draft', T, async t => {
+  const w = await openWindow(t); if (!w) return;
+  const result = await w.page.evaluate(async sel => {
+    const tab = window.__tab({currentRoute:'/',currentFile:'index.html'});
+    tabs.push(tab); activeId = tab.id; homeActive = false;
+    const refresh = () => handleWebviewMessage(tab,{channel:'radial:meta',args:[{title:'Old title'}]} as unknown as PreviewIpcMessageEvent);
+    await refresh();
+    openPageSettings();
+    const title = () => document.querySelector<HTMLInputElement>('#psBody [data-key="title"]')!;
+    title().focus();
+    title().value = 'Unsent heading';
+    title().dispatchEvent(new Event('input'));
+    await refresh();
+    const draft = title().value;
+    window.__fake.applyTextEdit = async () => ({ok:false,reason:'needs-agent',message:'No change'});
+    title().dispatchEvent(new Event('blur'));
+    await refresh();
+    const failed = title().value;
+    showQuickEdit(tab,sel);
+    const ask = document.getElementById('qeInput') as HTMLTextAreaElement;
+    ask.value = 'Use a shorter headline';
+    await refresh();
+    return {draft,failed,ask:(document.getElementById('qeInput') as HTMLTextAreaElement).value};
+  },headline());
+  assert.deepEqual(result,{draft:'Unsent heading',failed:'Unsent heading',ask:'Use a shorter headline'});
+  assert.deepEqual(w.errors,[]);
+});
+
+test('Page settings never saves an untouched neighbor over refreshed copy', T, async t => {
+  const w = await openWindow(t); if (!w) return;
+  const edits = await w.page.evaluate(async () => {
+    const tab = window.__tab({currentRoute:'/',currentFile:'page.astro'});
+    tabs.push(tab); activeId = tab.id; homeActive = false;
+    const refresh = (description: string) => handleWebviewMessage(tab,{channel:'radial:meta',args:[{title:'Home',description}]} as unknown as PreviewIpcMessageEvent);
+    await refresh('Original description');
+    openPageSettings();
+    const field = (key:string) => document.querySelector<HTMLInputElement>('#psBody [data-key="'+key+'"]')!;
+    field('title').value = 'Draft title';
+    await refresh('Updated elsewhere');
+    window.__fake.metaSetTagValue = async () => ({ok:false,reason:'not-found'});
+    field('description').dispatchEvent(new Event('blur'));
+    return window.__calls.filter(c => c.name === 'metaSetTagValue');
+  });
+  assert.deepEqual(edits,[]);
+});
+
+test('Page settings reports an Astro prop save across a preview refresh on either side of the reply', T, async t => {
+  const w = await openWindow(t); if (!w) return;
+  const result = await w.page.evaluate(async () => {
+    const tab = window.__tab({currentRoute:'/',currentFile:'page.astro'});
+    tabs.push(tab); activeId = tab.id; homeActive = false;
+    const refresh = (title:string) => handleWebviewMessage(tab,{channel:'radial:meta',args:[{title}]} as unknown as PreviewIpcMessageEvent);
+    await refresh('Home | Studio');
+    openPageSettings();
+    window.__fake.metaSetTagValue = async () => {
+      await refresh('Home | Studio');
+      return {ok:true,relFile:'page.astro',line:4};
+    };
+    const title = document.querySelector<HTMLInputElement>('#psBody [data-key="title"]')!;
+    title.value = 'About | Studio';
+    title.dispatchEvent(new Event('blur'));
+    await new Promise(resolve => setTimeout(resolve,0));
+    await refresh('About | Studio');
+    return {toast:document.getElementById('toast')!.textContent, calls:window.__calls.filter(c => ['metaSetTagValue','applyTextEdit'].includes(c.name))};
+  });
+  assert.match(result.toast,/Saved Page title.*page\.astro/);
+  assert.equal(result.calls.length,1);
+  assert.equal(result.calls[0].name,'metaSetTagValue');
+  assert.equal((result.calls[0].args[1] as {previous:string}).previous,'Home | Studio');
+});

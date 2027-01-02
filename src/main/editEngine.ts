@@ -12,6 +12,7 @@
  */
 
 import fs from 'fs';
+import { diffChars } from 'diff';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import type {
@@ -20,7 +21,7 @@ import type {
 } from '../shared/radialApi';
 import { contextAt, dialectOf, escapeTyped } from './sourceContext';
 import type { FileEdit } from './editHistory';
-import type { HtmlNode } from './htmlScan';
+import { parseNodes, type HtmlNode } from './htmlScan';
 
 /** One place a string sits in a source file (findOccurrences), with the source around it for scoring. */
 export interface Occurrence {
@@ -45,6 +46,8 @@ export interface Occurrence {
 export interface FindOccurrencesOptions {
   /** Fall back to the folded (entities, punctuation, whitespace) match when a file has no exact one. Default true. */
   flexible?: boolean;
+  /** Only accept whole preview text runs, not fragments of unrelated labels. */
+  canvas?: boolean;
 }
 
 /** selectOccurrence's pick: one occurrence, or none with why (nothing found, or twins it can't tell apart). */
@@ -187,12 +190,46 @@ function escapeRegExp(str: string): string {
  * collapsed — and track each normalized char's original span so a match maps
  * back to exact source offsets for replacement.
  */
-const ENTITIES: Partial<Record<string, string>> = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
-  rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“',
-  mdash: '—', ndash: '–', hellip: '…', copy: '©',
-  reg: '®', trade: '™', middot: '·', bull: '•',
-  deg: '°', times: '×',
+// HTML 4 names plus apos, with the browser values for lang and rang.
+// Generated from Python html.entities.name2codepoint keys and html5[name + ';'].
+const ENTITIES: Record<string, number> = {
+  AElig: 198, Aacute: 193, Acirc: 194, Agrave: 192, Alpha: 913, Aring: 197, Atilde: 195,
+  Auml: 196, Beta: 914, Ccedil: 199, Chi: 935, Dagger: 8225, Delta: 916, ETH: 208,
+  Eacute: 201, Ecirc: 202, Egrave: 200, Epsilon: 917, Eta: 919, Euml: 203, Gamma: 915,
+  Iacute: 205, Icirc: 206, Igrave: 204, Iota: 921, Iuml: 207, Kappa: 922, Lambda: 923,
+  Mu: 924, Ntilde: 209, Nu: 925, OElig: 338, Oacute: 211, Ocirc: 212, Ograve: 210,
+  Omega: 937, Omicron: 927, Oslash: 216, Otilde: 213, Ouml: 214, Phi: 934, Pi: 928,
+  Prime: 8243, Psi: 936, Rho: 929, Scaron: 352, Sigma: 931, THORN: 222, Tau: 932,
+  Theta: 920, Uacute: 218, Ucirc: 219, Ugrave: 217, Upsilon: 933, Uuml: 220, Xi: 926,
+  Yacute: 221, Yuml: 376, Zeta: 918, aacute: 225, acirc: 226, acute: 180, aelig: 230,
+  agrave: 224, alefsym: 8501, alpha: 945, amp: 38, and: 8743, ang: 8736, apos: 39,
+  aring: 229, asymp: 8776, atilde: 227, auml: 228, bdquo: 8222, beta: 946, brvbar: 166,
+  bull: 8226, cap: 8745, ccedil: 231, cedil: 184, cent: 162, chi: 967, circ: 710,
+  clubs: 9827, cong: 8773, copy: 169, crarr: 8629, cup: 8746, curren: 164, dArr: 8659,
+  dagger: 8224, darr: 8595, deg: 176, delta: 948, diams: 9830, divide: 247, eacute: 233,
+  ecirc: 234, egrave: 232, empty: 8709, emsp: 8195, ensp: 8194, epsilon: 949, equiv: 8801,
+  eta: 951, eth: 240, euml: 235, euro: 8364, exist: 8707, fnof: 402, forall: 8704,
+  frac12: 189, frac14: 188, frac34: 190, frasl: 8260, gamma: 947, ge: 8805, gt: 62,
+  hArr: 8660, harr: 8596, hearts: 9829, hellip: 8230, iacute: 237, icirc: 238, iexcl: 161,
+  igrave: 236, image: 8465, infin: 8734, int: 8747, iota: 953, iquest: 191, isin: 8712,
+  iuml: 239, kappa: 954, lArr: 8656, lambda: 955, lang: 10216, laquo: 171, larr: 8592,
+  lceil: 8968, ldquo: 8220, le: 8804, lfloor: 8970, lowast: 8727, loz: 9674, lrm: 8206,
+  lsaquo: 8249, lsquo: 8216, lt: 60, macr: 175, mdash: 8212, micro: 181, middot: 183,
+  minus: 8722, mu: 956, nabla: 8711, nbsp: 160, ndash: 8211, ne: 8800, ni: 8715,
+  not: 172, notin: 8713, nsub: 8836, ntilde: 241, nu: 957, oacute: 243, ocirc: 244,
+  oelig: 339, ograve: 242, oline: 8254, omega: 969, omicron: 959, oplus: 8853, or: 8744,
+  ordf: 170, ordm: 186, oslash: 248, otilde: 245, otimes: 8855, ouml: 246, para: 182,
+  part: 8706, permil: 8240, perp: 8869, phi: 966, pi: 960, piv: 982, plusmn: 177,
+  pound: 163, prime: 8242, prod: 8719, prop: 8733, psi: 968, quot: 34, rArr: 8658,
+  radic: 8730, rang: 10217, raquo: 187, rarr: 8594, rceil: 8969, rdquo: 8221, real: 8476,
+  reg: 174, rfloor: 8971, rho: 961, rlm: 8207, rsaquo: 8250, rsquo: 8217, sbquo: 8218,
+  scaron: 353, sdot: 8901, sect: 167, shy: 173, sigma: 963, sigmaf: 962, sim: 8764,
+  spades: 9824, sub: 8834, sube: 8838, sum: 8721, sup: 8835, sup1: 185, sup2: 178,
+  sup3: 179, supe: 8839, szlig: 223, tau: 964, there4: 8756, theta: 952, thetasym: 977,
+  thinsp: 8201, thorn: 254, tilde: 732, times: 215, trade: 8482, uArr: 8657, uacute: 250,
+  uarr: 8593, ucirc: 251, ugrave: 249, uml: 168, upsih: 978, upsilon: 965, uuml: 252,
+  weierp: 8472, xi: 958, yacute: 253, yen: 165, yuml: 255, zeta: 950, zwj: 8205,
+  zwnj: 8204,
 };
 
 function decodeEntityAt(content: string, i: number): { ch: string; len: number } | null {
@@ -202,11 +239,10 @@ function decodeEntityAt(content: string, i: number): { ch: string; len: number }
   let ch: string | null = null;
   try {
     // Own keys only: `&valueOf;` or `&toString;` in a file is text, not an
-    // entity (an inherited key would yield Object.prototype's function). The
-    // table's own values are all strings (the `!`).
+    // entity (an inherited key would yield Object.prototype's function).
     if (m[1]) ch = String.fromCodePoint(parseInt(m[1], 10));
     else if (m[2]) ch = String.fromCodePoint(parseInt(m[2], 16));
-    else if (m[3] && Object.hasOwn(ENTITIES, m[3])) ch = ENTITIES[m[3]]!;
+    else if (m[3] && Object.hasOwn(ENTITIES, m[3])) ch = String.fromCodePoint(ENTITIES[m[3]]);
   } catch { ch = null; }
   return ch == null ? null : { ch, len: m[0].length };
 }
@@ -235,17 +271,18 @@ function foldNeedle(text: string): string {
  * Source content in canonical form, plus per-char original spans:
  * match [a, b) in `text` ⇒ source span [starts[a], ends[b - 1]).
  */
-function normalizeSource(content: string): { text: string; starts: number[]; ends: number[] } {
+function normalizeSource(content: string, decode = true): { text: string; starts: number[]; ends: number[] } {
   let text = '';
   const starts: number[] = [];
   const ends: number[] = [];
   let i = 0;
   let lastWasSpace = true; // leading whitespace collapses away
-  const push = (s: string, a: number, b: number) => { for (const c of s) { text += c; starts.push(a); ends.push(b); } };
+  const push = (s: string, a: number, b: number) => { for (let j = 0; j < s.length; j++) { text += s[j]; starts.push(a); ends.push(b); } };
   while (i < content.length) {
     let ch, adv;
-    const ent = decodeEntityAt(content, i);
+    const ent = decode && decodeEntityAt(content, i);
     if (ent) { ch = ent.ch; adv = ent.len; }
+    else if (!decode && content[i] === '\\' && content[i+1] === 'n') { ch = ' '; adv = 2; }
     else if (content[i] === '\\' && (content[i + 1] === "'" || content[i + 1] === '"')) { ch = content[i + 1]; adv = 2; }
     else { ch = content[i]; adv = 1; }
     const folded = foldChar(ch);
@@ -296,7 +333,7 @@ function lineNumberAt(content: string, index: number): number {
  *
  * @returns every match, with its source span and the source around it
  */
-function findOccurrences(repoDir: string, text: string, { flexible = true }: FindOccurrencesOptions = {}): Occurrence[] {
+function findOccurrences(repoDir: string, text: string, { flexible = true, canvas = false }: FindOccurrencesOptions = {}): Occurrence[] {
   const needle = (text || '').trim();
   if (!needle) return [];
 
@@ -312,43 +349,37 @@ function findOccurrences(repoDir: string, text: string, { flexible = true }: Fin
     }
     if (stat.size > MAX_FILE_BYTES) continue;
 
-    let content;
+    let content: string;
     try {
       content = fs.readFileSync(file, 'utf8');
     } catch {
       continue;
     }
 
-    // Pass 1: exact substring matches.
-    let from = 0;
-    let idx;
-    let foundExact = false;
-    while ((idx = content.indexOf(needle, from)) !== -1) {
-      from = idx + needle.length;
-      if (isInsideComment(content, idx)) continue;
-      foundExact = true;
-      occurrences.push(makeOccurrence(repoDir, file, content, idx, idx + needle.length, true));
+    // Check canvas boundaries before page scoping and before an exact
+    // substring can suppress an encoded whole label in the same file.
+    const first = occurrences.length;
+    const add = (start: number, end: number, exact: boolean) => {
+      if (isInsideComment(content,start)) return;
+      if (canvas && !wholeCopy(file,content,start,end,needle)) return;
+      occurrences.push(makeOccurrence(repoDir,file,content,start,end,exact));
+    };
+    for (let i = content.indexOf(needle); i !== -1; i = content.indexOf(needle,i+needle.length)) {
+      add(i,i+needle.length,true);
     }
-
-    // Pass 2: canonical-form matches (entities decoded, escapes unescaped,
-    // punctuation folded, whitespace collapsed) — only if the exact form
-    // wasn't found in this file (avoids double-counting the same spot).
-    if (!foundExact && flexible) {
-      const folded = foldNeedle(needle);
-      if (folded) {
-        const norm = normalizeSource(content);
-        let nfrom = 0;
-        let nidx;
-        while ((nidx = norm.text.indexOf(folded, nfrom)) !== -1) {
-          nfrom = nidx + folded.length;
-          const start = norm.starts[nidx];
-          const end = norm.ends[nidx + folded.length - 1];
-          if (start == null || end == null) continue;
-          if (!isInsideComment(content, start)) {
-            occurrences.push(makeOccurrence(repoDir, file, content, start, end, false));
-          }
-        }
+    if (!flexible || occurrences.length !== first) continue;
+    const folded = foldNeedle(needle);
+    if (!folded) continue;
+    // In markup &amp;rarr; displays the letters &rarr;. In a JS string
+    // &rarr; already displays those letters, including beside escaped quotes.
+    const modes = canvas && /&(?:#?\w+);/.test(needle) ? [true,false] : [true];
+    for (const decode of modes) {
+      const norm = normalizeSource(content,decode);
+      for (let i = norm.text.indexOf(folded); i !== -1; i = norm.text.indexOf(folded,i+folded.length)) {
+        const start = norm.starts[i], end = norm.ends[i+folded.length-1];
+        if (start != null && end != null) add(start,end,false);
       }
+      if (occurrences.length !== first) break;
     }
   }
 
@@ -579,7 +610,7 @@ function pinnedCopy(pin: PinnedNode, edit: TextEdit, opts: TextEditOptions): Tex
       // literal spaces, never evaluate a source expression.
       let text = dialect === 'jsx' ? raw.replace(/\{\s*(?:' '|" ")\s*\}/g,' ') : raw;
       if (/[<{}]/.test(text)) return false;
-      text = text.replace(/&(?:#\d+|#[xX][\da-fA-F]+|[a-zA-Z]+\d*);/g, entity => decodeEntityAt(entity,0)?.ch ?? entity);
+      text = decodedMarkup(text);
       spans.push({ start: pos, end, text });
       return true;
     }
@@ -592,7 +623,13 @@ function pinnedCopy(pin: PinnedNode, edit: TextEdit, opts: TextEditOptions): Tex
   }
   if (!collect(node,0) || !spans.length) return null;
   const original = spans.map(s => s.text).join('').trim();
-  if (foldNeedle(original) !== foldNeedle(edit.originalText)) return null;
+  if (foldNeedle(original) !== foldNeedle(edit.originalText)) {
+    // A retry is only confirmed when the clicked element itself has the new copy.
+    if (original === edit.newText.trim() && fs.readFileSync(file,'utf8') === src) {
+      return { ok:false, reason:'already-applied', relFile, line:lineNumberAt(src,node.openStart) };
+    }
+    return null;
+  }
 
   const uncertain = { ok: false, reason: 'needs-agent', message: 'This change crosses formatting boundaries.' } as const;
   const updates = new Map<CopySpan,string>();
@@ -616,6 +653,10 @@ function pinnedCopy(pin: PinnedNode, edit: TextEdit, opts: TextEditOptions): Tex
       offset += span.text.length;
       if (lo >= hi) continue;
       const left = flat.slice(0,lo).trimStart(), right = flat.slice(hi).trimEnd();
+      if ((left + right).trim() === edit.newText.trim()) {
+        updates.set(span,'');
+        continue;
+      }
       if (!edit.newText.startsWith(left) || !edit.newText.endsWith(right) || edit.newText.length < left.length+right.length) continue;
       updates.set(span,edit.newText.slice(left.length,edit.newText.length-right.length));
     }
@@ -639,10 +680,10 @@ function pinnedCopy(pin: PinnedNode, edit: TextEdit, opts: TextEditOptions): Tex
       ? raw.replace(/\{\s*(?:' '|" ")\s*\}/g, token => ' '.repeat(token.length)) : raw;
     const padded = edges.replace(/&(?:nbsp|#160|#x[aA]0);/g, token => ' '.repeat(token.length));
     const a = span.end-padded.trimStart().length, b = span.start+padded.trimEnd().length;
-    if (a >= b || !value.trim()) return uncertain;
+    if (a >= b || (!value.trim() && spans.length === 1)) return uncertain;
     const ctx = contextAt(src,a,dialect);
     if (ctx.kind !== 'markup') return uncertain;
-    const replacement = escapeTyped(ctx,value,dialect);
+    const replacement = writeCopy(ctx,value,dialect,src.slice(a,b));
     if (replacement == null) return uncertain;
     if (start < 0) start = a;
     else written += src.slice(end,a);
@@ -653,6 +694,92 @@ function pinnedCopy(pin: PinnedNode, edit: TextEdit, opts: TextEditOptions): Tex
   if (fs.readFileSync(file,'utf8') !== src) return uncertain;
   const updated = src.slice(0,start) + written + src.slice(end);
   return saveText({ file, relFile, line: lineNumberAt(src,start), matched: src.slice(start,end) }, src, updated, 'structural', 1, opts);
+}
+
+// Retain the original spelling of unchanged characters, including named,
+// decimal and hexadecimal references. Only reuse complete references in
+// markup, never unescaped source fragments or the contents of JS strings.
+const entityPattern = /&(?:#\d+|#[xX][\da-fA-F]+|[a-zA-Z]+\d*);/g;
+function decodedMarkup(raw: string): string {
+  return raw.replace(entityPattern, token => decodeEntityAt(token,0)?.ch ?? token);
+}
+
+function writeCopy(ctx: ReturnType<typeof contextAt>, value: string, dialect: ReturnType<typeof dialectOf>, raw: string) {
+  const plain = escapeTyped(ctx,value,dialect);
+  if (plain === null || ctx.kind !== 'markup' || !raw.includes('&') || raw.length + value.length > 32000) return plain;
+  const spellings = new Map<number,string>();
+  let shift = 0;
+  for (const m of raw.matchAll(entityPattern)) {
+    const ch = decodeEntityAt(m[0],0)?.ch;
+    if (!ch) continue;
+    spellings.set(m.index - shift,m[0]);
+    shift += m[0].length - ch.length;
+  }
+  if (!spellings.size) return plain;
+  const changes = diffChars(decodedMarkup(raw),value,{ maxEditLength:512 });
+  if (!changes) return plain;
+  let old = 0, kept = '';
+  for (const change of changes) {
+    if (change.removed) { old += change.value.length; continue; }
+    if (change.added) { kept += escapeTyped(ctx,change.value,dialect); continue; }
+    for (const c of change.value) {
+      kept += spellings.get(old) ?? escapeTyped(ctx,c,dialect);
+      old += c.length;
+    }
+  }
+  // Escaping may depend on adjacent characters (Vue braces, literal entity
+  // names). The default escaped output must still mean the same thing.
+  if (dialect === 'vue' && /[{}]/.test(value)) return plain;
+  return decodedMarkup(kept) === decodedMarkup(plain) ? kept : plain;
+}
+
+// A tag prefix is not page copy in Vue's indentation-based Pug templates.
+// Under a filter, comment or pipeless block the entire line is prose.
+function pugLabel(src: string, start: number, end: number) {
+  const open = src.lastIndexOf('<template',start);
+  if (open < 0 || src.lastIndexOf('</template',start) > open ||
+      !/^<template\b[^>]*\blang\s*=\s*["']pug["'][^>]*>/.test(src.slice(open,start))) return false;
+  const lines = src.slice(open,start).split('\n');
+  const prefix = lines.pop()!;
+  if (!/^\s*(?:[\w-]+:\s+)*(?:[a-z][\w-]*|[.#][\w-]+)(?:[.#][\w-]+)*(?:\([^()\n]*\))?[ \t]+$/i.test(prefix) ||
+      /^\s*(?:if|else|each|unless|while|case|when|include|extends|block|mixin|script|style)\b/.test(prefix) ||
+      !/^[ \t]*\r?(?:\n|$)/.test(src.slice(end))) return false;
+  let indent = prefix.search(/\S/);
+  for (let i = lines.length-1; i >= 0 && indent > 0; i--) {
+    const n = lines[i].search(/\S/);
+    if (n < 0 || n >= indent) continue;
+    if (/^(?:\/\/|:|script\b|style\b)|\.$/.test(lines[i].trim())) return false;
+    indent = n;
+  }
+  return true;
+}
+
+// The preview supplies a whole text node. Never turn a fragment of another
+// label into the only match by scoping to the current page first.
+function wholeCopy(file: string, src: string, start: number, end: number, original: string): boolean {
+  const dialect = dialectOf(file);
+  const before = src.slice(Math.max(0,start-256),start), after = src.slice(end,end+256);
+  // Only the structural pin above can identify a particular styled word.
+  // An unpinned <span> inside a longer name isn't a standalone label.
+  if (/[^>\s]\s*(?:<(?:span|b|strong|em|i|small|mark|u|s|sup|sub)\b[^>]*>\s*)+$/i.test(before) ||
+      /^(?:\s*<\/(?:span|b|strong|em|i|small|mark|u|s|sup|sub)>)+\s*[^<\s]/i.test(after)) return false;
+  if (dialect === 'vue' && pugLabel(src,start,end)) return true;
+  if (dialect === 'text' || dialect === 'mdx') {
+    if (/(?:^|\n)[ \t]*(?:#{1,6} |[-*] )?$/.test(before) && /^[ \t]*(?:\r?\n|$)/.test(after)) return true;
+  }
+  if (!/(?:^|[>"'`}])\s*$/.test(before) || !/^\s*(?:[<"'`{]|$)/.test(after)) return false;
+  if (/^["']\s*:/.test(after)) return false; // data key
+  const raw = src.slice(start,end);
+  if (raw.includes('&') || /["'`]\s*$/.test(before)) {
+    const ctx = contextAt(src,start,dialect);
+    if (ctx.kind === 'code') return false;
+    if (ctx.kind === 'attr' && !/^(?:label|title|text|heading|description|caption|children)$/i.test(ctx.name)) return false;
+    if (ctx.kind === 'markup' || ctx.kind === 'raw' || ctx.kind === 'attr') {
+      return foldNeedle(decodedMarkup(raw)) === foldNeedle(original);
+    }
+    if (raw.includes('&') && decodedMarkup(raw) !== raw && !original.includes('&')) return false;
+  }
+  return true;
 }
 
 // Offer whole markup runs and quoted data values. Bind each choice to the
@@ -680,7 +807,7 @@ function literalChoices(candidates: Occurrence[], newText: string) {
       } else if (ctx.kind === 'string') {
         if (!/[:,\[]\s*['"]$/.test(before) || !after.startsWith(ctx.quote) || /^['"]\s*:/.test(after)) continue;
       } else continue;
-      const written = escapeTyped(ctx,newText,dialect);
+      const written = writeCopy(ctx,newText,dialect,c.matched);
       if (written !== null) matches.set(c,{ matchId: revision + ':' + c.start + ':' + c.end, content, written });
     } catch { /* An unreadable or unrecognized location isn't a choice. */ }
   }
@@ -712,10 +839,19 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
       edit.runs.map(([,to]) => to).join('').trim() !== newText.trim())) {
     return { ok: false, reason: 'invalid-new-text' };
   }
-  const pin = pinNode(repoDir, context);
+  let pin = pinNode(repoDir, context);
   const stale = { ok: false, reason: 'needs-agent', message: 'The source changed. Try the edit again.' } as const;
   if (pin && !context.attribute && !edit.selectedMatch) {
     try {
+      // Fast writes can collide on both mtime and size. Resolve again
+      // against fresh source before using any cached offsets.
+      if (fs.readFileSync(pin.file,'utf8') !== pin.src) {
+        const insert = require('./editInsert') as typeof import('./editInsert');
+        insert.invalidateSource(pin.file);
+        const fresh = pinNode(repoDir,context);
+        if (!fresh || fresh.file !== pin.file) return stale;
+        pin = fresh;
+      }
       const direct = pinnedCopy(pin,edit,opts);
       if (direct) return direct;
     } catch {
@@ -730,7 +866,7 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
       return applyTextEdit(repoDir,{originalText:changed[0][0].trim(),newText:changed[0][1].trim(),context,selectedMatch:edit.selectedMatch},opts);
     }
   }
-  const occurrences = findOccurrences(repoDir, original);
+  const occurrences = findOccurrences(repoDir, original, { canvas: !!context.path?.length && !context.attribute });
   // Structural pin first: the occurrence INSIDE the clicked element's own source
   // range. Twins elsewhere (same copy on another page, or twice in this file)
   // are never candidates, so a score tie can't pick the wrong one.
@@ -756,7 +892,7 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
     // ("Save") occur everywhere and would false-positive.
     if (strategy === 'none') {
       const want = newText.trim();
-      if (want.length >= 12) {
+      if (!context.path?.length && want.length >= 12 && !original.includes(want)) {
         const applied = findOccurrences(repoDir, want);
         if (applied.length) {
           return { ok: false, reason: 'already-applied', relFile: applied[0].relFile, line: applied[0].line };
@@ -801,9 +937,10 @@ function applyTextEdit(repoDir: string, edit: TextEdit, opts: TextEditOptions = 
   // landed in and a brace opened an expression. Escape it for where it lands
   // (sourceContext.ts), or refuse where text can't go as typed. If reading the
   // spot fails, refuse too: a refusal goes to the agent, a throw loses the edit.
+  if (content.slice(chosen.start,chosen.end) !== chosen.matched) return stale;
   const dialect = dialectOf(chosen.file);
   let written: string | null = null;
-  try { written = escapeTyped(contextAt(content, chosen.start, dialect), newText, dialect); } catch {}
+  try { written = writeCopy(contextAt(content, chosen.start, dialect), newText, dialect, chosen.matched); } catch {}
   if (written === null) return { ok: false, reason: 'needs-agent', message: "This text sits in the site's code, so it can't be written there as typed. Ask the agent to make this change." };
   const before = content.slice(0, chosen.start);
   const after = content.slice(chosen.end);
@@ -1227,16 +1364,108 @@ function findIdentifierLiteral(content: string, ident: string): { start: number;
   return { start, end: start + lit[2].length, quote: lit[1] };
 }
 
-function setHeadTagValue(repoDir: string, { preferFile, locator, attr, value }: HeadTagValue): SetHeadTagOutcome {
+function pageConstant(content: string, front: string, key: string, count: number) {
+  if (content.match(new RegExp(`\\b`+key+`\\b`,'g'))?.length !== count) return null;
+  const line = new RegExp(`^[ \\t]*const\\s+`+key+`\\s*=\\s*("[^"\\\\\\r\\n]*"|'[^'\\\\\\r\\n]*')[ \\t]*;?[ \\t]*$`,'m').exec(front);
+  if (!line || isInsideComment(content,content.indexOf(front)+line.index)) return null;
+  return { start:content.indexOf(front)+line.index+line[0].indexOf(line[1])+1, text:line[1].slice(1,-1), quote:line[1][0] };
+}
+
+// Accept a single-use const with simple string properties or shorthand.
+// Count the whole file, including other expressions, before touching a value.
+function metadataLiteral(content: string, front: string, key: string) {
+  // Declaration, prop name, prop value. Any other reference is a shared use.
+  if (content.match(/\bmetadata\b/g)?.length !== 3) return null;
+  const object = /^[ \t]*const\s+metadata\s*=\s*\{([^{}]*)\}\s*;?[ \t]*$/m.exec(front);
+  if (!object || isInsideComment(content,content.indexOf(front)+object.index)) return null;
+  const base = content.indexOf(front) + object.index + object[0].indexOf('{') + 1;
+  const field = /\s*(\w+)(?:\s*:\s*("[^"\\\r\n]*"|'[^'\\\r\n]*'))?\s*(?:,|$)/y;
+  let found;
+  while (object[1].slice(field.lastIndex).trim()) {
+    const m = field.exec(object[1]);
+    if (!m) return null;
+    if (m[1] !== key) continue;
+    if (found) return null;
+    if (m[2]) {
+      found = { start:base + m.index + m[0].indexOf(m[2])+1, text:m[2].slice(1,-1), quote:m[2][0] };
+    } else {
+      found = pageConstant(content,front,key,2);
+      if (!found) return null;
+    }
+  }
+  return found;
+}
+
+// An Astro page can pass its own copy to an imported layout. Match only
+// the outer component's literal prop and the value seen in the preview.
+// Never follow imports (including aliases) or edit the shared layout.
+function pageProp(content: string, key: 'title' | 'description', previous: string, value: string) {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\s*/.exec(content);
+  if (!front) return null;
+  const { roots } = parseNodes(content.slice(front[0].length));
+  if (roots.length !== 1 || roots[0].openStart !== 0) return null;
+  const open = roots[0].open;
+  if (key === 'title' && /^<title>\s*\{\s*title\s*\}\s*<\/title>$/.test(content.slice(front[0].length).trim())) {
+    // The identifier appears in the declaration, two tags and the expression.
+    const source = pageConstant(content,front[1],key,4);
+    if (!source || previous !== source.text || value.includes(source.quote) || /[\\\r\n]/.test(value)) return null;
+    return {start:source.start,end:source.start+source.text.length,next:value};
+  }
+  const name = /^<([A-Z]\w*)\s/.exec(open)?.[1];
+  if (!name || !new RegExp(`^\\s*import\\s+` + name + `\\s+from\\s+['"][^'"]+\\.astro['"]`,'m').test(front[1])) return null;
+  // Consume complete attributes so a string containing 'title="…"' cannot
+  // itself count as a title. Spreads and computed values are not literals.
+  const attr = /\s+([\w:-]+)(?:\s*=\s*("[^"]*"|'[^']*'|\{\s*(?:metadata|title|description)\s*\}))?/y;
+  let pos = name.length+1, literal: { start:number; text:string; quote:string } | undefined;
+  while (pos < open.length && !/^\s*\/?>$/.test(open.slice(pos))) {
+    attr.lastIndex = pos;
+    const match = attr.exec(open);
+    if (!match) return null;
+    pos = attr.lastIndex;
+    if (match[2]?.startsWith('{')) {
+      if (match[2].slice(1,-1).trim() !== match[1]) return null;
+      if (match[1] !== 'metadata' && match[1] !== key) continue;
+      if (literal) return null;
+      const entry = match[1] === 'metadata'
+        ? metadataLiteral(content,front[1],key)
+        : pageConstant(content,front[1],key,3); // declaration, prop name and expression
+      if (!entry) return null;
+      literal = entry;
+      continue;
+    }
+    if (match[1] !== key) continue;
+    if (literal || !match[2]) return null;
+    literal = { start:front[0].length+pos-match[2].length+1, text:match[2].slice(1,-1), quote:match[2][0] };
+  }
+  if (!literal?.text || /[&{}<>]/.test(literal.text)) return null;
+  let next = value;
+  if (previous !== literal.text) {
+    if (key !== 'title' || !previous.startsWith(literal.text)) return null;
+    const suffix = previous.slice(literal.text.length);
+    if (!/^ +[|·–—-] +\S/.test(suffix) || !value.endsWith(suffix)) return null;
+    next = value.slice(0,-suffix.length);
+  }
+  if (!next.trim() || next.includes('\\') || next.includes(literal.quote) || /[<>{}\r\n]|&(?:#?\w+);/.test(next)) return null;
+  return { start:literal.start, end:literal.start+literal.text.length, next };
+}
+
+function setHeadTagValue(repoDir: string, { preferFile, locator, attr, value, previous }: HeadTagValue): SetHeadTagOutcome {
   if (!locator || typeof value !== 'string') return { ok: false, reason: 'invalid' };
   const escAttr = (s: string) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const escText = (s: string) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const escJs = (s: string, q: string) => String(s).replace(/\\/g, '\\\\').replaceAll(q, '\\' + q);
 
   const matches: HeadTagMatch[] = [];
+  const field = locator === '<title' ? 'title' : locator === 'name="description"' ? 'description' : null;
+  const astroPage = field && preferFile?.endsWith('.astro');
   for (const file of listSourceFiles(repoDir)) {
+    if (astroPage && path.relative(repoDir,file) !== preferFile) continue;
     let content;
     try { if (fs.statSync(file).size > MAX_FILE_BYTES) continue; content = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    if (astroPage && field && previous) {
+      const prop = pageProp(content,field,previous,value);
+      if (prop) return writeHeadValue(repoDir,file,content,prop.start,prop.end,prop.next);
+    }
     let from = 0, idx;
     const seenTags = new Set<number>(); // a locator can occur twice inside one tag (rel + href)
     while ((idx = content.indexOf(locator, from)) !== -1) {
@@ -1270,7 +1499,8 @@ function setHeadTagValue(repoDir: string, { preferFile, locator, attr, value }: 
         matches.push({ file, start: lit.start, end: lit.end, content, kind: 'js', quote: lit.quote });
       } else {
         const close = content.indexOf('</', tagEnd);
-        if (close === -1) continue;
+        if (close === -1 || !/^<\/title\s*>/i.test(content.slice(close))) continue;
+        if (dialectOf(file) !== 'html' && /[<{}]/.test(content.slice(tagEnd+1,close))) continue;
         matches.push({ file, start: tagEnd + 1, end: close, content, kind: 'text' });
       }
     }
@@ -1287,6 +1517,7 @@ function setHeadTagValue(repoDir: string, { preferFile, locator, attr, value }: 
   }
 
   const m = chosen[0];
+  if (astroPage && previous && decodedMarkup(m.content.slice(m.start,m.end)).trim() !== previous) return { ok:false, reason:'not-found' };
   let insert = value;
   if (m.kind === 'js') {
     // The identifier's own code absolutizes (new URL(path, Astro.site)); if it
@@ -1298,15 +1529,19 @@ function setHeadTagValue(repoDir: string, { preferFile, locator, attr, value }: 
     }
   }
   const replacement = m.kind === 'js' ? escJs(insert, m.quote) : m.kind === 'attr' ? escAttr(insert) : escText(insert);
-  const updated = m.content.slice(0, m.start) + replacement + m.content.slice(m.end);
-  try { fs.writeFileSync(m.file, updated, 'utf8'); } catch (e) { return { ok: false, reason: 'write-failed', message: (e as Error).message }; }
+  return writeHeadValue(repoDir,m.file,m.content,m.start,m.end,replacement);
+}
+
+function writeHeadValue(repoDir: string, file: string, content: string, start: number, end: number, replacement: string): SetHeadTagOutcome {
+  const updated = content.slice(0,start) + replacement + content.slice(end);
+  try { fs.writeFileSync(file, updated, 'utf8'); } catch (e) { return { ok: false, reason: 'write-failed', message: (e as Error).message }; }
   return {
     ok: true,
-    file: m.file,
-    relFile: path.relative(repoDir, m.file),
-    line: lineNumberAt(m.content, m.start),
-    replaced: m.content.slice(m.start, m.end),
-    prevContent: m.content,
+    file,
+    relFile: path.relative(repoDir, file),
+    line: lineNumberAt(content, start),
+    replaced: content.slice(start, end),
+    prevContent: content,
     newContent: updated,
   };
 }

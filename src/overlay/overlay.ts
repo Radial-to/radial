@@ -229,6 +229,25 @@ function isImage(el: Element): boolean {
   return el && el.nodeType === 1 && el.tagName === 'IMG';
 }
 
+// Only look through a plain tint. A caption, interactive control, artwork
+// or opaque cover owns its click. Do not search through a stack of layers.
+function editImageAt(el: Element, x: number, y: number): Element | null {
+  if (isImage(el)) return el;
+  if (!el.matches?.('div,span') || el.childElementCount || el.textContent.trim() ||
+      el.matches('[role],[onclick],[tabindex],[contenteditable]') || el.closest('button')) return null;
+  const css = getComputedStyle(el);
+  if (css.backgroundImage !== 'none' || css.opacity === '0' ||
+      (Number(css.opacity) === 1 && !css.backgroundColor.startsWith('rgba(')) ||
+      ['::before','::after'].some(p => getComputedStyle(el,p).content !== 'none')) return null;
+  const stack = document.elementsFromPoint(x,y);
+  const image = stack[1];
+  if (stack[0] !== el || !image || !isImage(image) || image.closest('a') !== el.closest('a')) return null;
+  const r = image.getBoundingClientRect(), cover = el.getBoundingClientRect();
+  if (r.width < 64 || r.height < 64 || cover.left < r.left-1 || cover.right > r.right+1 ||
+      cover.top < r.top-1 || cover.bottom > r.bottom+1) return null;
+  return image;
+}
+
 function occurrenceIndex(el: Element, text: string): number {
   const all = [...document.querySelectorAll('*')].filter(
     (e) => e.children.length === 0 && e.textContent.trim() === text
@@ -639,6 +658,36 @@ function captureSelection(el: Element & { innerText?: string }, opts: CaptureSel
   return out as CapturedSelection; // both timings set above
 }
 
+// Select-all typing in Chromium removes the arrow's element too. Keep a
+// snapshot only for a two-part button, never for arbitrary styled prose.
+function buttonParts(el: Element) {
+  if (!el.matches('a,button,[role="button"]') || el.childNodes.length !== 2) return null;
+  const parts = [...el.childNodes];
+  const arrow = parts.findIndex(n => n instanceof HTMLElement && !n.childElementCount &&
+    /^(?:→|←|↗|↘|↖|↙|⇒|›|‹)$/.test(n.textContent.trim()));
+  if (arrow < 0) return null;
+  const label = parts[1-arrow];
+  if (!label.textContent?.trim() || !(label instanceof Text || (label instanceof HTMLSpanElement && !label.childElementCount))) return null;
+  return { arrow, parts:parts.map(n => n.cloneNode(true)) };
+}
+let editingButton: ReturnType<typeof buttonParts> = null;
+
+function restoreButtonArrow(el: Element) {
+  const snapshot = editingButton;
+  editingButton = null;
+  if (!snapshot || el.children.length || !el.textContent.trim()) return;
+  const { parts, arrow } = snapshot;
+  const icon = parts[arrow].textContent!.trim();
+  const label = parts[1-arrow], old = label.textContent!;
+  let typed = el.textContent.trim();
+  if (typed === old.trim()) return; // deleting only the arrow is intentional
+  if (arrow === 0 && typed.startsWith(icon)) typed = typed.slice(icon.length).trimStart();
+  if (arrow === 1 && typed.endsWith(icon)) typed = typed.slice(0,-icon.length).trimEnd();
+  if (!typed) return;
+  label.textContent = old.slice(0,old.length-old.trimStart().length) + typed + old.slice(old.trimEnd().length);
+  el.replaceChildren(...parts);
+}
+
 let editStartedAt = 0; // spurious host-focus churn right after a dblclick handoff must not kill the edit
 function beginEdit(el: InlineEditTarget, x: number, y: number): void {
   if (editingEl) finishEdit();
@@ -646,6 +695,7 @@ function beginEdit(el: InlineEditTarget, x: number, y: number): void {
   editingEl = el;
   originalText = el.textContent.trim();
   editingNodeText = textNodesOf(el).map((n) => n.nodeValue);
+  editingButton = buttonParts(el);
   editingHTML = el.innerHTML;
   // Capture context NOW, while the element still holds the original text — the
   // occurrence index is computed by matching original text, which won't match
@@ -690,6 +740,7 @@ function finishEdit(): void {
   // up, the commit ran twice and the duplicate (original text already gone)
   // fell through to a needless agent handoff.
   editingEl = null;
+  restoreButtonArrow(el);
   const newText = el.textContent.trim();
   el.removeAttribute('contenteditable');
   if (el.__radialDraggable == null) el.removeAttribute('draggable'); else el.setAttribute('draggable', el.__radialDraggable);
@@ -1286,7 +1337,7 @@ document.addEventListener('mousedown', (e) => {
   if (el.closest && el.closest('[data-radial-ui]')) return;
   if (inDevOverlay(el)) return;
   if (editingEl && (el === editingEl || (editingEl.contains && editingEl.contains(el)))) return; // caret/drag inside the live edit is the browser's business
-  if (isImage(el)) return; // image swap stays a click action
+  if (editImageAt(el,e.clientX,e.clientY)) return; // image swap stays a click action
   const target = editTargetFor(el);
   if (target) {
     target.classList.remove('radial-hover');
@@ -1296,7 +1347,9 @@ document.addEventListener('mousedown', (e) => {
   }
 }, true);
 
-document.addEventListener('click', (e) => {
+// Intercept before site routers that listen in the document capture phase.
+window.addEventListener('click', (e) => {
+  if (!(e.target instanceof Element)) return;
   // Navigation initiated by Radial's sidebar deliberately follows the site's
   // own router. Do not turn that synthetic click into a Select/Edit action.
   if (radialProgrammaticNavigation) return;
@@ -1388,18 +1441,23 @@ document.addEventListener('click', (e) => {
   // placement. Re-running beginEdit here collapsed the selection the instant
   // the user made it — the "I can't highlight text" bug. (Links don't navigate
   // inside contenteditable, so no preventDefault needed.)
-  if (editingEl && (el === editingEl || (editingEl.contains && editingEl.contains(el)))) return;
+  if (editingEl && editingEl.contains(el)) {
+    e.stopPropagation();
+    if (el.closest('a,button')) e.preventDefault();
+    return;
+  }
 
   // Don't navigate while editing.
   const link = el.closest && el.closest('a');
   if (link) { e.preventDefault(); e.stopPropagation(); }
 
-  if (isImage(el)) {
+  const image = editImageAt(el,e.clientX,e.clientY);
+  if (image) {
     e.preventDefault();
     e.stopPropagation();
     ipcRenderer.sendToHost('radial:image-click', {
-      src: el.getAttribute('src'),
-      context: { tagName: 'img', classList: [...el.classList], id: el.id || null, alt: el.getAttribute('alt') || null },
+      src: image.getAttribute('src'),
+      context: { tagName: 'img', classList: [...image.classList], id: image.id || null, alt: image.getAttribute('alt') || null },
     });
     return;
   }
@@ -1538,6 +1596,7 @@ document.addEventListener('keydown', (e) => {
     delete el.__radialDraggable;
     el.classList.remove('radial-editing');
     editingNodeText = null;
+    editingButton = null;
     editingHTML = '';
     ipcRenderer.sendToHost('radial:editing', { active: false });
   }

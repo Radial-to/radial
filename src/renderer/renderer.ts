@@ -6495,7 +6495,7 @@ async function handleWebviewMessage(tab: Tab, e: PreviewIpcMessageEvent): Promis
       if (title) window.radial.stateSave(tab.repoDir, { pageTitle: title });
     }
     renderTabBar();
-    if (pageDrawerOpen && tab.id === activeId) renderPageSettings(tab);
+    if (pageDrawerOpen && tab.id === activeId) refreshPageSettings(tab);
   } else if (e.channel === 'radial:favicon') {
     tab.favicon = e.args[0]; // data URL
     renderTabBar();
@@ -14631,7 +14631,31 @@ function fieldHtml(f: MetaFieldDef, m: Partial<PageMeta>, tab: Tab): string {
   return `<div class="ps-field"><div class="ps-label-row"><label>${f.label}</label><span class="ps-label-right">${right}</span></div>${ctrl}</div>`;
 }
 
+// Dev servers can refresh metadata while someone types or a save is
+// pending. Replacing the drawer would throw away the input and its focus.
+function refreshPageSettings(tab: Tab): void {
+  const body = $('psBody');
+  const inputs = [...body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-key], #psSiteUrl')];
+  const current = (input: HTMLInputElement | HTMLTextAreaElement) => input.id === 'psSiteUrl'
+    ? tab.config?.siteUrl || '' : tab.meta?.[input.dataset.key as keyof PageMeta] || '';
+  if (body.dataset.tab !== tab.id || body.dataset.route !== (tab.currentRoute || '/') ||
+      !inputs.some(input => input === document.activeElement ||
+        (input.value !== input.defaultValue && input.value.trim() !== current(input)))) {
+    renderPageSettings(tab);
+    return;
+  }
+  // Keep the focused control in place, but don't strand stale neighboring
+  // values that could be committed on the next blur.
+  for (const input of inputs) {
+    if (input !== document.activeElement && (input.value === input.defaultValue || input.value.trim() === current(input))) {
+      input.value = input.defaultValue = current(input);
+    }
+  }
+}
+
 function renderPageSettings(tab: Tab): void {
+  $('psBody').dataset.tab = tab.id;
+  $('psBody').dataset.route = tab.currentRoute || '/';
   $('psRoute').textContent = tab.currentRoute || '/';
   const m: Partial<PageMeta> = tab.meta || {};
 
@@ -14721,7 +14745,16 @@ function renderPageSettings(tab: Tab): void {
   if (altBtn) altBtn.onclick = () => aiAlt(tab);
   [...$('psBody').querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-key]')].forEach((inp) => {
     inp.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter' && inp.tagName === 'INPUT') { e.preventDefault(); inp.blur(); } });
-    inp.addEventListener('blur', () => commitMetaEdit(tab, inp.dataset.key as keyof PageMeta, inp.value.trim()));
+    const route = tab.currentRoute;
+    inp.addEventListener('blur', () => {
+      if (route !== tab.currentRoute || inp.value === inp.defaultValue) return;
+      const key = inp.dataset.key as keyof PageMeta;
+      if ((tab.meta?.[key] || '') !== inp.defaultValue && inp.value.trim() !== tab.meta?.[key]) {
+        toast('This field changed while you were typing. Copy your draft and reopen Page settings.', 'err');
+        return;
+      }
+      void commitMetaEdit(tab, key, inp.value.trim());
+    });
     if (inp.dataset.key === 'title' || inp.dataset.key === 'description') inp.addEventListener('input', () => updateCounter(inp.dataset.key as keyof typeof SEO_IDEAL));
   });
   (['title', 'description'] as const).forEach(updateCounter);
@@ -14789,8 +14822,13 @@ async function commitMetaEdit(tab: Tab, key: keyof PageMeta, newVal: string): Pr
   if (!newVal) { toast('Clearing a tag isn’t supported yet.', 'err'); return; }
   const context: ElementContext = { preferFile: tab.currentFile, nearbyText: [f.locator] };
   if (f.attr) context.attribute = f.attr;
-  let res: RadialMetaEditResult = await window.radial.applyTextEdit(tab.repoDir, { originalText: oldVal, newText: newVal, context });
-  if (!res.ok && res.reason === 'not-found') {
+  // Astro titles often include the site name. A text search could change a
+  // matching headline or a different page before reaching the layout prop.
+  const pageProp = tab.currentFile?.endsWith('.astro') && (key === 'title' || key === 'description');
+  let res: RadialMetaEditResult = pageProp
+    ? await window.radial.metaSetTagValue(tab.repoDir, { preferFile: tab.currentFile, locator:f.locator, attr:f.attr, value:newVal, previous:oldVal })
+    : await window.radial.applyTextEdit(tab.repoDir, { originalText: oldVal, newText: newVal, context });
+  if (!pageProp && !res.ok && res.reason === 'not-found') {
     // The rendered value isn't literally in source (frameworks resolve URLs —
     // source says /og.png, the DOM shows https://site.com/og.png). Rewrite the
     // tag by its locator instead of by value.

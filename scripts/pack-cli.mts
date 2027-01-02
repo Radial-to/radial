@@ -52,6 +52,7 @@ const NEVER = [/^main\/main\.js$/, /^main\/updater\.js$/, /^main\/migrate\/shots
 /** The packages the core may load, and how the package depends on each. */
 export const PACKAGES: Record<string, 'dependency' | 'optional' | 'bundled'> = {
   '@xterm/headless': 'dependency', // agent output as text (ttyText)
+  'diff': 'dependency', // preserve unchanged character references in text edits
   'posthog-node': 'dependency', // usage events, official packages only
   'node-pty': 'bundled', // the agent terminals; bundled with Linux prebuilds
   'playwright-core': 'optional', // the browser for page work (radial browser install)
